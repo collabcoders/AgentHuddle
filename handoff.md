@@ -11,6 +11,53 @@
 
 ## Log
 
+## 2026-12-25 15:05 — auth lane — PKCE, LoopbackListener, SessionController, Keychain, Settings
+- What changed: `Core/Auth/PKCE.swift`: real `S256` challenge (CryptoKit on Mac, a pure-Swift
+  SHA-256 fallback for Linux, both proven against the RFC 7636 Appendix B vector + two more known
+  SHA-256 vectors in `AuthTests`), `makeVerifier` explicit `SystemRandomNumberGenerator`, new
+  `validatedBaseURL(_:)` (https-only except loopback for tests, strips a trailing slash/path/
+  query/fragment Johnny pasted) used by both `SessionController` and Settings' validation message.
+  `App/Auth/LoopbackListener.swift`: real `Network.framework` implementation behind a new
+  `LoopbackListening` protocol (binds 127.0.0.1 only, one callback, verifies `state`, answers
+  "You can close this tab.", 5-minute timeout, `stop()`/a second `bind()` closes any previous
+  listener and fails its pending wait with `.cancelled`). `App/Auth/SessionController.swift`:
+  full `signIn`/`signOut`/`validAccessToken` (init/method signatures unchanged per the queen's
+  round-2 "frozen" decision — new `transport`/`opener`/`makeListener` params are all defaulted),
+  a `SessionTransport` protocol + `URLSessionAuthTransport` matching
+  `hermes_cli/dashboard_auth/routes.py`'s `auth_native_token`/`refresh`/`logout` shapes verbatim
+  (read-only grep, never called against the live dashboard outside Johnny's own real sign-in),
+  parallel-caller-shared refresh via one coalesced `Task`, 401→clear+`.notSignedIn` vs
+  503/network→keep-session-and-throw, Cancel via `withTaskCancellationHandler` (no new HuddleStore
+  API needed for that). `App/Auth/KeychainTokenStore.swift`: real `SecItemAdd`/
+  `SecItemCopyMatching`/`SecItemUpdate`/`SecItemDelete`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
+  (this device only), `service` injectable so tests never touch Johnny's real item.
+  `UI/Settings/SettingsScreen.swift`: local URL draft (`NoteField`, saves on Return or "Sign in",
+  never per keystroke), one red sentence on an invalid URL, `Sign in`/`Cancel`/`Sign out` button
+  (`Sign out` never the lime primary), `Show demo team` switch. `AuthTests.swift`: 16 tests run on
+  Linux (`Core/Auth` only — `App/Auth`/`UI/Settings` use AppKit/Network/Security/SwiftUI, which
+  only compile for real in Xcode; guarded `#if canImport(HuddleCore)` same pattern as
+  `SnapshotRunnerTests`), +12 Mac-only tests (`SessionControllerTests`/`KeychainTokenStoreTests`,
+  fakes for `SessionTransport`/`LoopbackListening`, never touch the real Keychain/network).
+- Current state: `bash Tools/test.sh` 81/81 (was 68 at branch cut, +13 net in `AuthTests` since
+  the old 3-test stub suite is replaced), `bash Tools/test-server.sh` 3/3 (untouched),
+  `swiftc -parse` clean on every `App/Auth`/`UI/Settings` file (syntax-only — Linux has no
+  AppKit/Network/Security to type-check against; the Mac-only tests + CI's `xcodebuild build test`
+  are what actually compile/run that code). Not pushed/dispatched to CI yet.
+- Two gaps outside this lane's footprint, posted to the swarm board (`need`/`gotcha`, both for
+  core, not blocking): (1) `HuddleStore` exposes no `demoMode` get/set (only `dashboardURL`), so
+  the brief's "Show demo team" switch uses a second `AppSettings()` instance on the same
+  `.standard` suite as a workaround (safe — `AppSettings` holds no state besides that suite, so
+  the two stay in sync); a `HuddleStore.demoMode` property mirroring `dashboardURL` would let
+  Settings drop that workaround. (2) `AppDelegate` never sets `store.connectionChanged` — Settings
+  calls it after saving the URL or toggling demo team per the brief, but nothing rebuilds the
+  feed/session services from `AppSettings` yet, so neither visibly takes effect until the app
+  restarts. Did not touch `AgentHuddleApp.swift`/`HuddleStore.swift` (core-owned, frozen).
+- Next steps: push, dispatch Mac CI, confirm build+test green and the Mac-only
+  `SessionControllerTests`/`KeychainTokenStoreTests` pass for real, download `settings`/
+  `settings-connected` snapshots and check against `docs/reference/sheet.jpg`, report SHA/run id/
+  test count.
+- Blockers: none (the two gaps above are workarounds + flagged, not blockers).
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.

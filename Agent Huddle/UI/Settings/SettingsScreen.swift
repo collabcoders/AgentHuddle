@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// Settings screen (D9): dashboard URL + sign-in/retry, and the link state line (D12: nothing
-/// silent). Auth lane owns this file and `Core/Auth`/`App/Auth`. Round 2: the URL persists via
-/// `HuddleStore.dashboardURL` (-> `AppSettings`), and Sign in/out calls
-/// `store.signInAction`/`signOutAction` (the `SessionController` seam the app delegate wires).
+/// Settings screen (D9): dashboard URL (a LOCAL draft, saved on Return or on "Sign in" — never
+/// on each keystroke, since every save switches demo mode off), sign-in/out, and the link state
+/// line (D12: nothing silent). Auth lane owns this file and `Core/Auth`/`App/Auth`.
 struct SettingsHeader: View {
     @EnvironmentObject var store: HuddleStore
 
@@ -21,11 +20,17 @@ struct SettingsHeader: View {
 
 struct SettingsScreen: View {
     @EnvironmentObject var store: HuddleStore
-    @State private var signingIn = false
+    @State private var urlDraft: String = ""
+    @State private var urlError: String?
+    @State private var signInTask: Task<Void, Never>?
+    @State private var showDemoTeam: Bool = false
 
-    private var urlBinding: Binding<String> {
-        Binding(get: { store.dashboardURL }, set: { store.dashboardURL = $0 })
-    }
+    /// A second `AppSettings()` instance on the SAME `.standard` suite the app delegate's real
+    /// one reads/writes (the type holds no state besides that suite, so the two are always in
+    /// sync — never a second source of truth). Workaround for `HuddleStore` exposing no
+    /// `demoMode` get/set of its own (only `dashboardURL`); posted as a `need` on the round-2
+    /// swarm board for a future `HuddleStore.demoMode` property mirroring `dashboardURL`.
+    private let liveSettings = AppSettings()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -33,31 +38,56 @@ struct SettingsScreen: View {
                 .font(.system(size: 10, weight: .semibold))
                 .tracking(0.6)
                 .foregroundStyle(Color.huddleFaint)
-            TextField("https://…", text: urlBinding)
-                .textFieldStyle(.plain)
-                .font(.system(size: 12))
-                .padding(.horizontal, 9)
-                .frame(height: 28)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.huddleInset))
-            linkStateLine
-            PillButton(title: signInTitle, primary: true) {
-                if isSignedIn {
-                    store.signOutAction()
-                } else {
-                    signingIn = true
-                    Task {
-                        await store.signInAction()
-                        signingIn = false
-                    }
-                }
+            NoteField(placeholder: "https://…", text: $urlDraft, onSubmit: saveURL)
+            if let urlError {
+                Text(urlError).font(.system(size: 11)).foregroundStyle(Color.red.opacity(0.85))
             }
-            .disabled(signingIn)
-            .opacity(signingIn ? 0.6 : 1)
+            linkStateLine
+            HStack(spacing: 10) {
+                PillButton(title: buttonTitle, primary: isPrimaryButton, action: buttonAction)
+                Spacer()
+                Toggle("Show demo team", isOn: demoTeamBinding)
+                    .toggleStyle(.switch)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.huddleDim)
+            }
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.huddleCard))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.huddleStroke, lineWidth: 1))
+        .onAppear {
+            urlDraft = store.dashboardURL
+            showDemoTeam = liveSettings.demoMode
+        }
     }
+
+    // MARK: - URL draft (D9: a local draft, saved on Return or "Sign in", never per keystroke)
+
+    private func saveURL() {
+        guard urlDraft != store.dashboardURL else {
+            urlError = nil
+            return
+        }
+        do {
+            let normalized = try PKCE.validatedBaseURL(urlDraft)
+            urlDraft = normalized.absoluteString
+            urlError = nil
+            store.dashboardURL = normalized.absoluteString
+            store.connectionChanged()
+        } catch {
+            urlError = Self.urlErrorMessage(for: error)
+        }
+    }
+
+    private static func urlErrorMessage(for error: Error) -> String {
+        switch error {
+        case DashboardURLError.empty: return "Enter a dashboard URL."
+        case DashboardURLError.notHTTPS: return "Dashboard URL must start with https://."
+        default: return "That doesn't look like a valid URL."
+        }
+    }
+
+    // MARK: - Sign in / Cancel / Sign out button
 
     private var isSignedIn: Bool {
         switch store.linkState {
@@ -66,12 +96,49 @@ struct SettingsScreen: View {
         }
     }
 
-    private var signInTitle: String {
-        if signingIn { return "Signing in…" }
+    private var isSigningIn: Bool { signInTask != nil }
+
+    private var buttonTitle: String {
+        if isSigningIn { return "Cancel" }
         if isSignedIn { return "Sign out" }
         if case .failed = store.linkState { return "Retry" }
         return "Sign in"
     }
+
+    /// "Sign out" (and "Cancel") are never the lime primary button (D9) — only "Sign in"/"Retry" are.
+    private var isPrimaryButton: Bool { !isSignedIn && !isSigningIn }
+
+    private func buttonAction() {
+        if isSigningIn {
+            signInTask?.cancel() // SessionController.signIn() reacts via withTaskCancellationHandler.
+            return
+        }
+        if isSignedIn {
+            store.signOutAction()
+            return
+        }
+        saveURL()
+        guard urlError == nil else { return }
+        signInTask = Task {
+            await store.signInAction()
+            signInTask = nil
+        }
+    }
+
+    // MARK: - Demo team switch (D9: works in both directions, independent of a saved URL)
+
+    private var demoTeamBinding: Binding<Bool> {
+        Binding(
+            get: { showDemoTeam },
+            set: { newValue in
+                showDemoTeam = newValue
+                liveSettings.demoMode = newValue
+                store.connectionChanged()
+            }
+        )
+    }
+
+    // MARK: - Link state line (D12: nothing silent)
 
     @ViewBuilder
     private var linkStateLine: some View {
@@ -85,7 +152,8 @@ struct SettingsScreen: View {
         case .live:
             Text("Connected").font(.system(size: 11)).foregroundStyle(Color.huddleLime)
         case .stale(let since):
-            Text("Stale (last update \(Int(store.currentTime - since))s ago)").font(.system(size: 11)).foregroundStyle(Color.huddleDim)
+            Text("Stale (last update \(Int(store.currentTime - since))s ago)")
+                .font(.system(size: 11)).foregroundStyle(Color.huddleDim)
         case .failed(let message):
             Text(message).font(.system(size: 11)).foregroundStyle(Color.red.opacity(0.85))
         }
