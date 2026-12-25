@@ -105,12 +105,10 @@ reading more files.
      a real gap found by testing, not assumed: Hermes' own lowercase env-assignment pass only
      fires at a line start or after an underscore-joined key, so `db password=x connect` sitting
      mid-sentence slips through it.
-  - **Fail closed** (brief's hard gate): when Hermes' redactor is not importable anywhere
-    (`feed_core.redactor_available()` false), `build_terminal` returns no terminal snapshot at
-    all and `build_steps` drops every step's argument, keeping only the verb — arbitrary tool
-    OUTPUT is exactly the surface this module's own smaller pattern set is not proven to fully
-    cover alone. `redact()` itself still applies its own patterns to free text (goal/title/status
-    lines) in that case, rather than returning secrets unchanged.
+  - **Fail closed** (brief's hard gate, round 2; superseded in part by round 3 below —
+    `build_terminal`/`build_steps` no longer depend on pattern-masking AT ALL for tool-call
+    content, Hermes-available or not): without the real Hermes redactor, free text additionally
+    reduces to state words and a percent (round 3 item 3).
   - A tail read that starts mid-file (`_tail_text`) drops its own first line outright: there is no
     way to tell a genuinely truncated first line from one that merely started mid-secret, so both
     degrade the same way.
@@ -143,10 +141,71 @@ reading more files.
   channel (`chat_type == "group"`) session active in the last 24h even when it never delegated at
   all, using the session's own `chat_id`/`origin_json.chat_name` directly rather than parsing a
   delegation's origin string (there may be no delegation to parse one from).
-- **Titles.** The PM row's title is always `"<project title> PM"` (`feed_core.pm_title`), never
-  the session's own raw `display_name` (a model-chosen chat title reads like a task, not a PM
-  label).
+- **Titles.** Superseded by round 3 item 5 below: the PM row's title is a bare `"PM"` (not
+  `"<project title> PM"` — repeating the group's own header was itself the round-2 bug), never
+  the session's own raw `display_name`.
 - **Too many finished members.** A PM's older delegation batches keep only their still-RUNNING
   members once a newer batch exists; a finished member from an older batch drops out (`build_feed`
   tracks the newest `dispatched_at` and the earliest running `dispatched_at` per PM).
+
+## Round 3: PM review found 18/84 leaking — withhold, not mask, for tool-call content
+
+The PM's own `attack.py` (84 fake-secret shapes run through `redact()`) found 18 leaking after
+round 2. The round-2 text above described `redact()`'s pattern list as covering terminal output
+and step arguments; **that claim was wrong and is corrected here**: pattern-masking cannot
+realistically enumerate every shape a real command or its output can take (sshpass, mysql's glued
+`-p`, lftp's comma-password, htpasswd's trailing arg, a quoted value with a space, a cut-off
+vendor prefix, an opaque token with no known prefix at all, …) — "solve the class, not the list"
+is the PM's own instruction, and a class this open-ended cannot be solved by pattern alone.
+
+- **Tool-call content (`terminal.command`, every line of `terminal.output`, every step
+  argument) is now WITHHELD, not masked.** `hide_tool_text(text)` decides per RAW line, before
+  any cut, whether it could hold a secret — `redact()`/Hermes changing it is only ONE of several
+  independent signals, alongside a sensitive word anywhere (even inside a longer name:
+  pass/pwd/secret/token/credential/api key/access key/private key/auth/cookie/bearer/signature/
+  sig=/code_verifier/webhook), a password-taking CLI (sshpass/htpasswd/lftp/mysql+family/
+  curl+wget `-u`/`--user` incl. glued/openssl/docker login/security/ftp), a known vendor prefix
+  even cut off mid-token, or an opaque 20+ character run mixing letters and digits (allowing
+  40-char hex/UUIDs/short path segments). A flagged line is replaced WHOLE with
+  `"[hidden: may contain a secret]"`, never a partial mask; a flagged step argument drops to just
+  its verb. A private-key block hides every line from BEGIN through END or to end-of-text; a line
+  that opens a sensitive key with no value yet also hides the line after it. `build_terminal`/
+  `build_steps` use ONLY this mechanism for command/output/argument content now — `redact()`'s
+  pattern list plays no role there at all, with or without Hermes.
+- **`redact()` itself** (free text only — goal/title, status line, progress label, group/session
+  titles) was extended with the shapes `attack.py` actually found missing: sshpass, mysql family
+  glued `-p` (fixed a real bug where the bare `-p` matched the SECOND `-p` inside `--password`
+  itself), lftp, htpasswd, a space-separated `--flag VALUE` CLI form, a SAS/Azure `sig=` query
+  param, a Slack webhook URL, a "the password is X" sentence form, an XML sensitive element, JSON
+  `code`/`code_verifier`, and a bare `key=value` match of pattern `pass` (subsuming password/
+  passwd/passphrase). Its own bare-assignment/CLI-flag patterns now run BEFORE Hermes: Hermes'
+  env-assignment pass stops at the first whitespace, so a QUOTED value containing a space came
+  back only partially masked if Hermes saw it first. `attack.py` now reports **0/84 leaking,
+  over-redacted: []**, with both `/opt/hermes/.venv/bin/python3` and this project's own venv.
+  **This remains a pattern list and is not claimed to be complete** — item 1's withhold mechanism
+  above, not this list, is the actual defense for arbitrary tool output.
+- **Fail closed, extended.** Without the real Hermes redactor: `build_terminal` returns no
+  terminal snapshot, `build_steps` drops every step's argument (both unconditionally — the
+  withhold mechanism above already does not depend on Hermes, this is on top of it), and free
+  text (task title, status lines, progress labels) reduces to a state word plus a percent, never
+  the underlying text. The final whole-document scrub (round 2) is unchanged.
+- **`working_since` drift (real bug, item 4).** Without a running delegation, `working_since` used
+  `last_activity_at`, which moves on every assistant/tool step — a row Johnny mentally crossed off
+  kept coming back. It now uses the session's own LATEST `user` message timestamp (the start of
+  the current turn): stable across every step until a genuinely new user message arrives. A
+  running delegation still uses the EARLIEST currently-running dispatch (a second delegation in
+  the same turn never moves it).
+- **Duplicate PM titles (real bug, item 5).** Multiple active Slack threads in one project/channel
+  each produced their own PM row, all identically titled `"<project> PM"`. The single newest PM
+  (by `updated_at`) now keeps a bare `"PM"` (the group's own header already names the project —
+  repeating it was the actual round-2 bug); every other PM row in the same group gets its own
+  session title instead (cut to 40 characters), or `"PM · <n>"` when it has none.
+- **Slug group titles (real bug, item 6).** A registry `## ` header that is itself just a
+  lowercase slug (`## agent-huddle`) is now prettified (`"Agent Huddle"`) instead of used
+  verbatim; a header that already has real casing is left alone. A chat name's own leading `#`
+  (real data had one) is stripped.
+- **Group order (item 7).** Groups return with any `working` group first, then by newest
+  activity, ties broken by id — a stable order that does not visibly reshuffle between polls of
+  the same real state.
+
 

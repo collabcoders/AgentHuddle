@@ -47,6 +47,18 @@
   server`, CI, `done`.
 - Blockers: none.
 
+## 2026-12-25 21:15 — server lane round 3, README corrected to describe withholding
+- What changed: `Server/huddle/README.md` gained a "Round 3" section explaining item 1's
+  withhold-not-mask mechanism for tool-call content, and the real bugs items 4-7 fixed
+  (`working_since` drift, duplicate PM titles, slug group titles, group order). The round-2
+  "Fail closed" and "Titles" bullets, which no longer describe reality, are corrected in place to
+  point at round 3 instead of silently contradicting it (the brief's own "Done" requirement: the
+  README must describe withholding, not claim complete pattern coverage).
+- Current state: `bash Tools/test-server.sh` 103/103 green, docs match the code.
+- Next steps: the real `/opt/data` read-only run (counts, timing, hidden/shown line counts),
+  `harness verify server`, CI, `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 20:35 — server lane round 3 item 2: redact() class coverage — attack.py 0/84
 - What changed: `redact()` now runs `_CLI_FLAG_SECRET_RE`/`_BARE_KV_SECRET` BEFORE Hermes (its own
   env-assignment pass stops at the first whitespace, so a QUOTED value containing a space —
