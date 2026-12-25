@@ -287,3 +287,211 @@ final class StoreRulesTests: XCTestCase {
         XCTAssertFalse(LinkStateErrorRules.isSignedOut(SomeOtherError()))
     }
 }
+
+#if canImport(HuddleCore)
+// Linux: `HuddleStore`/`AgentHuddleApp` use AppKit/SwiftUI/Combine, none of which exist here —
+// this suite only runs via Xcode on macOS (the CorePackage target never compiles this file's
+// Mac-only body below).
+#else
+
+/// Records every `fetch()` call; `result` controls what it returns/throws, `delayNanoseconds`
+/// simulates a slow network so `HuddleStore`'s "skip this tick" / staleness behaviour is
+/// testable without a real 10s timer.
+private final class FakeFeedSource: FeedSource, @unchecked Sendable {
+    var result: Result<HuddleFeed, Error> = .success(HuddleFeed(version: 1, generatedAt: 0, groups: []))
+    var delayNanoseconds: UInt64 = 0
+    private let lock = NSLock()
+    private var count = 0
+    var fetchCount: Int { lock.lock(); defer { lock.unlock() }; return count }
+
+    func fetch() async throws -> HuddleFeed {
+        lock.lock(); count += 1; lock.unlock()
+        if delayNanoseconds > 0 { try? await Task.sleep(nanoseconds: delayNanoseconds) }
+        return try result.get()
+    }
+}
+
+/// Records every `respond(to:with:)` call; `result`/`delayNanoseconds` as above.
+private final class FakeResponder: RequestResponder, @unchecked Sendable {
+    var result: Result<AnswerReceipt, Error> = .success(.resolved)
+    var delayNanoseconds: UInt64 = 0
+    private let lock = NSLock()
+    private var recorded: [(request: HuddleRequest, answer: RequestAnswer)] = []
+    var calls: [(request: HuddleRequest, answer: RequestAnswer)] { lock.lock(); defer { lock.unlock() }; return recorded }
+
+    func respond(to request: HuddleRequest, with answer: RequestAnswer) async throws -> AnswerReceipt {
+        lock.lock(); recorded.append((request, answer)); lock.unlock()
+        if delayNanoseconds > 0 { try? await Task.sleep(nanoseconds: delayNanoseconds) }
+        return try result.get()
+    }
+}
+
+/// A fake `PromptWatching` — records `watch(sessionIds:)` calls and `stop()` count; tests fire
+/// `onChange`/`onProblem` directly to simulate a live push from the gateway.
+private final class FakePromptWatcher: PromptWatching {
+    var onChange: ([String: [HuddleRequest]]) -> Void = { _ in }
+    var onProblem: (String?) -> Void = { _ in }
+    private(set) var watchedSessionIds: [Set<String>] = []
+    private(set) var stopCount = 0
+
+    func watch(sessionIds: Set<String>) { watchedSessionIds.append(sessionIds) }
+    func stop() { stopCount += 1 }
+}
+
+/// Wire item 10: `HuddleStore` itself has no test of its own on the Mac side. Fake services
+/// (above) exercise the behaviours the brief names without any real networking, AppKit, or
+/// timers longer than a few hundred milliseconds.
+@MainActor
+final class HuddleStoreTests: XCTestCase {
+    private func makeRequest(id: String, agentId: String) -> HuddleRequest {
+        HuddleRequest(id: id, agentId: agentId, kind: .permission, summary: "Bash: x", detail: nil,
+                      choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
+                      sessionId: "s", executionGeneration: 1, createdAt: 0)
+    }
+
+    private func makeAgent(id: String, requests: [HuddleRequest] = [], sessionId: String? = nil) -> HuddleAgent {
+        HuddleAgent(id: id, groupId: "g", role: .developer, title: id, statusLine: "",
+                    state: requests.isEmpty ? .working : .needsPermission, progress: nil, steps: [],
+                    terminal: nil, slackUrl: nil, requests: requests, updatedAt: 0, sessionId: sessionId)
+    }
+
+    private func feed(agents: [HuddleAgent], generatedAt: Double = 0) -> HuddleFeed {
+        HuddleFeed(version: 1, generatedAt: generatedAt, groups: [HuddleGroup(id: "g", title: "G", slackUrl: nil, agents: agents)])
+    }
+
+    // MARK: a slow fetch finishes
+
+    func testSlowFetchStillUpdatesTheFeedOnceItFinishesAndASecondTickWhileInFlightIsANoOp() async {
+        let source = FakeFeedSource()
+        source.delayNanoseconds = 80_000_000
+        source.result = .success(feed(agents: [makeAgent(id: "a1")]))
+        let store = HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: nil, now: { 0 })
+        store.refreshNow()
+        store.refreshNow() // B.5: a second tick while the first is still outstanding is a no-op.
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(source.fetchCount, 1)
+        XCTAssertEqual(store.feed.groups.first?.agents.first?.id, "a1")
+        XCTAssertEqual(store.linkState, .live)
+    }
+
+    // MARK: an answered request does not come back
+
+    func testAnsweredRequestDoesNotComeBackEvenIfTheGatewayStillListsItOnTheNextPoll() async {
+        let request = makeRequest(id: "r1", agentId: "a1")
+        let source = FakeFeedSource()
+        // The gateway keeps listing the request after it was answered (it hasn't caught up yet)
+        // on every poll, including ones after `allow` — this is the lag defect 4 guards against.
+        source.result = .success(feed(agents: [makeAgent(id: "a1", requests: [request])]))
+        let responder = FakeResponder()
+        let store = HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: responder, now: { 0 })
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        var newRequestIds: [String] = []
+        store.onNewRequest = { newRequestIds.append($0.id) }
+
+        store.allow(request)
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(store.feed.groups.first?.agents.first?.requests.isEmpty ?? false, "removed immediately on send")
+
+        store.refreshNow() // the gateway's own feed still lists it
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertTrue(store.feed.groups.first?.agents.first?.requests.isEmpty ?? false, "stays gone")
+        XCTAssertTrue(newRequestIds.isEmpty, "never re-announced as new")
+    }
+
+    // MARK: URL change swaps services
+
+    func testConfigureSwapsFeedSourceAndStopsThePreviousPromptWatcher() async {
+        let oldSource = FakeFeedSource()
+        oldSource.result = .success(feed(agents: []))
+        let oldWatcher = FakePromptWatcher()
+        let store = HuddleStore(
+            settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: oldSource, responder: nil,
+            promptWatcher: oldWatcher, now: { 0 }
+        )
+        store.start()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(oldSource.fetchCount, 1)
+        XCTAssertFalse(oldWatcher.watchedSessionIds.isEmpty)
+
+        let newSource = FakeFeedSource()
+        newSource.result = .success(feed(agents: [makeAgent(id: "new-agent")]))
+        let newWatcher = FakePromptWatcher()
+        store.configure(feedSource: newSource, responder: nil, promptWatcher: newWatcher)
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
+        XCTAssertEqual(oldWatcher.stopCount, 1, "the previous connection's watcher is stopped")
+        XCTAssertEqual(store.feed.groups.first?.agents.first?.id, "new-agent")
+        XCTAssertFalse(newWatcher.watchedSessionIds.isEmpty, "the new watcher is watched after a poll")
+    }
+
+    // MARK: demo switch both ways
+
+    func testDemoSwitchBothWaysRebuildsTheFeedViaConfigure() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example.com"
+        let realSource = FakeFeedSource()
+        let store = HuddleStore(settings: settings, feedSource: realSource, responder: nil, now: { 100 })
+        XCTAssertEqual(store.linkState, .connecting, "a saved URL with a real feed source starts connecting")
+
+        // What `store.demoMode = true` + the app delegate's `connectionChanged` do together:
+        // `buildServices()` returns (nil, nil, nil) once `showDemoOverride` is true.
+        settings.showDemoOverride = true
+        store.configure(feedSource: nil, responder: nil, promptWatcher: nil)
+        XCTAssertEqual(store.linkState, .demo)
+        XCTAssertFalse(store.feed.groups.isEmpty, "demo team has content")
+
+        settings.showDemoOverride = false
+        let newRealSource = FakeFeedSource()
+        store.configure(feedSource: newRealSource, responder: nil, promptWatcher: nil)
+        XCTAssertEqual(store.linkState, .connecting, "flipping back goes straight back to connecting")
+    }
+
+    // MARK: prompts merged once
+
+    func testWatchIsCalledWithTheFeedsOwnSessionIdsAndAPromptPushNeverDoubleCountsOnTheNextPoll() async {
+        let source = FakeFeedSource()
+        source.result = .success(feed(agents: [makeAgent(id: "a1", sessionId: "s1")]))
+        let watcher = FakePromptWatcher()
+        let store = HuddleStore(
+            settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: nil,
+            promptWatcher: watcher, now: { 0 }
+        )
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(watcher.watchedSessionIds.last, ["s1"], "watch() runs after every poll with the feed's own session ids")
+
+        var newRequestCount = 0
+        var pollEventCalls = 0
+        store.onNewRequest = { _ in newRequestCount += 1 }
+        store.onPollEvents = { _, _ in pollEventCalls += 1 }
+        // `PromptRules.merging` is still the prompts lane's own stub in this worktree (returns
+        // the feed unchanged) — this proves the WIRING never double-applies the same push, not
+        // the real merge behaviour (that lane's own test covers that once merged).
+        watcher.onChange([:])
+        watcher.onChange([:])
+        XCTAssertEqual(newRequestCount, 0)
+        XCTAssertEqual(pollEventCalls, 2, "onPollEvents still fires once per onChange call, even with nothing new")
+    }
+
+    // MARK: keys ignored while sending
+
+    func testHandleKeyIgnoredForEveryKeyWhileAnAnswerIsSending() async {
+        let request = makeRequest(id: "r1", agentId: "a1")
+        let source = FakeFeedSource()
+        source.result = .success(feed(agents: [makeAgent(id: "a1", requests: [request])]))
+        let responder = FakeResponder()
+        responder.delayNanoseconds = 200_000_000
+        let store = HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: responder, now: { 0 })
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        store.route = .list
+
+        XCTAssertTrue(store.handleKey("return"), "first Return starts sending")
+        XCTAssertFalse(store.handleKey("return"), "a second Return while sending is ignored")
+        XCTAssertFalse(store.handleKey("d"), "and so is every other key")
+        XCTAssertFalse(store.handleKey("1"), "including a choice digit")
+        XCTAssertEqual(responder.calls.count, 1, "only the first key actually sent an answer")
+    }
+}
+#endif

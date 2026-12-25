@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 17:41 — PM (Johnny5), saving lane wire after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: HuddleStoreTests added to StoreRulesTests.swift, never compiled on the Mac.
+- Current state: not mergeable.
+- Next steps: the lane finishes its brief and runs the gates.
+- Blockers: none, the budget is raised.
+
 ## 2026-12-25 15:40 — wire lane — step 2: real services, prompts wiring, remaining defects (1,2,4,5,6,7,9)
 - What changed (`briefs/r2-wire-full.md`): `App/AgentHuddleApp.swift`'s `buildServices()` now
   returns `(FeedSource?, RequestResponder?, PromptWatching?)` and builds the REAL
