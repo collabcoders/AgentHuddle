@@ -11,6 +11,42 @@
 
 ## Log
 
+## 2026-12-25 21:05 — server lane round 3 items 3-7: fail-closed, working_since, titles, order
+- What changed:
+  - **Item 3**: `_reduced_free_text(state, percent)` — without the real Hermes redactor, a task's
+    title/status line reduce to state words + percent (not the goal/progress text itself); a PM's
+    status line does the same. Progress `label` is nulled (percent/completed/total stay).
+  - **Item 4 (real bug fix)**: `pm_state_and_working_since` no longer uses `last_activity_at` for
+    `working_since` when no delegation is running — that value moves on every step, so a row
+    Johnny crossed off mentally kept coming back. It now uses the session's own LATEST `user`
+    message timestamp (the start of the current turn), read by `pm_progress` from the same
+    `messages` scan it already does, stable across every assistant/tool row until a genuinely new
+    user message arrives. The running-delegation branch is untouched (already used the earliest
+    dispatch, immune to a second delegation in the same turn).
+  - **Item 5 (real bug)**: multiple active Slack threads in one project/channel each produced
+    their own PM row, all titled identically "<project> PM". New `_dedupe_pm_titles_in_group`:
+    the single newest PM (by `updated_at`) keeps a bare "PM" (the group header already names the
+    project — round 2's "<project> PM" repeated it, which was itself the bug); every other PM
+    row gets its own session title (already redacted), cut to 40 characters, or "PM · <n>" when
+    it has none (or when Hermes is unavailable — no free text trusted there either). `pm_title()`
+    is kept only as a harmless no-op shim for any external caller of the old name.
+  - **Item 6 (real bug)**: `project_title_for_channel` now prettifies a registry `## ` header
+    that is ITSELF just a lowercase slug ("## agent-huddle" -> "Agent Huddle"); a header that
+    already has real casing is left verbatim. `channel_name_fallback`/`read_slack_channel_sessions`
+    strip a chat name's own leading "#" (real data had one).
+  - **Item 7**: groups now return in `_group_sort_key` order — any group with a `working` agent
+    first, then newest activity, ties by id — so the list never visibly reshuffles between polls
+    of the same real state.
+  - 17 new tests (unit-level for `pm_state_and_working_since`/`pm_progress`/
+    `_dedupe_pm_titles_in_group`/`_group_sort_key`/`channel_name_fallback`, plus a fail-closed
+    free-text test and two registry-prettify tests); 3 existing tests updated for the new bare
+    "PM" title and the prettified-slug title.
+- Current state: `bash Tools/test-server.sh` 103/103 green. `attack.py` still 84 cases, leaking: 0,
+  over-redacted: [] (unaffected, different surface). Both with Hermes importable and blocked.
+- Next steps: real-box run (counts, timing, hidden/shown line counts), docs, `harness verify
+  server`, CI, `done`.
+- Blockers: none.
+
 ## 2026-12-25 20:35 — server lane round 3 item 2: redact() class coverage — attack.py 0/84
 - What changed: `redact()` now runs `_CLI_FLAG_SECRET_RE`/`_BARE_KV_SECRET` BEFORE Hermes (its own
   env-assignment pass stops at the first whitespace, so a QUOTED value containing a space —

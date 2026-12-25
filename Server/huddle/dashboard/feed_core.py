@@ -543,8 +543,13 @@ def _prettify_slug(slug: str) -> str:
     return " ".join(w[:1].upper() + w[1:] if w else w for w in words) or slug
 
 
+_SLUG_LIKE_RE = re.compile(r"^[a-z0-9]+(?:[-_][a-z0-9]+)*$")
+
+
 def project_title_for_channel(channel: Optional[str], registry_path: str) -> tuple[str, str]:
-    """``(group_id, group_title)`` for a channel id, resolved against the registry. Never raises."""
+    """``(group_id, group_title)`` for a channel id, resolved against the registry. Never raises.
+    Brief item 6: a registry ``## `` header is sometimes itself just the lowercase slug (never
+    given a nicer display name) — that case is prettified too, not used verbatim as a title."""
     if not channel:
         return "other", "Other"
     chan_map = _parse_registry_channel_map(registry_path)
@@ -553,7 +558,11 @@ def project_title_for_channel(channel: Optional[str], registry_path: str) -> tup
         return "", ""
     sections = _parse_registry_sections(registry_path)
     section = sections.get(slug.lower())
-    title = section["title"] if section else _prettify_slug(slug)
+    if section:
+        raw_title = section["title"]
+        title = _prettify_slug(raw_title) if _SLUG_LIKE_RE.match(raw_title) else raw_title
+    else:
+        title = _prettify_slug(slug)
     return slug.lower(), title
 
 
@@ -572,6 +581,8 @@ def _load_sessions_index(path: str) -> dict:
 
 
 def channel_name_fallback(origin_session: str, channel: Optional[str], sessions_json: str) -> str:
+    """Brief item 6: a Slack chat name is sometimes stored with its own leading "#" (real data);
+    stripped here so it never shows up doubled or bare in a group title."""
     if not channel:
         return ""
     entry = _load_sessions_index(sessions_json).get(origin_session)
@@ -579,7 +590,7 @@ def channel_name_fallback(origin_session: str, channel: Optional[str], sessions_
         return ""
     origin = entry.get("origin") or {}
     name = origin.get("chat_name") if isinstance(origin, dict) else None
-    return name or ""
+    return (name or "").lstrip("#")
 
 
 # ------------------------------------------------------------------------------------- origin
@@ -636,10 +647,12 @@ _PCT_RE = re.compile(r"PROGRESS:\s*~?(\d{1,3})\s*%\s*[\u2014\-:\u2013]*\s*(.*)",
 
 def pm_progress(state_db: str, session_id: Optional[str]) -> dict:
     """``{"status_line": str, "percent": int|None, "updated_at": float|None, "last_activity_at":
-    float|None, "source": str|None}`` for the PM (parent) session: the latest
-    ``PROGRESS: NN% — step`` line in its recent assistant messages, else its last activity time
-    with no percent. ``last_activity_at`` and ``source`` back the round-2 state/session_id rules
-    (items 4/6) and are read even when no PROGRESS line exists. Degrades to an empty dict."""
+    float|None, "latest_user_message_at": float|None, "source": str|None}`` for the PM (parent)
+    session: the latest ``PROGRESS: NN% — step`` line in its recent assistant messages, else its
+    last activity time with no percent. ``last_activity_at``/``source`` back the round-2 state/
+    session_id rules; ``latest_user_message_at`` (round 3 item 4) is the session's own latest
+    ``user``-role message timestamp — the start of the CURRENT turn, read even when no PROGRESS
+    line exists. Degrades to an empty dict."""
     if not session_id:
         return {}
     try:
@@ -657,7 +670,10 @@ def pm_progress(state_db: str, session_id: Optional[str]) -> dict:
     except sqlite3.Error:
         return {}
     pct, step, ts = None, None, None
+    latest_user_message_at = None
     for role, content, timestamp in rows:
+        if latest_user_message_at is None and role == "user":
+            latest_user_message_at = timestamp   # rows are DESC: the first "user" row is the latest
         if role != "assistant" or not content:
             continue
         m = None
@@ -671,9 +687,11 @@ def pm_progress(state_db: str, session_id: Optional[str]) -> dict:
     source = srow[2] if (srow is not None and len(srow) > 2) else None
     if pct is not None:
         return {"status_line": step or f"{pct}%", "percent": pct, "updated_at": ts,
-                "last_activity_at": last_activity, "source": source, "title": redact(display_name) or None}
+                "last_activity_at": last_activity, "latest_user_message_at": latest_user_message_at,
+                "source": source, "title": redact(display_name) or None}
     return {"status_line": "working", "percent": None, "updated_at": last_activity,
-            "last_activity_at": last_activity, "source": source, "title": redact(display_name) or None}
+            "last_activity_at": last_activity, "latest_user_message_at": latest_user_message_at,
+            "source": source, "title": redact(display_name) or None}
 
 
 # ------------------------------------------------------------------------------------- manifest
@@ -940,19 +958,31 @@ PM_ACTIVITY_WINDOW_S = 5 * 60   # brief item 4: "activity in the last 5 minutes"
 
 def pm_state_and_working_since(*, has_running_delegation: bool,
                                 earliest_running_dispatched_at: Optional[float],
-                                last_activity_at: Optional[float], now: float,
+                                last_activity_at: Optional[float],
+                                latest_user_message_at: Optional[float] = None,
+                                now: float,
                                 last_percent: Optional[int]) -> tuple:
     """``(state, working_since)`` for a PM row (brief item 4). A PROGRESS line existing is not
     enough on its own — the brief's own example is a PM that finished 48 minutes ago still
     reading ``working`` "because any PROGRESS line counts": only a currently-running delegation,
     or activity inside ``PM_ACTIVITY_WINDOW_S``, counts as working. Otherwise ``done`` when its
-    last known progress reached 100, else ``idle``. ``working_since`` (brief: "from a stable
-    source") is the earliest dispatch time of its currently-running delegations when one exists
-    (a fixed DB timestamp that cannot drift poll to poll); with no running delegation but recent
-    session activity, its last-activity timestamp is the best available stable signal."""
+    last known progress reached 100, else ``idle``.
+    ``working_since`` (round 3 item 4 fix — the ORIGINAL round-2 version used ``last_activity_at``
+    here, which moves on every step, so a row Johnny crossed off mentally kept coming back):
+    the earliest dispatch time of its currently-running delegations when one exists (unaffected by
+    a SECOND delegation starting later in the SAME turn, since it is the EARLIEST, not the
+    latest); with no running delegation, the start of the CURRENT TURN — the session's own latest
+    ``user`` message timestamp — which only moves forward on a genuinely NEW user message, never
+    on an assistant step in between. Falls back to ``last_activity_at`` only when no user message
+    timestamp is available at all (an older/degraded read)."""
     recent_activity = last_activity_at is not None and (now - last_activity_at) < PM_ACTIVITY_WINDOW_S
     if has_running_delegation or recent_activity:
-        working_since = earliest_running_dispatched_at if has_running_delegation else last_activity_at
+        if has_running_delegation:
+            working_since = earliest_running_dispatched_at
+        elif latest_user_message_at is not None:
+            working_since = latest_user_message_at
+        else:
+            working_since = last_activity_at
         return "working", working_since
     if last_percent == 100:
         return "done", None
@@ -960,10 +990,11 @@ def pm_state_and_working_since(*, has_running_delegation: bool,
 
 
 def pm_title(group_title: str) -> str:
-    """PM row title (brief item 7): \"titled like the project's PM\", never the session's own raw
-    ``display_name`` — a model-chosen chat title (\"Fix the sign-in crash\") reads like a task, not
-    a PM label."""
-    return f"{group_title} PM" if group_title else "PM"
+    """Superseded by round 3 item 5's `_dedupe_pm_titles_in_group`: the PM row's title is now a
+    bare "PM" (the group's own header already names the project — repeating it, as this used to
+    do, was the round-2 bug). Kept only so an external caller using the old name degrades
+    harmlessly rather than hitting an AttributeError."""
+    return "PM"
 
 
 def _session_row(con, session_id: str) -> Optional[dict]:
@@ -1074,11 +1105,26 @@ def read_slack_channel_sessions(state_db: str, now: float) -> list:
             origin = None
         if isinstance(origin, dict):
             chat_name = origin.get("chat_name")
+        if chat_name:
+            chat_name = chat_name.lstrip("#")   # brief item 6: a stored chat name can lead with "#"
         out.append({"session_id": sid, "channel": chat_id, "chat_name": chat_name})
     return out
 
 
 # --------------------------------------------------------------------------------------- build
+
+def _reduced_free_text(state: Optional[str] = None, percent: Optional[int] = None) -> str:
+    """Brief round 3 item 3: without the real Hermes redactor, free text (goal/title, status
+    line, progress label, group/session titles) reduces to state words and a percent — never the
+    text itself, the same hard-gate reasoning `build_terminal`/`build_steps` already apply (this
+    module's own smaller pattern set is not trusted alone as the SOLE defense)."""
+    parts = []
+    if state:
+        parts.append(state)
+    if percent is not None:
+        parts.append(f"{percent}%")
+    return " ".join(parts) if parts else "working"
+
 
 def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: str,
                            started_str: Optional[str], delegation_root: str, now: float,
@@ -1089,12 +1135,22 @@ def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: st
     status = task.get("status")
     state = task_state(status, updated_at, now)
     progress = build_progress(lines)
+    available = redactor_available()
+    percent = (progress or {}).get("percent")
+    if available:
+        title = task_title(task.get("goal"))
+        status_line = (progress or {}).get("label") or status or "working"
+    else:
+        title = _reduced_free_text(state, percent)
+        status_line = _reduced_free_text(state, percent)
+        if progress is not None:
+            progress = {**progress, "label": None}
     return {
         "id": f"{delegation_id}-{idx}",
         "group_id": group_id,
         "role": task_role(task.get("goal")),
-        "title": task_title(task.get("goal")),
-        "status_line": (progress or {}).get("label") or status or "working",
+        "title": title,
+        "status_line": status_line,
         "state": state,
         "progress": progress,
         "steps": build_steps(lines, state, stats=stats),
@@ -1105,6 +1161,42 @@ def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: st
         "working_since": working_since if state == "working" else None,
         "session_id": None,   # brief item 6: only ever set on a PM row, never a member's
     }
+
+
+def _dedupe_pm_titles_in_group(agents: list) -> None:
+    """Brief item 5: several PM rows in one group (multiple active Slack threads in the same
+    project/channel) used to all read the identical "<project> PM" title. In place, per group:
+    the single NEWEST PM (by its own ``updated_at``) keeps a bare "PM" — the group's own header
+    already names the project, so repeating it on every PM row was the actual bug. Every OTHER PM
+    row in the same group gets its own session title instead (already redacted by `pm_progress`),
+    cut to 40 characters, or "PM · <n>" when that session never got one, or when the real Hermes
+    redactor was unavailable (no free text is trusted there — brief item 3 — so the fallback
+    numbering is used unconditionally instead). The temporary `_session_title` scratch field this
+    reads is removed from every agent before returning; it is never part of the feed contract."""
+    pm_rows = [a for a in agents if a.get("role") == "pm"]
+    if len(pm_rows) == 1:
+        pm_rows[0]["title"] = "PM"
+    elif pm_rows:
+        newest = max(pm_rows, key=lambda a: a.get("updated_at") or 0)
+        n = 2
+        for a in pm_rows:
+            if a is newest:
+                a["title"] = "PM"
+                continue
+            session_title = (a.get("_session_title") or "").strip()
+            a["title"] = session_title[:40] if session_title else f"PM · {n}"
+            n += 1
+    for a in pm_rows:
+        a.pop("_session_title", None)
+
+
+def _group_sort_key(group: dict) -> tuple:
+    """Brief item 7: "working first, then newest activity, ties by id" — a stable order so a
+    group never visibly reshuffles between two polls of the same real state."""
+    agents = group.get("agents") or []
+    has_working = any(a.get("state") == "working" for a in agents)
+    newest_activity = max((a.get("updated_at") or 0) for a in agents) if agents else 0
+    return (0 if has_working else 1, -newest_activity, group.get("id") or "")
 
 
 def _final_document_scrub(feed: dict) -> dict:
@@ -1220,16 +1312,22 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None,
             continue
         covered_pm_session_ids.add(parent_session_id)
         grp = groups[group_id]
+        available = redactor_available()
         state, working_since = pm_state_and_working_since(
             has_running_delegation=parent_session_id in running_earliest_dispatched_by_parent,
             earliest_running_dispatched_at=running_earliest_dispatched_by_parent.get(parent_session_id),
-            last_activity_at=info.get("last_activity_at"), now=now, last_percent=info.get("percent"))
+            last_activity_at=info.get("last_activity_at"),
+            latest_user_message_at=info.get("latest_user_message_at"),
+            now=now, last_percent=info.get("percent"))
+        status_line = (info.get("status_line") or "working") if available \
+            else _reduced_free_text(state, info.get("percent"))
         grp["agents"].insert(0, {
             "id": f"pm-{parent_session_id}",
             "group_id": group_id,
             "role": "pm",
-            "title": pm_title(grp["title"]),
-            "status_line": info.get("status_line") or "working",
+            "title": "PM",   # brief item 5 dedupes/finalizes this once every group is assembled
+            "_session_title": info.get("title") if available else None,
+            "status_line": status_line,
             "state": state,
             "progress": ({"completed": None, "total": None, "label": None,
                           "percent": info["percent"]} if info.get("percent") is not None else None),
@@ -1265,15 +1363,21 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None,
             "slack_url": slack_link(channel, None),
             "agents": [],
         })
+        available = redactor_available()
         state, working_since = pm_state_and_working_since(
             has_running_delegation=False, earliest_running_dispatched_at=None,
-            last_activity_at=info.get("last_activity_at"), now=now, last_percent=info.get("percent"))
+            last_activity_at=info.get("last_activity_at"),
+            latest_user_message_at=info.get("latest_user_message_at"),
+            now=now, last_percent=info.get("percent"))
+        status_line = (info.get("status_line") or "working") if available \
+            else _reduced_free_text(state, info.get("percent"))
         grp["agents"].append({
             "id": f"pm-{sid}",
             "group_id": group_id,
             "role": "pm",
-            "title": pm_title(grp["title"]),
-            "status_line": info.get("status_line") or "working",
+            "title": "PM",   # brief item 5 dedupes/finalizes this once every group is assembled
+            "_session_title": info.get("title") if available else None,
+            "status_line": status_line,
             "state": state,
             "progress": ({"completed": None, "total": None, "label": None,
                           "percent": info["percent"]} if info.get("percent") is not None else None),
@@ -1287,8 +1391,12 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None,
         })
         covered_pm_session_ids.add(sid)
 
+    for grp in groups.values():
+        _dedupe_pm_titles_in_group(grp["agents"])
+
+    groups_list = sorted((g for g in groups.values() if g["agents"]), key=_group_sort_key)
     return _final_document_scrub({
         "version": 1,
         "generated_at": now,
-        "groups": [g for g in groups.values() if g["agents"]],
+        "groups": groups_list,
     })

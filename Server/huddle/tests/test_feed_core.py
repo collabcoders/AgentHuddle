@@ -500,11 +500,24 @@ REGISTRY_FIXTURE = """# Project Registry
 
 
 def test_registry_channel_map_and_section_title(tmp_path):
+    """Brief item 6: a "## " header that is ITSELF just a lowercase slug ("## agent-huddle",
+    never given a nicer display name) is prettified, not used verbatim."""
     reg = tmp_path / "registry.md"
     reg.write_text(REGISTRY_FIXTURE, encoding="utf-8")
     group_id, title = feed_core.project_title_for_channel("C0D017UCTS9", str(reg))
     assert group_id == "agent-huddle"
-    assert title == "agent-huddle"  # section header text wins over prettified slug
+    assert title == "Agent Huddle"
+
+
+def test_registry_section_title_already_human_wins_over_prettify(tmp_path):
+    """A header that is NOT itself a bare LOWERCASE slug (already has real casing) is used
+    verbatim — only the all-lowercase slug-like case gets prettified."""
+    reg = tmp_path / "registry.md"
+    reg.write_text(
+        "- C0X \u2192 myproj (#myproj)\n\n## MyProj\n- Status: active\n",
+        encoding="utf-8")
+    group_id, title = feed_core.project_title_for_channel("C0X", str(reg))
+    assert title == "MyProj"
 
 
 def test_registry_unmatched_channel_returns_empty_marker(tmp_path):
@@ -538,6 +551,15 @@ def test_channel_name_fallback(tmp_path):
 def test_channel_name_fallback_missing_file(tmp_path):
     missing = tmp_path / "nope.json"
     assert feed_core.channel_name_fallback("k", "C0X", str(missing)) == ""
+
+
+def test_channel_name_fallback_strips_leading_hash(tmp_path):
+    """Brief item 6: real data holds a chat name with its own leading '#'; stripped so it never
+    shows up doubled or bare in a group title."""
+    sessions = tmp_path / "sessions.json"
+    key = "agent:main:slack:group:T0:C0X:123.456"
+    sessions.write_text(json.dumps({key: {"origin": {"chat_name": "#brainstorming"}}}), encoding="utf-8")
+    assert feed_core.channel_name_fallback(key, "C0X", str(sessions)) == "brainstorming"
 
 
 # ----------------------------------------------------------------------------------- log parsing
@@ -727,6 +749,70 @@ def test_pm_state_working_from_recent_activity_only():
     assert since == now - 60
 
 
+def test_pm_state_working_since_prefers_latest_user_message_over_last_activity():
+    """Brief item 4 fix: without a running delegation, working_since is the start of the CURRENT
+    TURN — the session's own latest `user` message — not `last_activity_at`, which moves on every
+    step and made a row Johnny crossed off mentally come back again and again."""
+    now = time.time()
+    state, since = feed_core.pm_state_and_working_since(
+        has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 10, latest_user_message_at=now - 200,
+        now=now, last_percent=None)
+    assert state == "working"
+    assert since == now - 200   # NOT last_activity_at
+
+
+def test_pm_state_working_since_falls_back_without_a_user_message_timestamp():
+    now = time.time()
+    state, since = feed_core.pm_state_and_working_since(
+        has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 10, latest_user_message_at=None,
+        now=now, last_percent=None)
+    assert since == now - 10
+
+
+def test_pm_state_working_since_running_delegation_uses_earliest_not_latest():
+    """\"A second delegation in the same turn does not move it back or forward\" — the running
+    branch already used the EARLIEST running dispatch, unaffected by this fix."""
+    now = time.time()
+    state, since = feed_core.pm_state_and_working_since(
+        has_running_delegation=True, earliest_running_dispatched_at=now - 500,
+        last_activity_at=now - 1, latest_user_message_at=now - 1,
+        now=now, last_percent=None)
+    assert since == now - 500
+
+
+def test_pm_progress_latest_user_message_stable_across_steps_moves_on_new_message(tmp_path):
+    """Brief item 4's own test: activity moves on, the value does not; a NEW user message moves
+    it."""
+    now = time.time()
+    db_path = tmp_path / "turn.db"
+    con = sqlite3.connect(str(db_path))
+    con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, display_name TEXT, "
+                "last_activity_at REAL, source TEXT)")
+    con.execute("INSERT INTO sessions VALUES (?,?,?,?)", ("s1", "x", now - 1, "slack"))
+    con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, "
+                "content TEXT, timestamp REAL)")
+    con.executemany("INSERT INTO messages VALUES (?,?,?,?,?)", [
+        (1, "s1", "user", "do the thing", now - 300),
+        (2, "s1", "assistant", "working on it", now - 250),
+        (3, "s1", "tool", "ran a command", now - 200),
+        (4, "s1", "assistant", "still going", now - 10),
+    ])
+    con.commit()
+    con.close()
+    info = feed_core.pm_progress(str(db_path), "s1")
+    assert info["latest_user_message_at"] == now - 300   # NOT moved by the later assistant/tool rows
+    assert info["last_activity_at"] == now - 1            # (that field DOES move — different signal)
+
+    con = sqlite3.connect(str(db_path))
+    con.execute("INSERT INTO messages VALUES (?,?,?,?,?)", (5, "s1", "user", "a new ask", now - 5))
+    con.commit()
+    con.close()
+    info2 = feed_core.pm_progress(str(db_path), "s1")
+    assert info2["latest_user_message_at"] == now - 5   # a genuinely NEW user message moves it
+
+
 def test_pm_state_not_working_just_because_a_progress_line_exists():
     """Brief item 4's own example: a PM whose last PROGRESS line was 48 minutes ago must NOT read
     'working' just because a PROGRESS line exists — only recent activity or a live delegation do."""
@@ -747,10 +833,63 @@ def test_pm_state_idle_when_not_finished_and_not_recent():
     assert since is None
 
 
-def test_pm_title_is_project_pm_not_raw_session_name():
-    """Brief item 7: the PM row's title is \"like the project's PM\", never a raw session name."""
-    assert feed_core.pm_title("Agent Huddle") == "Agent Huddle PM"
+def test_pm_title_is_bare_pm_not_raw_session_name():
+    """Round 3 item 5 supersedes round 2's "<project> PM": the group header already names the
+    project, so the PM row's own title is just "PM" (never a raw session name)."""
+    assert feed_core.pm_title("Agent Huddle") == "PM"
     assert feed_core.pm_title("") == "PM"
+
+
+def _pm_agent(title="PM", session_title=None, updated_at=0.0):
+    return {"role": "pm", "title": title, "_session_title": session_title, "updated_at": updated_at}
+
+
+def test_dedupe_pm_titles_single_pm_is_always_bare_pm():
+    agents = [_pm_agent(updated_at=100), {"role": "developer", "title": "x", "updated_at": 50}]
+    feed_core._dedupe_pm_titles_in_group(agents)
+    assert agents[0]["title"] == "PM"
+    assert "_session_title" not in agents[0]
+
+
+def test_dedupe_pm_titles_newest_keeps_pm_others_get_session_title():
+    """Brief item 5: several PMs in one group — the newest is "PM", the others get their own
+    session title (already redacted), cut to 40 characters."""
+    long_title = "x" * 60
+    agents = [
+        _pm_agent(session_title="older session", updated_at=10),
+        _pm_agent(session_title=long_title, updated_at=20),
+        _pm_agent(session_title=None, updated_at=5),   # no session title at all
+        _pm_agent(session_title="newest one", updated_at=99),
+    ]
+    feed_core._dedupe_pm_titles_in_group(agents)
+    assert agents[3]["title"] == "PM"              # the newest (updated_at=99)
+    assert agents[0]["title"] == "older session"
+    assert agents[1]["title"] == long_title[:40]
+    assert len(agents[1]["title"]) == 40
+    assert agents[2]["title"].startswith("PM \u00b7 ")   # no session title at all -> "PM · n"
+    assert all("_session_title" not in a for a in agents)   # the scratch field never survives
+
+
+def test_dedupe_pm_titles_ignores_non_pm_rows():
+    agents = [_pm_agent(updated_at=10), {"role": "developer", "title": "dev", "updated_at": 999}]
+    feed_core._dedupe_pm_titles_in_group(agents)
+    assert agents[0]["title"] == "PM"
+    assert agents[1]["title"] == "dev"   # untouched
+
+
+def test_group_sort_key_working_first_then_newest_activity_then_id():
+    working = {"id": "b", "agents": [{"state": "working", "updated_at": 1}]}
+    idle_recent = {"id": "a", "agents": [{"state": "idle", "updated_at": 500}]}
+    idle_old = {"id": "c", "agents": [{"state": "idle", "updated_at": 10}]}
+    ordered = sorted([idle_old, idle_recent, working], key=feed_core._group_sort_key)
+    assert [g["id"] for g in ordered] == ["b", "a", "c"]   # working first, then newest, then id
+
+
+def test_group_sort_key_ties_broken_by_id():
+    g1 = {"id": "zeta", "agents": [{"state": "idle", "updated_at": 100}]}
+    g2 = {"id": "alpha", "agents": [{"state": "idle", "updated_at": 100}]}
+    ordered = sorted([g1, g2], key=feed_core._group_sort_key)
+    assert [g["id"] for g in ordered] == ["alpha", "zeta"]
 
 
 def _lineage_state_db(tmp_path, rows):
@@ -897,6 +1036,27 @@ def _make_delegation(root, delegation_id, started, goal, status="running"):
     (d / "task-0.log").write_text(SAMPLE_LOG, encoding="utf-8")
 
 
+def test_build_agent_from_task_reduces_free_text_without_the_real_redactor(tmp_path, monkeypatch):
+    """Brief round 3 item 3: without the real Hermes redactor, free text (goal/title, status
+    line, progress label) reduces to state words and a percent — never the text itself, the
+    same hard-gate principle terminal/step content already uses."""
+    monkeypatch.setattr(feed_core, "_HERMES_REDACT", None)
+    assert feed_core.redactor_available() is False
+    deleg_root = tmp_path / "deleg"
+    _make_delegation(deleg_root, "deleg_x", "2026-12-25 12:42:21",
+                      "Build lane `server` (sensitive goal text) first.")
+    manifest = feed_core._read_json(str(deleg_root / "deleg_x" / "manifest.json"))
+    task = manifest["tasks"][0]
+    agent = feed_core.build_agent_from_task(
+        "deleg_x", 0, task, "g1", manifest["started"], str(deleg_root), time.time())
+    assert "sensitive goal text" not in agent["title"]
+    assert "server" not in agent["title"]   # the lane-id form of the title is also gone
+    assert agent["title"] in ("working", "idle", "done", "failed") or agent["title"].split()[0] in (
+        "working", "idle", "done", "failed")
+    if agent["progress"] is not None:
+        assert agent["progress"]["label"] is None
+
+
 def test_build_feed_end_to_end(tmp_path):
     now = time.time()
     deleg_root = tmp_path / "deleg"
@@ -931,7 +1091,7 @@ def test_build_feed_end_to_end(tmp_path):
     assert roles[0] == "pm"
     assert "developer" in roles
     pm = group["agents"][0]
-    assert pm["title"] == feed_core.pm_title(group["title"])
+    assert pm["title"] == "PM"   # brief item 5: a sole PM always reads just "PM"
     assert pm["session_id"] == "sess-pm-1"   # brief item 6: source == "slack", no fork/lineage
     worker = next(a for a in group["agents"] if a["role"] == "developer")
     assert worker["title"] == "server"
@@ -969,7 +1129,7 @@ def test_build_feed_pm_without_subagents_gets_a_group_and_row(tmp_path):
     assert len(group["agents"]) == 1
     pm = group["agents"][0]
     assert pm["role"] == "pm"
-    assert pm["title"] == "solo-project PM"     # brief item 7, never the raw display_name
+    assert pm["title"] == "PM"     # brief item 5: a sole PM always reads just "PM"
     assert pm["session_id"] == "sess-solo-1"
     assert pm["state"] == "working"             # activity 20s ago is inside the 5-minute window
 
