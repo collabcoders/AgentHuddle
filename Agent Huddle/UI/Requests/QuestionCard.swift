@@ -48,10 +48,12 @@ struct QuestionCard: View {
             )
             .disabled(sending)
             HStack(spacing: 6) {
+                // Round-2 item 8 (brief): `PillButton` itself switches to the neutral style
+                // while disabled (readable), so no extra opacity hack is needed here — the old
+                // `.opacity(ready ? 1 : 0.55)` dimmed the already-dim-text-on-lime combo further,
+                // which is what read as olive-on-olive.
                 PillButton(title: "Send", primary: true) { store.sendAnswers(request) }
                     .disabled(!ready || sending)
-                    // Disabled must stay readable: dim, never near-invisible.
-                    .opacity(ready ? 1 : 0.55)
                 PillButton(title: "Type in Slack") { store.jump(to: agent) }
                     .disabled(sending)
             }
@@ -75,11 +77,12 @@ struct QuestionCard: View {
                 Text(choice).font(.system(size: 12, weight: .medium))
                 Spacer(minLength: 0)
                 if number <= 9 {
+                    // Round-2 item 8 (brief): the number hint was too faint to read at a glance.
                     Text("\(number)")
                         .font(.system(size: 10, weight: .medium, design: .rounded))
-                        .foregroundStyle(Color.huddleFaint)
+                        .foregroundStyle(picked ? Color.huddleLime : Color.huddleDim)
                         .frame(width: 16, height: 16)
-                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.15)))
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.28)))
                 }
             }
             .padding(.horizontal, 9)

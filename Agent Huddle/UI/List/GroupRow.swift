@@ -29,13 +29,6 @@ struct GroupRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // brief: "Name who is asking when it is not the PM: a small line `<member title>`
-            // above the card."
-            if let requestingAgent, requestingAgent.id != pm?.id {
-                Text(requestingAgent.title)
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(Color.huddleLime)
-            }
             HStack(alignment: .center, spacing: 10) {
                 RobotAvatar(
                     color: store.robotColor(for: pm?.id ?? group.id), size: 26,
@@ -43,22 +36,32 @@ struct GroupRow: View {
                     dim: requestingAgent == nil && pm?.state != .working
                 )
                 VStack(alignment: .leading, spacing: 2) {
+                    // brief item 2: the count used to sit ~60pt after the title because the
+                    // title itself carried the icon-reserving trailing space — so the count
+                    // floated in that gap like a stray digit. The count now sits directly after
+                    // the title; the icon space is reserved once, at the end of the whole line,
+                    // after everything (`Spacer` + the HStack's own trailing padding below) —
+                    // and a long title truncates first since it's the only flexible view here
+                    // (the count/age stay `fixedSize`, never shrinking or being pushed around).
                     HStack(spacing: 6) {
                         Text(group.title)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
-                            // brief: icons are always visible now, not only on hover — reserve
-                            // their width so a long title never runs under them.
-                            .padding(.trailing, 44)
                         Text(RowText.memberCountBadge(group))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color.huddleDim)
+                            .fixedSize()
                         if let age = store.staleAge {
                             Text(age)
                                 .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(Color.huddleFaint)
+                                .fixedSize()
                         }
+                        Spacer(minLength: 0)
                     }
+                    // brief: icons are always visible now, not only on hover — reserve their
+                    // width once, at the end of the line, instead of on the title itself.
+                    .padding(.trailing, 44)
                     Text(status.text)
                         .font(.system(size: 11.5, weight: status.tone == .normal ? .regular : .medium))
                         .foregroundStyle(rowStatusColor(status.tone))
@@ -73,13 +76,20 @@ struct GroupRow: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                // brief: "The arrow and X are visible icons at the right of every row, as in
-                // frame 6, not only on hover."
-                HStack(spacing: 0) {
+                // brief item 3 (frame 6): arrow above, X below — stacked, not side by side.
+                VStack(alignment: .trailing, spacing: 2) {
                     IconButton(symbol: "arrow.up.forward", help: "Jump to Slack") { if let pm { store.jump(to: pm) } }
                     CrossOffButton { store.dismiss(group) }
                 }
                 .offset(x: 4, y: -4)
+            }
+            // brief item 3: "The name of the asking member belongs above its card, below the
+            // row" — moved out of the top of the VStack (which pushed the icon overlay's
+            // effective top corner down) to sit between the row and the request card.
+            if let requestingAgent, requestingAgent.id != pm?.id {
+                Text(requestingAgent.title)
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.huddleLime)
             }
             if let requestingAgent, let request = focusedRequest {
                 RequestCard(request: request, agent: requestingAgent)
@@ -96,7 +106,11 @@ struct GroupRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture { openRow() }
         .onHover { hovering = $0 }
-        .onChange(of: requestingAgent) { _, newAgent in
+        // brief item 1: `initial: true` so a request that is ALREADY open the moment this row
+        // mounts (not merely one that opens later, while the row is alive) still gets captured
+        // into `lastRequest` — otherwise, if it is answered and removed before any OTHER change
+        // happens to `requestingAgent`, "Allowed ✓" never has anything to look up.
+        .onChange(of: requestingAgent, initial: true) { _, newAgent in
             if let newAgent, let request = store.focusedRequest(for: newAgent) { lastRequest = request }
         }
     }
