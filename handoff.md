@@ -11,6 +11,25 @@
 
 ## Log
 
+## 2026-12-25 18:06 — wire lane — r3 step 5: footprint fix — moved AgentCopy, reverted pbxproj
+- What changed: `harness verify wire` flagged the earlier `AgentCopy.swift`-as-its-own-file
+  approach as OUT OF FOOTPRINT — regenerating `Agent Huddle.xcodeproj/project.pbxproj` to register
+  the new file touched a path outside this lane's claimed footprint (`harness brief wire` lists
+  exactly which files/dirs are claimed; the generated Xcode project isn't one of them for any
+  lane — it's reconciled centrally, not per-lane). Fix: moved `AgentCopy`'s definition into
+  `Core/Store/AnswerOutcome.swift` (already registered, already in-footprint, already the file
+  that calls it most) instead of its own file; deleted `Core/Store/AgentCopy.swift`; reverted the
+  pbxproj to its state at `7774197` (the commit before this round started touched it) via `git
+  checkout 7774197 -- "Agent Huddle.xcodeproj/project.pbxproj"`. Posted a `gotcha` to the board so
+  the other lanes don't hit the same trap.
+- Current state: `python3 Tools/gen_xcodeproj.py` against the reverted file tree now produces
+  BYTE-IDENTICAL output to the reverted pbxproj (`git diff --exit-code`: no drift, 62 app files —
+  matches the pre-this-round count). `swiftc -parse` clean. `bash Tools/test.sh` 191/191
+  (unchanged — same tests, just relocated). All 7 `r3-wire.md` items done, footprint-clean.
+- Next steps: `harness verify wire` again, push, dispatch Mac CI, confirm green + test-count
+  arithmetic, post `done`.
+- Blockers: none (self-resolved before it became one).
+
 ## 2026-12-25 18:03 — wire lane — r3 step 4: item 5 (Notifier queues) + item 7 (confirmed)
 - What changed (`briefs/r3-wire.md` item 5): `App/Shell/Notifier.swift`'s `askedPermission: Bool`
   replaced with `PermissionState { unknown, asking, granted, denied }` + `pendingNotifications:
