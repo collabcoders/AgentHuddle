@@ -1,0 +1,30 @@
+# macOS
+.DS_Store
+
+# Xcode
+xcuserdata/
+*.xcuserstate
+*.xcuserdatad/
+DerivedData/
+build/
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Keep shared schemes tracked:
+# !*.xcodeproj/xcshareddata/xcschemes/*.xcscheme
+
+# Build logs / scratch
+*.log
+
+
+# Swift package build output (Linux gate / swift test)
+.build/
+Package.resolved
+
+# Python
+__pycache__/
+*.pyc
+.venv/
