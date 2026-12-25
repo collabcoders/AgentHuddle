@@ -1,27 +1,124 @@
-import Foundation
+import AppKit
+import UserNotifications
 
-/// macOS notification fallback when the panel can't show itself (D11, `AttentionRules`). No-op
-/// stub: the shell lane wires the real `UNUserNotificationCenter` (categories, actions,
-/// permission request); this pins the call shape the app delegate uses.
-final class Notifier {
+/// Abstraction over `UNUserNotificationCenter` so `Notifier` never has to touch the real class
+/// directly — `UNUserNotificationCenter.current()` traps when called from an unbundled test
+/// process. The real center conforms for free (matching method signatures); tests inject a fake.
+protocol NotificationCentering: AnyObject {
+    func requestAuthorization(options: UNAuthorizationOptions, completionHandler: @escaping (Bool, Error?) -> Void)
+    func add(_ request: UNNotificationRequest, withCompletionHandler completionHandler: ((Error?) -> Void)?)
+    func removeDeliveredNotifications(withIdentifiers identifiers: [String])
+}
+
+extension UNUserNotificationCenter: NotificationCentering {}
+
+/// macOS notification fallback when the panel can't show itself (D11, `AttentionRules`), and the
+/// "an agent finished" notification. Decisions (what the body says, which ids to withdraw) all
+/// come from `AttentionRules`; this file only does the AppKit/UserNotifications plumbing.
+///
+/// Permission is asked the first time there is something to notify — never at launch. The real
+/// center is only ever reached lazily, and never at all when `HUDDLE_CI_HEADLESS`,
+/// `HUDDLE_SNAPSHOT_DIR` or an XCTest run is detected (`AppDelegate` already returns before
+/// constructing a `Notifier` in the first two cases; this check is the second line of defence and
+/// is what keeps a direct `Notifier()` construction from ever calling the trapping
+/// `UNUserNotificationCenter.current()` in a test binary). Tests that want to exercise `notify`/
+/// `removeAnswered` construct `Notifier` with the designated initializer and their own fake
+/// `NotificationCentering`, bypassing this gate entirely.
+@MainActor
+final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let store: HuddleStore
     private let openAgent: (String) -> Void
+    private let centerProvider: () -> NotificationCentering?
+    /// Ids of notifications this instance has posted and not yet withdrawn (`AttentionRules.idsToWithdraw`).
+    private var deliveredIds = Set<String>()
+    private var askedPermission = false
 
-    init(store: HuddleStore, openAgent: @escaping (String) -> Void) {
+    private static var isHeadless: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if env["HUDDLE_CI_HEADLESS"] != nil || env["HUDDLE_SNAPSHOT_DIR"] != nil { return true }
+        return NSClassFromString("XCTestCase") != nil
+    }
+
+    convenience init(store: HuddleStore, openAgent: @escaping (String) -> Void) {
+        self.init(store: store, openAgent: openAgent, centerProvider: {
+            Notifier.isHeadless ? nil : UNUserNotificationCenter.current()
+        })
+    }
+
+    init(store: HuddleStore, openAgent: @escaping (String) -> Void, centerProvider: @escaping () -> NotificationCentering?) {
         self.store = store
         self.openAgent = openAgent
+        self.centerProvider = centerProvider
+        super.init()
+        if let center = centerProvider() as? UNUserNotificationCenter {
+            center.delegate = self
+        }
     }
 
+    /// A permission or question prompt waiting on Johnny: posts the agent's title and what it
+    /// needs (`AttentionRules.notificationBody` — at most 80 characters of a command, never the
+    /// full thing). No Allow/Deny action on the notification in v1: he has to open the app and
+    /// see the whole command before acting, so no `UNNotificationCategory` is registered.
     func notify(_ request: HuddleRequest) {
-        // no-op stub
+        guard let center = centerProvider() else { return }
+        requestPermissionIfNeeded(center)
+        let content = UNMutableNotificationContent()
+        content.title = store.agent(request.agentId)?.title ?? "Agent Huddle"
+        content.body = AttentionRules.notificationBody(for: request)
+        content.userInfo = ["agentId": request.agentId]
+        center.add(UNNotificationRequest(identifier: request.id, content: content, trigger: nil), withCompletionHandler: nil)
+        deliveredIds.insert(request.id)
     }
 
-    /// Finished-agent notification (round-2 item C: "`Notifier.notify` for both events").
+    /// The "an agent finished" notification (D11).
     func notifyFinished(_ agent: HuddleAgent) {
-        // no-op stub
+        guard let center = centerProvider() else { return }
+        requestPermissionIfNeeded(center)
+        let content = UNMutableNotificationContent()
+        content.title = agent.title
+        content.body = "Finished"
+        content.userInfo = ["agentId": agent.id]
+        let identifier = "finished-\(agent.id)-\(agent.updatedAt)"
+        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil), withCompletionHandler: nil)
     }
 
+    /// Withdraws notifications whose request is gone (answered elsewhere, e.g. in Slack). Called
+    /// on every store change, so it must do nothing when nothing was posted — guarded before
+    /// `AttentionRules.idsToWithdraw` even runs, so an empty `deliveredIds` never touches the
+    /// notification center.
     func removeAnswered() {
-        // no-op stub
+        guard !deliveredIds.isEmpty, let center = centerProvider() else { return }
+        let stillOpen = Set(store.feed.groups.flatMap(\.agents).flatMap(\.requests).map(\.id))
+        let gone = AttentionRules.idsToWithdraw(delivered: deliveredIds, stillOpenRequestIds: stillOpen)
+        guard !gone.isEmpty else { return }
+        center.removeDeliveredNotifications(withIdentifiers: Array(gone))
+        deliveredIds.subtract(gone)
+    }
+
+    private func requestPermissionIfNeeded(_ center: NotificationCentering) {
+        guard !askedPermission else { return }
+        askedPermission = true
+        center.requestAuthorization(options: [.alert]) { _, _ in }
+    }
+
+    /// Clicking a notification opens that agent — the only action available (no Allow button).
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    ) {
+        let agentId = response.notification.request.content.userInfo["agentId"] as? String ?? ""
+        Task { @MainActor in
+            self.openAgent(agentId)
+            completionHandler()
+        }
+    }
+
+    nonisolated func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    ) {
+        completionHandler([.banner, .list])
     }
 }
