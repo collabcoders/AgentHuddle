@@ -153,6 +153,7 @@ final class PromptWatcher {
     /// separate internal timer, since `wire` calls this on every feed poll regardless of a diff.
     func watch(sessionIds: Set<String>) {
         guard !stopped else { return }
+        startExpirySweepLoopIfNeeded()  // round-4 item 4: from the first watch, independent of the socket
         let removed = watchedSessionIds.subtracting(sessionIds)
         watchedSessionIds = sessionIds
         var changed = false
@@ -164,18 +165,30 @@ final class PromptWatcher {
             if let outcome = attachments.removeValue(forKey: askedId) {
                 sendDetach(askedId: askedId, outcome: outcome)
             }
+            // Round-4 item 5: an id whose `session.resume` is still in flight (no `attachments`
+            // entry yet) is left in `pendingResumeRpcIds` on purpose — `handleResumeReply` itself
+            // sends the detach once that reply actually names a subscription, so a subscription
+            // the gateway only just granted is never left dangling.
         }
         if changed { emitChange() }
-        recomputeProblem()
-        guard !sessionIds.isEmpty else { return }
-        guard let connection else {
-            if !isConnecting && reconnectTask == nil { connect() }  // round-3 item 5: never a second socket
+        guard !sessionIds.isEmpty else {
+            recomputeProblem()
             return
         }
-        let myGeneration = generation
-        for askedId in sessionIds {
-            attemptResumeIfEligible(askedId, connection: connection, generation: myGeneration)
+        if let connection {
+            let myGeneration = generation
+            for askedId in sessionIds {
+                attemptResumeIfEligible(askedId, connection: connection, generation: myGeneration)
+            }
+        } else if !isConnecting && reconnectTask == nil {
+            connect()  // round-3 item 5: never a second socket
         }
+        // Round-4 item 3: AFTER the attach attempts above, not before — a brand-new id has no
+        // entry in `unattachedNotBefore` (nothing has failed for it yet) and the stranded count
+        // only reads THAT set, so this was never strictly necessary for correctness, but a stray
+        // read mid-attach (before `pendingResumeRpcIds` even gets its entry) is exactly the kind
+        // of ordering bug this also guards against structurally, not just via the tighter formula.
+        recomputeProblem()
     }
 
     /// Closes the socket and stops watching for good; never reconnects after this.
@@ -222,9 +235,13 @@ final class PromptWatcher {
                 // Round-3 item 6: backoff/`onProblem` reset only on the first received frame, NOT
                 // here — `resume()` returning is not proof the handshake with a real server (as
                 // opposed to one that is about to refuse it) ever completed.
+                // Round-4 item 4: catch up immediately, rather than waiting for the next periodic
+                // tick — a prompt that crossed its `deadline_at` while this socket was down (the
+                // sweep itself keeps running the whole time, see `watch`) deserves to disappear
+                // the moment we're back, not up to `expirySweepIntervalSeconds` later.
+                self.expireOverdue(now: self.clock())
                 self.startReadLoop(newConnection, generation: myGeneration)
                 self.startPingLoop(newConnection, generation: myGeneration)
-                self.startExpirySweepLoop(generation: myGeneration)
                 for askedId in self.watchedSessionIds {
                     self.attemptResumeIfEligible(askedId, connection: newConnection, generation: myGeneration)
                 }
@@ -267,11 +284,11 @@ final class PromptWatcher {
         pingTask = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: self.pingIntervalSeconds * 1_000_000_000)
-                guard myGeneration == self.generation, !self.stopped else { return }
+                guard !Task.isCancelled, myGeneration == self.generation, !self.stopped else { return }
                 do {
                     try await Self.pingWithTimeout(connection, timeoutSeconds: self.pingTimeoutSeconds)
                 } catch {
-                    guard myGeneration == self.generation, !self.stopped else { return }
+                    guard !Task.isCancelled, myGeneration == self.generation, !self.stopped else { return }
                     self.handleDisconnect(error: error)
                     return
                 }
@@ -295,11 +312,16 @@ final class PromptWatcher {
         }
     }
 
-    private func startExpirySweepLoop(generation myGeneration: Int) {
+    /// Round-4 item 4: independent of the connection — started once, from the first `watch`
+    /// call, and only ever stopped by `stop()`. Previously tied to each connection's lifetime
+    /// (started in `connect()`, cancelled in `handleDisconnect`), so a long drop meant an expired
+    /// request kept its Allow button until the NEXT successful reconnect.
+    private func startExpirySweepLoopIfNeeded() {
+        guard expirySweepTask == nil, !stopped else { return }
         expirySweepTask = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: self.expirySweepIntervalSeconds * 1_000_000_000)
-                guard myGeneration == self.generation, !self.stopped else { return }
+                guard !Task.isCancelled, !self.stopped else { return }
                 self.expireOverdue(now: self.clock())
             }
         }
@@ -307,16 +329,23 @@ final class PromptWatcher {
 
     private func handleDisconnect(error: Error) {
         guard !stopped else { return }
+        // Round-4 item 1: raised BEFORE anything else is scheduled or cancelled. Without this, a
+        // ping/read-loop task that was merely `.cancel()`-ed (never actually stopped mid-sleep —
+        // `try? await Task.sleep` swallows `CancellationError` silently) would still pass its OWN
+        // generation check below, notice the now-dead connection on its next step, and call this
+        // function a SECOND time for the exact same drop: the backoff would double twice and a
+        // second reconnect timer would replace the first one without ever cancelling it.
+        generation += 1
         let dyingConnection = connection
         connection = nil
         isConnecting = false
         readLoopTask?.cancel(); readLoopTask = nil
         pingTask?.cancel(); pingTask = nil
-        expirySweepTask?.cancel(); expirySweepTask = nil
         // The server drops every subscription the instant the physical socket closes; nothing
         // left to detach. Round-3 item 7: prompts themselves are KEPT (not cleared) so `onChange`
         // doesn't empty and refill for a short drop — only replaced per-session once that
-        // session's fresh snapshot lands on re-attach.
+        // session's fresh snapshot lands on re-attach. Round-4 item 4: the expiry sweep is NOT
+        // touched here any more — it runs independent of the connection (see `watch`/`stop`).
         attachments.removeAll()
         pendingResumeRpcIds.removeAll()
         bufferedEventsByLiveId.removeAll()
@@ -328,12 +357,13 @@ final class PromptWatcher {
 
     private func scheduleReconnect() {
         guard !stopped else { return }
+        reconnectTask?.cancel()  // round-4 item 1: never let a second timer replace the first unmanaged
         let delay = reconnectDelaySeconds
         reconnectDelaySeconds = min(reconnectDelaySeconds * 2, maxReconnectDelaySeconds)
         let myGeneration = generation
         reconnectTask = Task {
             try? await Task.sleep(nanoseconds: delay * 1_000_000_000)
-            guard myGeneration == self.generation, !self.stopped else { return }
+            guard !Task.isCancelled, myGeneration == self.generation, !self.stopped else { return }
             self.reconnectTask = nil
             self.connect()
         }
@@ -355,7 +385,11 @@ final class PromptWatcher {
             } catch {
                 guard myGeneration == self.generation, !self.stopped else { return }
                 guard self.pendingResumeRpcIds.removeValue(forKey: rpcId) != nil else { return }
-                self.markAttachFailed(askedId)
+                // Round-4 item 2: a failed SEND means the socket itself is broken (the frame never
+                // reached the server) — treat it exactly like any other dropped connection, never
+                // as a refusal of this one session (which would wrongly drop its prompts and block
+                // a retry for 30s even once a brand-new, healthy connection comes up).
+                self.handleDisconnect(error: error)
             }
         }
         // A reply that never comes (refused silently, or a dead peer the ping loop hasn't
@@ -363,25 +397,41 @@ final class PromptWatcher {
         // whichever of this timeout or a real reply runs first wins; the other is a no-op.
         Task {
             try? await Task.sleep(nanoseconds: self.resumeTimeoutSeconds * 1_000_000_000)
-            guard myGeneration == self.generation, !self.stopped else { return }
+            guard !Task.isCancelled, myGeneration == self.generation, !self.stopped else { return }
             guard self.pendingResumeRpcIds.removeValue(forKey: rpcId) != nil else { return }
-            self.markAttachFailed(askedId)
+            // Round-4 item 2: a TIMEOUT is not a refusal — the gateway may still answer it, or may
+            // never have seen it at all; only an actual error reply means the session's prompts
+            // are no longer trustworthy. Keep them, only set the retry pause.
+            self.markAttachTimedOut(askedId)
             if self.pendingResumeRpcIds.isEmpty { self.bufferedEventsByLiveId.removeAll() }
         }
     }
 
     /// Round-3 item 3: a failed attach's own growing retry pause (30s, 60s, ... capped at 5 min),
-    /// reset the moment that id next attaches successfully. Round-3 item 7: a RE-attach failure
-    /// (the id already held prompts from before) drops them — no longer trustworthy.
-    private func markAttachFailed(_ askedId: String) {
-        guard watchedSessionIds.contains(askedId) else { return }  // dropped meanwhile: nothing to retry
+    /// reset the moment that id next attaches successfully.
+    private func scheduleUnattachedRetry(for askedId: String) {
         let delay = unattachedRetryDelaySeconds[askedId] ?? minUnattachedRetrySeconds
         unattachedRetryDelaySeconds[askedId] = min(delay * 2, maxUnattachedRetrySeconds)
         unattachedNotBefore[askedId] = clock() + Double(delay)
+    }
+
+    /// Round-4 item 2: only a REAL error reply (a definite refusal, or a reply too malformed to
+    /// trust) means a RE-attach's prompts are no longer trustworthy — drops them (round-3 item 7).
+    private func markAttachRefused(_ askedId: String) {
+        guard watchedSessionIds.contains(askedId) else { return }  // dropped meanwhile: nothing to retry
+        scheduleUnattachedRetry(for: askedId)
         if promptsByAskedSessionId.removeValue(forKey: askedId) != nil {
             clearDeadlines(for: askedId)
             emitChange()
         }
+        recomputeProblem()
+    }
+
+    /// Round-4 item 2: a TIMEOUT only sets the retry pause — the prompts this session already
+    /// held (kept across a drop, round-3 item 7) are left exactly alone.
+    private func markAttachTimedOut(_ askedId: String) {
+        guard watchedSessionIds.contains(askedId) else { return }  // dropped meanwhile: nothing to retry
+        scheduleUnattachedRetry(for: askedId)
         recomputeProblem()
     }
 
@@ -424,14 +474,23 @@ final class PromptWatcher {
 
     private func handleResumeReply(askedId: String, frame: [String: Any]) {
         guard frame["error"] == nil else {
-            markAttachFailed(askedId)
+            if watchedSessionIds.contains(askedId) { markAttachRefused(askedId) }
             if pendingResumeRpcIds.isEmpty { bufferedEventsByLiveId.removeAll() }
             return
         }
-        guard watchedSessionIds.contains(askedId), let result = frame["result"] as? [String: Any],
+        guard let result = frame["result"] as? [String: Any],
               let outcome = PromptRules.resumeOutcome(result: result, askedSessionId: askedId, receivedAt: clock())
         else {
-            markAttachFailed(askedId)
+            if watchedSessionIds.contains(askedId) { markAttachRefused(askedId) }
+            if pendingResumeRpcIds.isEmpty { bufferedEventsByLiveId.removeAll() }
+            return
+        }
+        guard watchedSessionIds.contains(askedId) else {
+            // Round-4 item 5: this id left the watched set while its OWN resume was still in
+            // flight — the gateway now thinks this connection subscribed to it. Give that
+            // subscription straight back rather than leaving it dangling until the whole socket
+            // eventually disconnects (the only other path that would ever release it).
+            sendDetach(askedId: askedId, outcome: outcome)
             if pendingResumeRpcIds.isEmpty { bufferedEventsByLiveId.removeAll() }
             return
         }
@@ -549,7 +608,12 @@ final class PromptWatcher {
             // `lastConnectFailure`, and either already called this themselves.
             message = lastConnectFailure.map { Self.problemMessage(for: $0) }
         } else {
-            let strandedCount = watchedSessionIds.subtracting(attachments.keys).subtracting(pendingResumeRpcIds.values).count
+            // Round-4 item 3: only ids with a REAL recorded failure (an entry in
+            // `unattachedNotBefore`, set only by `markAttachRefused`/`markAttachTimedOut` after an
+            // attempt actually failed) count as stranded — a brand-new id that simply hasn't had
+            // its first attach attempt answered yet is "in progress", not "stranded", and must
+            // never flash this line.
+            let strandedCount = watchedSessionIds.intersection(unattachedNotBefore.keys).subtracting(attachments.keys).count
             message = strandedCount > 0 ? Self.strandedMessage(count: strandedCount) : nil
         }
         guard message != lastProblemMessage else { return }
@@ -657,6 +721,29 @@ final class URLSessionPromptTransport: PromptTransport {
 /// `receive()` failure, which means the connection itself is dead.
 struct PromptFrameDecodeFailed: Error {}
 
+/// Wraps a completion-handler-based API, guarding against the handler firing more than once
+/// (round-4 item 6: `URLSessionWebSocketTask.sendPing`'s handler can do exactly this when the
+/// socket dies mid-ping) — every call after the first is silently dropped, never resumed again.
+/// Not `private`/file-scoped-only: `PromptWatcherTests` exercises the guard directly with a fake
+/// `register` closure, since a real `URLSessionWebSocketTask` can't be made to double-invoke its
+/// handler on demand from a unit test.
+func firstCallOnlyContinuation<T>(
+    _ register: (@escaping (Result<T, Error>) -> Void) -> Void
+) async throws -> T {
+    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+        let lock = NSLock()
+        var didResume = false
+        register { result in
+            lock.lock()
+            let isFirstCall = !didResume
+            didResume = true
+            lock.unlock()
+            guard isFirstCall else { return }
+            continuation.resume(with: result)
+        }
+    }
+}
+
 final class URLSessionPromptConnection: PromptConnection, @unchecked Sendable {
     private let task: URLSessionWebSocketTask
 
@@ -685,10 +772,18 @@ final class URLSessionPromptConnection: PromptConnection, @unchecked Sendable {
         return json
     }
 
+    /// Round-4 item 6: `URLSessionWebSocketTask.sendPing`'s completion handler can fire MORE than
+    /// once when the socket dies mid-ping (an Apple API quirk) — a second `resume` of a
+    /// `CheckedContinuation` is a fatal error, crashing the app. `firstCallOnlyContinuation`
+    /// guards every call this file makes through a completion handler the same way.
     func ping() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        try await firstCallOnlyContinuation { completion in
             task.sendPing { error in
-                if let error { continuation.resume(throwing: error) } else { continuation.resume() }
+                if let error {
+                    completion(.failure(error))
+                } else {
+                    completion(.success(()))
+                }
             }
         }
     }

@@ -11,6 +11,47 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 step 1: PromptWatcher fixes for all 6 items (impl)
+- What changed: `App/Answer/PromptWatcher.swift` — PM review `r4-prompts.md`, implementation only
+  (tests next step):
+  - Item 1 (every drop handled twice): `generation += 1` moved into `handleDisconnect`, as the
+    FIRST thing it does (was only bumped in `stop()`). Every `try? await Task.sleep` site
+    (`pingTask`, `scheduleReconnect`'s `reconnectTask`, `attemptResumeIfEligible`'s resume
+    timeout) now also checks `!Task.isCancelled` after waking, not just the generation number.
+    `scheduleReconnect` cancels any existing `reconnectTask` before creating a new one.
+  - Item 2 (a failed send is not a refusal): `markAttachFailed` split into `markAttachRefused`
+    (a real error reply — drops the session's prompts, round-3 item 7) and `markAttachTimedOut`
+    (no reply at all — keeps the prompts, only sets the retry pause). A SEND failure for
+    `session.resume` now calls `handleDisconnect(error:)` (the socket itself is broken), never
+    either mark-function.
+  - Item 3 (false problem line): `recomputeProblem`'s stranded-count now reads
+    `watchedSessionIds.intersection(unattachedNotBefore.keys)` (only ids with an actual RECORDED
+    failure) instead of "watched minus attached minus pending" (which counted a brand-new id that
+    simply hasn't been answered yet). `watch`'s own `recomputeProblem()` call also moved to AFTER
+    the attach-attempt loop, not before.
+  - Item 4 (expiry stops while offline): the sweep loop (`startExpirySweepLoopIfNeeded`) now starts
+    once from the first `watch()` call and is cancelled only by `stop()` — no longer tied to
+    `connect()`/`handleDisconnect`. `connect()`'s success path also calls `expireOverdue(now:)`
+    once immediately (a kept-across-the-drop prompt that crossed its deadline while offline
+    disappears the moment the socket comes back, not up to `expirySweepIntervalSeconds` later).
+  - Item 5 (subscription left behind): `handleResumeReply`'s success path, when the id already
+    left `watchedSessionIds` while its OWN resume was in flight, now sends the plain detach for the
+    subscription that reply just granted (`sendDetach`), instead of silently discarding it.
+  - Item 6 (`sendPing` double-invoke): new `firstCallOnlyContinuation<T>` (file-scope, not
+    private — `PromptWatcherTests` exercises it directly with a fake `register` closure) guards
+    every completion-handler call so only the first ever resumes the continuation;
+    `URLSessionPromptConnection.ping()` now goes through it instead of a bare
+    `withCheckedThrowingContinuation`.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+  `PromptWatcherTests` NOT updated yet for the new behaviour (next step).
+- Next steps: write the item 1-6 tests (deterministic, per the brief: one drop -> exactly one
+  reconnect/one doubling; a late stale error from the old connection changes nothing; a send
+  failure reconnects, a timeout keeps prompts, only a refusal drops them; no false problem line
+  for a brand-new id; expiry keeps sweeping offline + catches up on reconnect; leaving mid-flight
+  still detaches; `firstCallOnlyContinuation` never crashes on a double call) — then `test.sh`,
+  `docs/design/answer-path.md`, `harness verify prompts`, Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 DONE: CI green, branch pushed
 - What changed: nothing further — CI round 2 (run 51842437359, SHA `7189f5f`) came back green:
   `xcodebuild build + test (macOS)` succeeded, `Executed 257 tests, with 0 failures`. 236 (prior
