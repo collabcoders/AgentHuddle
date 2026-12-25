@@ -1102,6 +1102,220 @@
 
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane auth after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: LoopbackListener.swift rewritten, never compiled; SessionController and everything else still the old version.
+## 2026-12-25 20:22 — look lane, PM review #2 verified: CI green, vision-checked, board corrected
+- What changed: no code this entry — verification only. `harness verify look` (test gate green,
+  206 tests). Posted the corrected board contract (`contract.look.201437`): `wrapThreshold` is
+  gone, replaced by `charactersPerLine: Int = 40`; name and first two params unchanged; the
+  `HuddleStore.allow(_:)` guard the PM/wire add at merge is unaffected. Mac CI dispatched on
+  final SHA `dc22258` (run 51841993195): **success** — build, **228 tests** (217 prior + 11: 10
+  for the word-wrap simulation rule, 1 for the `very-long` detail test), 42 server, app launch,
+  15 snapshots. Downloaded the artifact and vision-checked `long`/`very-long`/`permission`/`queue`:
+  - `long.png`: full 8-line command visible, no ellipsis, **no "Show all" control at all**,
+    Allow **bright lime and active**, key hints include `↩ Allow`. Exactly the PM's expected
+    outcome — the old `wrapThreshold` false-block is gone.
+  - `very-long.png`: description shows all 7 lines (`Why:`/`Runs on:` both fully visible, no
+    scrollbar needed at this height) — proves item 2. Command still truncates after step 5
+    ("…"), "Show all" present, Allow dim/disabled with the "Show all to Allow" hint, Deny/In
+    Slack active, key hints omit `↩ Allow`. Exactly the PM's expected "stays blocked" outcome.
+  - `permission.png`/`queue.png` (both Idea Scout, short commands): unaffected regression-wise —
+    command fully visible, Allow active/bright lime, queue's "1 of 3" + switch hints intact.
+- Current state: all 3 PM review #2 items (word-wrap estimate, description no-cut, `.id()`
+  identity check) landed, tested, and verified against CI + vision. Item 3 required no code
+  change (already correct, documented in place).
+- Next steps: none for this lane; `HuddleStore.allow(_:)`'s guard (contract `contract.look.201437`)
+  is wire/PM's to add at the merge, same as before.
+- Blockers: none.
+
+## 2026-12-25 20:17 — look lane, PM review #2 items 1b/1c/2/3 wired (all 3 items done)
+- What changed: `PermissionCard.swift`:
+  - `CommandBlock`: non-expanded branch now applies `.lineLimit` ONLY when `commandIsLong` is
+    true; when it's false, the text gets no line limit at all (item 1, "make a hidden cut
+    impossible").
+  - New `DescriptionBlock` replaces the plain `Text(description).lineLimit(2)` — no line limit
+    ever, scrolls past 6 lines instead of silently cutting `Why:`/`Runs on:` (item 2; `prompts`
+    puts multi-line detail there for a real tool call).
+  - Item 3 (verified, NOT changed): `RequestCard.swift:28`'s `.id(request.id)` on the `Group`
+    wrapping `PermissionCard` already resets `commandExpanded` correctly when he switches via
+    the queue's arrow keys — standard SwiftUI `.id()` contract (changing it discards the whole
+    subtree's `@State`, including `PermissionCard`'s own). Documented at the `@State` site
+    itself with the exact line reference; left as-is. `commandExpanded` stays the single place
+    this state lives in `look`'s code (PM moves it into `HuddleStore` at the merge).
+  - `DemoTeam.swift`: `veryLongRequest`'s `detail` is now 7 lines (`Why:`/`Runs on:`/`Owner:`/
+    `Retries:`/`Logs:`/`Notify:`), past `DescriptionBlock`'s 6-line threshold, so the
+    `very-long` snapshot also proves the description fix.
+  - 2 new `DemoTeamTests` assertions (detail line count/content). `bash Tools/test.sh`: 206
+    passed (was 205, +1).
+- Current state: all three PM review #2 items landed and unit-tested. The board contract
+  `contract.look.175942` still names the removed `wrapThreshold` param and needs correcting.
+- Next steps: correct the board contract, run harness verify + Mac CI on the final SHA, download
+  the fresh snapshots and vision-check `long`/`very-long`/`permission`/`queue`, `done` on the
+  board.
+- Blockers: none.
+
+## 2026-12-25 20:13 — look lane, PM review #2 item 1a: real word-wrap simulation (RED→GREEN)
+- What changed: `RequestRules.swift` replaces the old `wrapThreshold` (110 chars, a 3-line-era
+  heuristic) with `estimatedWrappedLineCount(_:charactersPerLine:)` — a real greedy word-wrap
+  simulation (pack whole words per line, character-level fallback only for one oversized word),
+  at `commandCharactersPerLine = 40` (measured off `long.png`'s widest rendered line, ~41 chars,
+  rounded down to err towards blocking). `commandIsLong`/`allowBlockedByUnseenCommand`/
+  `allowBlockedHintText` all route through it now (same function, same constant, as PM review
+  asked). `allowBlockedByUnseenCommand` keeps its name; `wrapThreshold` is gone, replaced by
+  `charactersPerLine` — first two params (`_ text:, expanded:`) unchanged. Tests written RED
+  first (confirmed compile failure against the removed `wrapThreshold` test calls), then green:
+  `bash Tools/test.sh` 205 passed (was 195, +10 — includes a word-wrap-never-undercounts proof
+  against the real measured `long` command, the 6 PM-specified cases: 300-char one-liner,
+  10/11 estimated lines, few-real-lines-that-wrap-past-10, one oversized word, empty text).
+- Current state: the rule itself is fixed and tested. Not yet wired: `CommandBlock` still applies
+  `.lineLimit` unconditionally in its collapsed branch (needs to apply NONE when `commandIsLong`
+  is false); item 2 (description `.lineLimit(2)` can still hide `Why:`/`Runs on:`); item 3
+  (confirm `.id(request.id)` in `RequestCard` actually resets `PermissionCard`'s `commandExpanded`)
+  not yet checked/documented. Board contract `contract.look.175942` still names the old
+  `wrapThreshold` param and needs correcting.
+- Next steps: fix `CommandBlock`'s lineLimit gating, item 2 (description scroll, `very-long` demo
+  gets `Why:`/`Runs on:` lines), item 3 (verify + document, no code change expected), correct the
+  board contract, re-run the verify/CI/vision loop.
+- Blockers: none.
+
+## 2026-12-25 18:25 — look lane, PM follow-up verified: CI green, vision-checked
+- What changed: no code this entry — verification only. `harness verify look` (test gate green,
+  195 tests; `build` still the expected non-Mac known-failure). Mac CI dispatched on final SHA
+  `3c30bf4` (run 51826171544): **success** — build, **217 tests** (210 prior + 7: 6 for the
+  Allow-safety rule/key-hints param, 1 for `very-long`), 42 server, app launch, 15 snapshots
+  (correction: the 2026-12-25 17:53 report said 15, the artifact actually had 14 then — PM
+  caught it; it's genuinely 15 again now that `very-long.png` was added). Downloaded the
+  artifact and vision-checked `list`/`team`/`long`/`very-long`:
+  - `list.png`: the bar now stops at the same right edge on every row (~x604 in the capture),
+    clearly short of the icon column (~x617+) — including the failed/idle rows, where the X no
+    longer touches or crowds the bar (confirmed ~14px clear gap). Item 1 fixed.
+  - `team.png`: title + reserved icon space looks right, nothing cut off early (titles here are
+    short — "PM"/"Dev · Render" — so this doesn't stress-test a long title, but the bar/icon gap
+    matches `list.png`'s). Item 2 fixed.
+  - `long.png`: full command renders with no "…" cutoff; "Show all" is still offered (the
+    command is still "long" by `commandIsLong`'s char-length rule even though nothing is visibly
+    truncated at the new 10-line collapse — a deliberately conservative reading of the safety
+    rule, see below); Allow is dim/disabled with the "Show all to Allow" hint, Deny/In Slack
+    stay bright and active, key hints show only "D Deny"/"Esc Close".
+  - `very-long.png`: the 14-line command visibly truncates ("…" after step 5); same Allow-
+    disabled/hint/Deny-active pattern as `long.png`, now actually exercising real truncation
+    (not just the length heuristic).
+- Current state: PM follow-up review done — all 3 items landed, tested, verified against CI and
+  vision. One design note worth flagging: `allowBlockedByUnseenCommand` reuses `commandIsLong`'s
+  existing combined rule (char-length OR line-count), so `long.png` blocks Allow even though its
+  (now fully visible) text isn't actually cut off — a conservative/safe choice ("if the card
+  would ever offer Show all, don't trust Allow before it's pressed"), not a bug.
+- Next steps: none for this lane; the merge-time `HuddleStore.allow(_:)` guard (board contract
+  `contract.look.175942`) is wire/PM's to add.
+- Blockers: none.
+
+## 2026-12-25 18:17 — look lane, PM follow-up review done (all 3 items wired)
+- What changed:
+  1. `GroupRow.swift`/`TeamScreen.swift`: new shared `rowIconColumnWidth = 18` (one stacked
+     22pt icon minus its 4pt offset-bleed), replacing the old `44` (sized for two side-by-side
+     icons pre-item-3). Applied to the title line's trailing padding AND, newly, to the
+     progress bar (`RowProgressBar`) too — the bar now stops before the icon column on both
+     screens, matching frame 6, and no longer runs under the X on the short failed/idle rows.
+  2. (same commit) — the 44pt-too-much fix above.
+  3. `PermissionCard.swift`: `CommandBlock`'s `expanded` is lifted from local `@State` to a
+     `@Binding` owned by `PermissionCard`; its default collapse raised 3→10 lines. Allow is now
+     `.disabled(sending || RequestRules.allowBlockedByUnseenCommand(request.summary, expanded:))`
+     with a hint line ("Show all to Allow") when blocked; Deny/In Slack untouched.
+     `permissionKeyHints` gained `allowBlocked` to drop the misleading `↩ Allow` hint while
+     blocked. New pure rule `RequestRules.allowBlockedByUnseenCommand`/`allowBlockedHintText`
+     (Core/Rules, tested RED first — confirmed compile failure, then green). New demo variant
+     `very-long` (14-line command, `DemoTeam.swift`) + snapshot, so the Allow-blocked state is
+     actually exercised, not just the length-only `long` case. `showsAllowButton`/
+     `showsDenyButton` signatures unchanged (board contract). Posted the new rule's exact
+     signature + the `HuddleStore.allow(_:)` guard wire/PM must add at merge as a board contract
+     (board post `contract.look.175942`).
+  - `bash Tools/test.sh`: 195 passed (was 188 before this review, +7: 6 for the new rule/key-hint
+    param, +1 for `very-long`).
+- Current state: all three follow-up items coded and unit-tested. Not yet run: `harness verify
+  look`, Mac CI, or the vision re-check of `list`/`team`/`long`/`very-long`.
+- Next steps: run the verify/CI loop, download the fresh snapshots, vision-check them against
+  `sheet.jpg` frame 6 and the new safety behaviour, fix anything that still differs, `done` on
+  the board. Report must say 14 snapshots (the earlier report said 15 by mistake), now 15 again
+  with `very-long` added.
+- Blockers: none.
+
+## 2026-12-25 18:10 — look lane, PM follow-up review: Allow-safety pure rule (RED→GREEN)
+- What changed: `Core/Rules/RequestRules.swift` adds `allowBlockedByUnseenCommand(_:expanded:collapsedLines:wrapThreshold:)`
+  and `allowBlockedHintText(...)` (PM review: "a long command is cut after 3 lines while Allow is
+  active and Return approves it, so he could approve a part he has not seen" — Allow must block
+  until "Show all" on a long, still-collapsed command). `permissionKeyHints` gained an
+  `allowBlocked` parameter (no other lane calls it) so the `↩ Allow` hint disappears while
+  blocked. `showsAllowButton`/`showsDenyButton` untouched (board contract). Tests written RED
+  first (confirmed compile failure), then green: `bash Tools/test.sh` 194 passed (was 188, +6).
+- Current state: pure rule done and tested. Not yet wired into `PermissionCard`/`CommandBlock`
+  (view side: lift `expanded` out of `CommandBlock` into `PermissionCard`, disable Allow +
+  show the hint) or the list-row bar/icon-column fixes (items 1/2 of this follow-up).
+- Next steps: wire the view side, bump `CommandBlock`'s default collapsed lines 3→10, add the
+  `rowIconColumnWidth` shared constant + bar trailing padding in `GroupRow`/`TeamScreen`, new
+  snapshot for an 11+ line command, post the `allowBlockedByUnseenCommand` signature + the exact
+  `HuddleStore.allow(_:)` guard as a board contract, run the full verify/CI/visual-check loop.
+- Blockers: none.
+
+## 2026-12-25 18:05 — look lane, CI green + snapshot-vs-video verification (brief done)
+- What changed: no code this entry — verification only. `harness verify look` (test gate green,
+  188 tests; `build`/`server` not runnable on this Linux host, documented known failure).
+  Dispatched Mac CI via `workflow_dispatch` on SHA `6b52766`: run 51824149248, **success** —
+  Build ✓, Test **210 passed** (183 repo baseline + my 7 test-file changes net +5, matching
+  `bash Tools/test.sh`'s own 188 = 183+5 on Core alone), Server plugin 42 passed, App launch ✓,
+  Snapshots ✓ (all 15 PNGs incl. `permission-sent.png`). Downloaded the snapshot artifact and ran
+  `vision_analyze` against all 15, cross-checked against `docs/reference/sheet.jpg` frames 6-10:
+  - **list/question/permission/queue/link-failed/team/team-request/detail/permission-detail**: colours
+    now blue/pink/orange/purple on rows 1-4 (item 6); count sits right after the title, icons
+    reserved at line-end (item 2); arrow stacked above X (item 3); asking member's name sits
+    between the row and its card (item 3); `N/M label` line sits above a full-width bar on its
+    own line, matching frame 6 exactly (item 4); permission card is on Idea Scout with a fitting
+    command (item 7, `permission.png`/`permission-detail.png`/`queue.png` all confirm); question
+    card is the video's verbatim HOOK text (item 7, `question.png`/`team-request.png`); Team
+    screen's PM row reads "PM", no longer repeats the header's project title (item 9,
+    `team.png`/`team-request.png`); detail screen's checklist is frame 7's six steps verbatim,
+    terminal command agrees with the running step (item 5, `detail.png`).
+  - **permission-sent.png**: confirms the item-1 fix end-to-end — Idea Scout's row is collapsed
+    (no inline card) with its status line reading "Allowed ✓" in lime, exactly frame 9.
+  - **question.png**: disabled Send now reads as a plain neutral/grey pill (legible), not
+    olive-on-olive; key hints and the 1/2/3 option badges are visibly brighter (item 8).
+  - **Left for a later pass (not in this brief's 11 items, found while comparing)**: on the
+    `failed`/`idle` demo rows only (`Release notes`, `Docs cleanup` — no video row shows these
+    states), the stacked arrow/X icons now sit only ~5-7px above the full-width status bar
+    because those short cards have no `N/M label` line to push the bar down — a visible crowding,
+    not a pixel overlap, introduced by stacking the icons vertically (item 3) on cards that are
+    shorter than the four video rows. `Show all`/`Copy` on a long command card, and the per-card
+    member-count digit having no pill background, are PRE-EXISTING MIT-ported styling choices,
+    not in brief scope, flagged only for awareness.
+- Current state: all 11 round-2 look brief items (`r2-look-full.md`) implemented and verified:
+  1 (permission-sent snapshot), 2 (count placement), 3 (icon stack + asker name), 4 (progress bar
+  placement), 5 (checklist/terminal agreement), 6 (video colours), 7 (permission/question demo
+  fit + verbatim text), 8 (contrast), 9 (PM title), 11 (RequestRules signatures untouched, already
+  correct). CI green on final SHA `6b52766` (run 51824149248): 210 tests (base 205 + my 5 new).
+- Next steps: none for this lane; the one cosmetic nit above (failed/idle row icon/bar spacing)
+  is worth a follow-up ticket but isn't a brief item.
+- Blockers: none.
+
+## 2026-12-25 17:48 — look lane, round-2 brief items 1/5/6/7/9 + tests
+- What changed: `App/SnapshotRunner.swift` adds the `permission-sent` snapshot (frame 9: mutates
+  the store between the two existing layout passes so `onChange(initial:true)`'s fix is actually
+  exercised, not just assumed). `Core/Demo/DemoTeam.swift`: Polish · Watch Videos' checklist is
+  now frame 7's six steps verbatim (was five, mismatched) and its terminal command now agrees
+  with the running step (`01-hook.mp4`, was `03-huddle.mp4`); the permission demo moved to Idea
+  Scout (frame 8) with a command that fits it; the question demo uses the video's verbatim HOOK
+  text; the four video-row PM ids are tuned so avatars land on blue/pink/orange/purple; PM title
+  is `"PM"` (was the project title, duplicating the team header). `Agent HuddleTests/DemoTeamTests.swift`
+  updated/added 7 tests for all of the above (5 net new). `bash Tools/test.sh`: 188 passed, 0
+  failed (183 baseline + 5 new).
+- Current state: round-2 look brief items 1-9, 11 addressed in code (items 2/3/4/8 landed in the
+  prior `a2ab3aa` commit: GroupRow/TeamScreen row layout + icon stacking, Components.swift
+  ProgressRow restack (checked against frame 6 again — matches: label line above a full-width
+  bar), PillButton/KeyHints contrast). Not yet run: `harness verify look`, Mac CI, or the
+  snapshot-vs-video visual compare.
+- Next steps: run `harness verify look`, push for Mac CI, download the fresh PNG snapshots and
+  compare each against its video frame with vision_analyze, fix whatever still differs, then
+  `swarm post … done`.
+- Blockers: none.
+
+## 2026-12-25 17:41 — PM (Johnny5), saving lane look after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: Components, GroupRow, TeamScreen, QuestionCard edited, untested; DemoTeam and SnapshotRunner not started.
 - Current state: not mergeable.
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.

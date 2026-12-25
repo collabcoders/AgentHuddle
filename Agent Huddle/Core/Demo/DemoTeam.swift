@@ -7,14 +7,21 @@ import Foundation
 /// row inline, they never collapse the list to one group), with each member keeping its OWN
 /// steps/terminal/progress rather than a copy of its PM's.
 ///
-/// Round-2 defect 14 (PM review): a request's command must fit the agent asking it — the video
-/// render request now attaches to `Polish · Watch Videos` (it didn't before: it sat on `Idea
-/// Scout`'s developer, rendering a command that project never runs). Every group's PM also gets
-/// its OWN steps/terminal matching its own row (the old code gave every PM the same generic
-/// "render the hook" checklist regardless of which project its header progress/status line said
-/// it was doing — group 1's PM showed "Reading the transcript" above a checklist about
-/// rendering clips). Members have real-looking names (`Dev · Captions`, not `Dev 1`).
-/// `workingSince` is set for every agent whose state is `.working`.
+/// Round-2 defect 14 (PM review, superseded by round-2 brief item 7 below): a request's command
+/// must fit the agent asking it. Every group's PM also gets its OWN steps/terminal matching its
+/// own row (the old code gave every PM the same generic "render the hook" checklist regardless
+/// of which project its header progress/status line said it was doing — group 1's PM showed
+/// "Reading the transcript" above a checklist about rendering clips). Members have real-looking
+/// names (`Dev · Captions`, not `Dev 1`). `workingSince` is set for every agent whose state is
+/// `.working`.
+///
+/// Round-2 brief, items 6/7/9 (PM review, 2026-12-25 look worklist): the permission demo moved
+/// BACK onto `Idea Scout` — frame 8 shows the needs-permission card on that row, not `Polish ·
+/// Watch Videos` (defect 14's fix matched the command to the wrong row; the fix here is a
+/// command that fits Idea Scout instead, not moving the card off it). The four video rows' PM
+/// ids are tuned so their avatar colours land on the video's own blue/pink/orange/purple, and
+/// their `title` is the generic `"PM"` — the team screen's header already repeats the group's
+/// own title, so giving the PM row that same string duplicated it directly underneath.
 public enum DemoTeam {
     /// One row of the reference video's four groups (`docs/reference/video-spec.md`), verbatim.
     public struct VideoRow {
@@ -48,15 +55,17 @@ public enum DemoTeam {
         case "empty":
             return HuddleFeed(version: 1, generatedAt: now, groups: [])
         case "permission":
-            // Defect 14: the video-render command belongs to `Polish · Watch Videos` (index 0),
-            // the group that is actually rendering.
-            return HuddleFeed(version: 1, generatedAt: now, groups: attaching([permissionRequest(now: now)], toGroupAt: 0, in: base))
+            // Item 7 (brief) / frame 8: the permission card sits on Idea Scout, as in the video.
+            return HuddleFeed(version: 1, generatedAt: now, groups: attaching([permissionRequest(now: now)], toGroupAt: 2, in: base))
         case "question":
             return HuddleFeed(version: 1, generatedAt: now, groups: attaching([questionRequest(now: now)], toGroupAt: 1, in: base))
         case "queue":
             return HuddleFeed(version: 1, generatedAt: now, groups: attaching(queueRequests(now: now), toGroupAt: 2, in: base))
         case "long":
             return HuddleFeed(version: 1, generatedAt: now, groups: attaching([longRequest(now: now)], toGroupAt: 3, in: base))
+        case "very-long":
+            // PM review follow-up item 3: a snapshot proving Allow stays blocked past 10 lines.
+            return HuddleFeed(version: 1, generatedAt: now, groups: attaching([veryLongRequest(now: now)], toGroupAt: 3, in: base))
         default:
             return HuddleFeed(version: 1, generatedAt: now, groups: base)
         }
@@ -80,7 +89,7 @@ public enum DemoTeam {
         let pmProfile = pmProfiles[index % pmProfiles.count]
         let memberProfile = memberProfiles[index % memberProfiles.count]
         let pm = pmAgent(
-            id: "\(id)-pm", groupId: id, title: row.title, statusLine: row.statusLine,
+            id: pmId(forIndex: index, groupId: id), groupId: id, title: "PM", statusLine: row.statusLine,
             completed: row.completed, total: row.total, label: row.label, now: now, profile: pmProfile
         )
         let dev = HuddleAgent(
@@ -89,6 +98,20 @@ public enum DemoTeam {
             slackUrl: nil, requests: [], updatedAt: now, workingSince: now - memberProfile.workingForSeconds
         )
         return HuddleGroup(id: id, title: row.title, slackUrl: "https://slack.example/archives/\(id)", agents: [pm, dev])
+    }
+
+    /// Item 9 (brief): the team screen's header already shows the group/project title — giving
+    /// the demo PM row that SAME title duplicated it directly underneath. `"PM"` reads fine
+    /// there; a real PM's own title (e.g. `"Johnny5 (PM)"`, `feed-contract.md`) already differs
+    /// from its group's title, so this is a demo-data-only fix, not a view rule.
+    ///
+    /// Item 6 (brief): the id a video row's PM gets also decides its avatar colour
+    /// (`Color.robotIndex(for:)`, `Components.swift`) — these four suffixes are chosen so the
+    /// first four rows land on blue/pink/orange/purple, the video's own colours, in that order.
+    private static let videoPmIdSuffix: [Int] = [7, 1, 3, 5]
+
+    private static func pmId(forIndex index: Int, groupId: String) -> String {
+        "\(groupId)-pm-\(videoPmIdSuffix[index % videoPmIdSuffix.count])"
     }
 
     private static func failedGroup(now: Double) -> HuddleGroup {
@@ -144,24 +167,27 @@ public enum DemoTeam {
 
     // MARK: - Requests (shape matches `CanonicalPendingPrompt`, item D)
 
-    /// Defect 14: the command fits the agent asking — `demo-video-0-dev-1` is `Polish · Watch
-    /// Videos`'s own developer, and this IS the render command that project runs.
+    /// Item 7 (brief) / frame 8: the permission card sits on `Idea Scout`'s own developer
+    /// (`demo-video-2-dev-1`), as in the video — with a command that fits that project
+    /// (scoring candidates), not the Polish project's render command.
     private static func permissionRequest(now: Double) -> HuddleRequest {
         HuddleRequest(
-            id: "demo-perm-1", agentId: "demo-video-0-dev-1", kind: .permission,
-            summary: "Bash: npx hyperframes render . -o out.mp4", detail: nil,
+            id: "demo-perm-1", agentId: "demo-video-2-dev-1", kind: .permission,
+            summary: "Bash: python score.py --batch 3 --in ideas/", detail: nil,
             choices: ["once", "deny", "session", "always"], question: nil, multiSelect: false, hasJobs: false,
             sessionId: "demo-session-1", executionGeneration: 1, createdAt: now
         )
     }
 
-    /// Fits `demo-video-1-dev-1` — `Breakdown reel`'s own developer, picking which clip opens it.
+    /// Item 7 (brief) / frame 10: verbatim from the reference video — header tag `HOOK`, question
+    /// `Which hook should I use?`, options `The pain one` / `The number one` / `The question one`.
+    /// Fits `demo-video-1-dev-1` — `Breakdown reel`'s own developer, the asker in the video.
     private static func questionRequest(now: Double) -> HuddleRequest {
         HuddleRequest(
             id: "demo-question-1", agentId: "demo-video-1-dev-1", kind: .question,
-            summary: "Which clip should open the breakdown?", detail: nil,
-            choices: ["The failed deploy", "The flaky-test chase", "The 3am fix"],
-            question: "Which clip should open the breakdown?", multiSelect: false, hasJobs: false,
+            summary: "Which hook should I use?", detail: "HOOK",
+            choices: ["The pain one", "The number one", "The question one"],
+            question: "Which hook should I use?", multiSelect: false, hasJobs: false,
             sessionId: "demo-session-2", executionGeneration: 1, createdAt: now
         )
     }
@@ -192,6 +218,33 @@ public enum DemoTeam {
         )
     }
 
+    /// PM review (safety follow-up item 3, and second follow-up item 2): a command with MORE
+    /// than `CommandBlock`'s 10-line collapse default (14 real lines, not just a long single
+    /// line like `longRequest` above) — proves Allow actually stays blocked until "Show all",
+    /// not merely that the card shows the control. Same agent as `longRequest` (Cheat sheet ·
+    /// Tokens's developer publishing a release checklist). `detail` is 7 lines (`Why:`/`Runs
+    /// on:` and more — the shape `prompts`'s lane puts in `detail` for a real tool call), past
+    /// `DescriptionBlock`'s 6-line scroll threshold, so this snapshot also proves the
+    /// description's own silent-cut fix (no `lineLimit` anywhere, scrolls instead).
+    private static func veryLongRequest(now: Double) -> HuddleRequest {
+        let command = (1...14).map { "echo \"step \($0) of the release checklist\" && sleep 1" }.joined(separator: "\n")
+        let detail = [
+            "Run the 14-step release checklist",
+            "Why: ship notes must go out before midnight",
+            "Runs on: demo-mac-mini (ci-runner-3)",
+            "Owner: release-bot",
+            "Retries: 2 remaining",
+            "Logs: /var/log/release-checklist.log",
+            "Notify: #ship-alerts on completion",
+        ].joined(separator: "\n")
+        return HuddleRequest(
+            id: "demo-verylong-1", agentId: "demo-video-3-dev-1", kind: .permission,
+            summary: command, detail: detail,
+            choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
+            sessionId: "demo-session-4", executionGeneration: 1, createdAt: now
+        )
+    }
+
     // MARK: - Agent builders
 
     private static func pmAgent(
@@ -217,7 +270,11 @@ public enum DemoTeam {
     }
 
     private static let pmProfiles: [PmProfile] = [
-        // 0: Polish · Watch Videos — "Rendering animations", 5/7 Animations.
+        // 0: Polish · Watch Videos — "Rendering animations", 5/7 Animations. Item 5 (brief):
+        // frame 7's checklist, verbatim (six steps, two done) — the old five-step list didn't
+        // match it, and its terminal command rendered a DIFFERENT file (03-huddle.mp4) than the
+        // one the spinner sat on (01-hook.mp4). The checklist is the video's own text; the
+        // terminal is our own addition, so it is the one that now agrees with the running step.
         PmProfile(
             steps: [
                 HuddleStep(id: "pm0-s1", kind: .read, label: "Read final-cut-transcript.md", state: .done),
@@ -225,8 +282,9 @@ public enum DemoTeam {
                 HuddleStep(id: "pm0-s3", kind: .terminal, label: "Render 01-hook.mp4", state: .running),
                 HuddleStep(id: "pm0-s4", kind: .terminal, label: "Render 02-problem.mp4", state: .pending),
                 HuddleStep(id: "pm0-s5", kind: .terminal, label: "Render 03-huddle.mp4", state: .pending),
+                HuddleStep(id: "pm0-s6", kind: .other, label: "Build CapCut project", state: .pending),
             ],
-            terminal: TerminalSnapshot(command: "npx hyperframes render . -o 03-huddle.mp4", output: "rendering frame 84/139…"),
+            terminal: TerminalSnapshot(command: "npx hyperframes render . -o 01-hook.mp4", output: "rendering frame 84/139…"),
             workingForSeconds: 1800
         ),
         // 1: Breakdown reel — "Reading the transcript", 2/5 Watching.

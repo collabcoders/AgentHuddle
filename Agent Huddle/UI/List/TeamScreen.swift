@@ -55,16 +55,19 @@ struct AgentRow: View {
             HStack(alignment: .center, spacing: 10) {
                 RobotAvatar(color: store.robotColor(for: agent.id), size: 26, active: agent.state == .working, dim: agent.requests.isEmpty && agent.state != .working)
                 VStack(alignment: .leading, spacing: 2) {
+                    // brief item 2 (same fix as `GroupRow`): reserve the icon space once, at the
+                    // end of the line, rather than on the title itself.
                     HStack(spacing: 6) {
                         Text(agent.title)
                             .font(.system(size: 13, weight: .semibold))
                             .lineLimit(1)
-                            // brief: icons are always visible now — reserve their width.
-                            .padding(.trailing, 44)
                         if let age = store.staleAge {
                             Text(age).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Color.huddleFaint)
+                                .fixedSize()
                         }
+                        Spacer(minLength: 0)
                     }
+                    .padding(.trailing, rowIconColumnWidth)
                     Text(status.text)
                         .font(.system(size: 11.5, weight: status.tone == .normal ? .regular : .medium))
                         .foregroundStyle(rowStatusColor(status.tone))
@@ -72,11 +75,15 @@ struct AgentRow: View {
                     if !store.compact {
                         RowProgressBar(agent: agent, suppressStateWord: RowText.memberBarRepeatsStateWord(agent, outcomeLabel: outcomeLabel))
                             .padding(.top, 4)
+                            // PM review (follow-up item 1): same fix as `GroupRow` — the bar
+                            // stops before the icon column too.
+                            .padding(.trailing, rowIconColumnWidth)
                     }
                 }
             }
             .overlay(alignment: .topTrailing) {
-                HStack(spacing: 0) {
+                // brief item 3 (frame 6): arrow above, X below — stacked, not side by side.
+                VStack(alignment: .trailing, spacing: 2) {
                     IconButton(symbol: "arrow.up.forward", help: "Jump to Slack") { store.jump(to: agent) }
                     CrossOffButton { store.dismiss(agent) }
                 }
@@ -99,7 +106,9 @@ struct AgentRow: View {
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture { store.openAgent(agent) }
         .onHover { hovering = $0 }
-        .onChange(of: request) { _, newRequest in
+        // brief item 1: see `GroupRow`'s identical fix — `initial: true` captures a request
+        // that is already open the moment this row mounts.
+        .onChange(of: request, initial: true) { _, newRequest in
             if let newRequest { lastRequest = newRequest }
         }
     }

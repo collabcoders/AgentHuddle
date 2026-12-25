@@ -117,32 +117,47 @@ struct MiniRobot: View {
 /// An agent's progress bar. Round 2 (item E): numbers lime, word faint (as in the MIT source);
 /// a row with real progress (`4/6 Scoring`) always shows it — it never repeats the state word
 /// (`needs permission`/`asks a question`) that already sits on the subtitle line above.
+/// Round-2 item 4 (brief): frame 6 shows the `N/M label` line ABOVE a full-width bar, not a bar
+/// squeezed next to the label — side by side, the bar's trailing edge moved with the label's own
+/// width, so it ended at a different place on every row. Stacking them fixes that: the bar is
+/// always the row's full content width.
 struct ProgressRow: View {
     let agent: HuddleAgent
     var large = false
 
     var body: some View {
-        HStack(spacing: 8) {
-            if let progress = agent.progress, progress.displayString != nil {
-                ProgressBar(fraction: fraction(progress))
-                let (numbers, word) = numberAndWord(progress)
-                label(numbers: numbers, word: word)
-            } else if agent.state == .working {
-                IndeterminateBar()
-                label(numbers: "", word: "Working")
-            } else if agent.state == .needsPermission {
-                IndeterminateBar()
-                label(numbers: "", word: "Needs permission")
-            } else if agent.state == .asksQuestion {
-                IndeterminateBar()
-                label(numbers: "", word: "Asks a question")
-            } else if agent.state == .failed {
-                ProgressBar(fraction: 1, muted: true)
-                label(numbers: "", word: "Failed")
-            } else {
-                ProgressBar(fraction: 1, muted: true)
-                label(numbers: "", word: agent.state == .done ? "Done" : "Idle")
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            labelLine
+            bar
+        }
+    }
+
+    @ViewBuilder
+    private var labelLine: some View {
+        if let progress = agent.progress, progress.displayString != nil {
+            let (numbers, word) = numberAndWord(progress)
+            label(numbers: numbers, word: word)
+        } else if agent.state == .working {
+            label(numbers: "", word: "Working")
+        } else if agent.state == .needsPermission {
+            label(numbers: "", word: "Needs permission")
+        } else if agent.state == .asksQuestion {
+            label(numbers: "", word: "Asks a question")
+        } else if agent.state == .failed {
+            label(numbers: "", word: "Failed")
+        } else {
+            label(numbers: "", word: agent.state == .done ? "Done" : "Idle")
+        }
+    }
+
+    @ViewBuilder
+    private var bar: some View {
+        if let progress = agent.progress, progress.displayString != nil {
+            ProgressBar(fraction: fraction(progress))
+        } else if agent.state == .working || agent.state == .needsPermission || agent.state == .asksQuestion {
+            IndeterminateBar()
+        } else {
+            ProgressBar(fraction: 1, muted: true)
         }
     }
 
@@ -243,17 +258,24 @@ struct PillButton: View {
     var primary = false
     let action: () -> Void
     @State private var hovering = false
+    @Environment(\.isEnabled) private var isEnabled
+
+    /// Round-2 item 8 (brief): a disabled primary button used to dim the whole lime pill
+    /// (fill and black text together), which read as dark olive text on dull olive — barely
+    /// legible. Disabled now falls back to the same neutral/secondary style every non-primary
+    /// button already uses, which stays readable at any opacity.
+    private var showsPrimaryStyle: Bool { primary && isEnabled }
 
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 12, weight: primary ? .semibold : .medium))
-                .foregroundStyle(primary ? Color.black.opacity(0.85) : Color.white.opacity(0.9))
+                .font(.system(size: 12, weight: showsPrimaryStyle ? .semibold : .medium))
+                .foregroundStyle(showsPrimaryStyle ? Color.black.opacity(0.85) : Color.white.opacity(isEnabled ? 0.9 : 0.45))
                 .padding(.horizontal, 11)
                 .frame(height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(primary ? Color.huddleLime.opacity(hovering ? 0.9 : 1) : Color.white.opacity(hovering ? 0.16 : 0.1))
+                        .fill(showsPrimaryStyle ? Color.huddleLime.opacity(hovering ? 0.9 : 1) : Color.white.opacity(hovering && isEnabled ? 0.16 : 0.1))
                 )
                 .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
@@ -299,15 +321,17 @@ struct NoteField: View {
     }
 }
 
-/// The faint keyboard-shortcut hint line under a request card (round-2 item E). Ported from the
-/// MIT `RequestPanels.swift:158-166`.
+/// The keyboard-shortcut hint line under a request card (round-2 item E). Ported from the MIT
+/// `RequestPanels.swift:158-166`. Round-2 item 8 (brief): `0.28` read as nearly invisible on the
+/// dark card — bumped so the hints (and the choice number badges that share this tone,
+/// `QuestionCard.swift`) are legible without competing with the main text.
 struct KeyHints: View {
     let hints: [String]
 
     var body: some View {
         Text(hints.joined(separator: "   "))
             .font(.system(size: 10, weight: .medium))
-            .foregroundStyle(Color.white.opacity(0.28))
+            .foregroundStyle(Color.white.opacity(0.46))
     }
 }
 
