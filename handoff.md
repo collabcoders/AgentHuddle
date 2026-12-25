@@ -331,6 +331,61 @@
   `settings-connected` snapshots and check against `docs/reference/sheet.jpg`, report SHA/run id/
   test count.
 - Blockers: none (the two gaps above are workarounds + flagged, not blockers).
+## 2026-12-25 — feed lane — client, transport, staleness, grouping rules
+- What changed: `Core/Feed/FeedClient.swift` rewritten — `HTTPTransport.get` now returns a
+  `TransportResponse` (statusCode/data/contentType) instead of bare `Data`, so `FeedClient` can
+  map status codes without ever trying to JSON-decode an HTTP error body. `FeedClient.fetch()`:
+  401 asks the token provider once more and retries exactly once, then throws `.signedOut`; 404 ->
+  `.notInstalled` ("The team feed is not installed on the server", verbatim); 5xx -> `.serverError`;
+  a transport throw (network error) -> `.networkError`; an HTML body (by `Content-Type` or by
+  sniffing the first bytes when mislabeled — `FeedResponseRules.looksLikeHTML`, a redirect to a
+  login page lands here too) -> `.signedOut`, checked BEFORE decoding so it's never mistaken for a
+  decode failure; any decode failure, or a successfully-decoded `version > 1`, -> `.needsUpdate`
+  ("This app needs an update to read the team feed", verbatim) — both read the same to the user:
+  the app doesn't understand what the server sent. All five are `FeedClientError: LocalizedError`
+  with plain-sentence `errorDescription`s, no raw case names. `RedirectPolicy.mayFollow(from:to:)`
+  (pure, Core/Feed): the Bearer token may only follow a same-host redirect; added because the
+  Bearer token must never leak to a different host on a redirect.
+  `App/Feed/URLSessionTransport.swift` (Mac-only, not part of the Linux `HuddleCore` package —
+  checked with `swiftc -parse`, clean): ephemeral `URLSessionConfiguration` (no cookies, no
+  cache), 15s timeout, 5 MB body cap (`URLSessionTransportError.bodyTooLarge`), and a
+  `URLSessionTaskDelegate` redirect callback that calls `RedirectPolicy.mayFollow` — cross-host
+  redirects are never followed (`completionHandler(nil)`); same-host redirects are followed with
+  the same token explicitly re-attached (not relying on OS-version-dependent default header
+  forwarding).
+  `Core/Rules/GroupingRules.swift` rewritten per the contract board + brief: `isDismissed` now
+  keys the "crossed-off row returns" check on `workingSince > crossedOffAt` (or an open request),
+  NOT `updatedAt` — `updatedAt` moves on every step of ongoing work, so the old rule brought a
+  working agent straight back on the very next poll after Johnny crossed it off; `workingSince`
+  only moves when a genuinely new stretch of work starts. `workingSince == nil` stays hidden
+  (brief: "it stays hidden"). `visibleGroups`'s group-level cross-off applies the same rule to
+  "any member". `orderedGroups` now buckets by state across the WHOLE group (0 asking — oldest
+  open request's `createdAt` first, 1 working, 2 failed, 3 idle, 4 done/other) instead of only
+  "has an open request or not"; ties keep the feed's own order (an enumerated+offset stable sort)
+  so nothing reshuffles between polls when nothing material changed. `doneEarlierGroups` now
+  accepts `.idle` alongside `.done` (not just `.done`), uses the LATEST `updatedAt` across the
+  whole group as "last change" (one stale agent doesn't collapse a group another member just
+  touched), and a `.failed` member always disqualifies a group, however old. `recentGroups` and
+  `doneEarlierGroups` both guard `!agents.isEmpty` explicitly so a group with an empty `agents`
+  array can never surface as a blank row or feed an `allSatisfy` vacuous-true bug. All five public
+  `GroupingRules` signatures and `FeedStaleness.linkState`'s signature are unchanged (board
+  decision, queen 14:48:21).
+  `Agent HuddleTests/FeedTests.swift`: rewrote the dismissal tests that pinned the old
+  `updatedAt`-based behaviour (now pinned to `workingSince` instead, plus a test proving
+  `updatedAt` alone no longer brings a row back); added coverage for the group-level "any member"
+  rule, the new 5-bucket order (including the asking-bucket oldest-first tie-break and a
+  same-bucket-stays-stable-across-polls check), done-earlier's idle/failed/last-change rules, the
+  empty-`agents` defensive case, `RedirectPolicy`, `FeedResponseRules`, and every `FeedClient`
+  branch (success, 401-retry-then-success, 401-twice-signed-out, 404, 5xx, network error, HTML
+  body, version>1, undecodable body, token-provider-throws). 68 (round-2 baseline) -> 98 (30 new).
+- Current state: `bash Tools/test.sh` 98/98 (was 68), `bash Tools/test-server.sh` 3/3 unaffected,
+  `swiftc -parse` on `App/Feed/URLSessionTransport.swift` clean. No new `.swift` files added
+  (helpers/types live inside the four owned files per the shared rules); only the claimed
+  footprint touched. Not yet pushed/CI'd — next step.
+- Next steps: push, dispatch Mac CI, confirm `Executed N tests` = 70 (shared baseline mentioned in
+  the brief) + this lane's additions, confirm build gate green, report SHA/run id/count.
+- Blockers: none. Nothing posted on the board (14:47:52-14:56:10) touches this lane's footprint;
+  `detail` and `shell` are already CI-green and didn't change anything I own.
 
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
