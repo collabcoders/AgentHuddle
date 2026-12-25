@@ -11,6 +11,32 @@
 
 ## Log
 
+## 2026-12-25 18:09 — wire lane — DONE: r3-wire.md complete, Mac CI green
+- What changed: nothing further; this entry closes out `briefs/r3-wire.md`. Mac CI run
+  51826755675 on `8a1073d` is green: build (`TEST BUILD SUCCEEDED`), test (`Executed 226 tests,
+  with 0 failures`), server plugin (42 passed), headless app launch (8s), snapshots (13 PNGs).
+  Arithmetic: 217 (prior wire total, itself 205 base + 12 r2 additions) + 9 r3 additions = 226 —
+  2 `AgentCopy` field-survival tests, 3 sign-in-tracking/signed-out-halts `HuddleStoreTests`, 1
+  onChange-before-first-feed test, 3 `NotifierTests` (queue/refuse/withdraw). All 7
+  `r3-wire.md` items done (see the five entries below for the item-by-item detail and exact SHAs):
+  item 1 (THE BLOCKER — sign-in-in-progress tracking replaces the wrong `linkState != .connecting`
+  guard; a signed-out poll now halts timer+prompt watcher+clears `promptProblem`; `setPanelOpen`
+  respects the halt; `signInAction` only rebuilds services on actual success), item 2 (`onChange`
+  merges over the last RAW feed, never `self.feed`), items 3/4 (shared `AgentCopy` — `sessionId`
+  and the feed's own `updatedAt` both survive), item 5 (`Notifier` queues while permission is
+  pending), item 6 (class comment restored), item 7 (confirmed `AgentHuddleApp.swift:141`).
+  Self-caught along the way (not brief items, but real): an out-of-footprint pbxproj regen (fixed
+  by folding `AgentCopy` into an already-registered file, posted a `gotcha`) and a Task-scheduling
+  test flake in `NotifierTests` (same class of issue as r2's flake, same fix: `async` + a short
+  `Task.sleep`).
+- Current state: pushed, CI green, posted `done` to the swarm board (`done.wire.180909`). Ready
+  for the PM to merge. Noted, out of scope: `look`'s 17:59:42 contract for
+  `RequestRules.allowBlockedByUnseenCommand`/`allowBlockedHintText` + a `HuddleStore.
+  expandedCommandIds`/`setCommandExpanded` seam is explicitly "at the merge" — left for the PM's
+  integration pass, not this brief.
+- Next steps: none for this lane; PM merges `harness/20261225-152257-7eb7/wire` at `8a1073d`.
+- Blockers: none.
+
 ## 2026-12-25 18:08 — wire lane — r3 step 6: fixed a Task-scheduling flake in NotifierTests
 - What changed: first Mac CI dispatch of the footprint fix (run 51826483757 on `9a919c5`) failed
   one assertion: `testSecondNotificationQueuesWhileTheFirstGrantIsStillPendingThenBothPostOnGrant`
