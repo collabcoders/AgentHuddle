@@ -757,8 +757,11 @@ final class LoopbackListenerTests: XCTestCase {
         try await listener.bind()
         async let waiting = listener.waitForCallback(expectedState: "xyz", timeout: 5)
         _ = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=access_denied&state=xyz")!)
-        await XCTAssertThrowsErrorAsync(try await waiting) {
-            XCTAssertEqual($0 as? LoopbackError, .provider("access_denied"))
+        do {
+            _ = try await waiting
+            XCTFail("expected a provider error")
+        } catch {
+            XCTAssertEqual(error as? LoopbackError, .provider("access_denied"))
         }
     }
 }

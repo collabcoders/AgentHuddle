@@ -11,6 +11,15 @@
 
 ## Log
 
+## 2026-12-25 19:12 — auth lane (round 2): fix Mac CI compile error #2 (async let capture)
+- What changed: Mac CI (`2f0a9f2`) build-for-testing failed: `testProviderErrorEndsSignIn`
+  (`LoopbackListenerTests`) passed an `async let` binding through the `XCTAssertThrowsErrorAsync`
+  helper's `@autoclosure` parameter — "capturing 'async let' variables is not supported". Inlined
+  a plain `do`/`catch` instead (no closure involved).
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (unchanged — Linux never compiles
+  this Mac-only test file body at all). Re-dispatching Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 19:05 — auth lane (round 2): fix Mac CI compile errors (not caught by Linux parse)
 - What changed: Mac CI (`14256ac7`, `ca29a18`) failed to BUILD — 5 errors Linux `swiftc -parse`
   can't catch (it only checks syntax, not types): `Result<String, Error>` uses the existential
