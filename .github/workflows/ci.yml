@@ -55,6 +55,7 @@ jobs:
               -scheme "Agent Huddle" \
               -destination 'platform=macOS' \
               -configuration Debug \
+              -derivedDataPath .build/xcode \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGN_IDENTITY= \
               build-for-testing > build.log 2>&1 || status=$?
@@ -80,6 +81,7 @@ jobs:
               -scheme "Agent Huddle" \
               -destination 'platform=macOS' \
               -configuration Debug \
+              -derivedDataPath .build/xcode \
               CODE_SIGNING_ALLOWED=NO \
               CODE_SIGN_IDENTITY= \
               test-without-building > test.log 2>&1 || status=$?

@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-25 16:15 — scaffold dev
+- What changed: fix CI round 2's only failure. `.github/workflows/ci.yml`: Build and Test steps
+  now pass `-derivedDataPath .build/xcode` (same path `Tools/run-app.sh`/"App opens"/"Snapshots"
+  already expect) — without it xcodebuild used the default `~/Library/Developer/Xcode/DerivedData/...`
+  location, so "App opens" couldn't find the built binary ("binary not found at
+  .build/xcode/Build/Products/Debug/Agent Huddle.app/...").
+- Current state: CI run 51795950038 (head `dd5928e`) — Build SUCCEEDED, Test green (`Executed 17
+  tests, with 0 failures` — matches `baseline.tests`), Server plugin tests green (3 passed), then
+  "App opens" FAILED on the missing-binary path above; "Snapshots" never ran (job stopped). This
+  is CI round 3 after the derived-data-path fix; Linux gate unaffected (no Swift source changed).
+- Next steps: push, dispatch, wait, confirm App opens + Snapshots actually run and stay green,
+  download the snapshots artifact and look at every PNG.
+- Blockers: none.
+
 ## 2026-12-25 16:05 — scaffold dev
 - What changed: fix CI round 1's only build error. `App/SnapshotRunner.swift`: marked the whole
   `enum SnapshotRunner` `@MainActor` and switched its delay from `DispatchQueue.main.asyncAfter`
