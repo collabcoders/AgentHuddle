@@ -3,9 +3,6 @@
 One command per block — paste each into Terminal in order. Assumes git + Xcode only (no Homebrew, no admin).
 Repos live as siblings under `/Users/jarguelles/Documents`.
 
-**State 2026-12-25: there is no app to run yet.** This file gets the run command when the scaffold lands.
-The CI runner is installed, so Mac builds can run.
-
 ## 1. Get the repo
 
 ```bash
@@ -26,4 +23,16 @@ bash /Users/jarguelles/Documents/AgentHuddle/Tools/install-ci-runner.sh
 
 ## 3. Run the app
 
-Not available yet. Coming with the scaffold: `bash Tools/run-app.sh`, and F5 in VS Code.
+```bash
+cd /Users/jarguelles/Documents/AgentHuddle && git pull && bash Tools/run-app.sh
+```
+
+This builds `Agent Huddle.xcodeproj` and opens the app. It shows up as a small robot icon in
+your menu bar (top-right of the screen) — click it to open the panel. There is no Dock icon on
+purpose. The first run shows a built-in demo team (`HUDDLE_DEMO=1` also works as an environment
+variable if you want to force it).
+
+F5 in VS Code (or the default build task) runs the same script. Opening the folder in Xcode and
+pressing ⌘R, or `swift run`, starts a different thing — a windowless Core-package build — so
+always use `Tools/run-app.sh` (or the generated `Agent Huddle.xcodeproj`'s own scheme, run from
+Xcode once it is open) to see the app itself.

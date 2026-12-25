@@ -29,13 +29,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var notifier: Notifier?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let dir = ProcessInfo.processInfo.environment["HUDDLE_SNAPSHOT_DIR"] {
+            // Snapshot mode (section 6): no status item, no popover shown on screen —
+            // `SnapshotRunner` renders every screen offscreen and calls `exit()` itself.
+            SnapshotRunner.run(outputDir: dir)
+            return
+        }
+        if ProcessInfo.processInfo.environment["HUDDLE_CI_HEADLESS"] != nil {
+            // CI's "App opens" check (ci.yml): prove the binary launches and keeps running with
+            // ZERO on-screen footprint — no status item, no popover, no Dock icon, no sound, no
+            // permission prompt. The runner is Johnny's own Mac; CI must stay invisible to him.
+            return
+        }
+
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.title = "🤖"
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
 
-        let snapshotMode = ProcessInfo.processInfo.environment["HUDDLE_SNAPSHOT_DIR"] != nil
-        let host = NSHostingController(rootView: HuddleRoot(solidBackground: snapshotMode).environmentObject(store))
+        let host = NSHostingController(rootView: HuddleRoot().environmentObject(store))
         host.sizingOptions = .preferredContentSize
         popover.contentViewController = host
         popover.behavior = .transient
@@ -61,10 +73,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         keyMonitor.start { [weak self] event in
             guard let self, self.popover.isShown else { return false }
             return self.store.handleKey(self.keyName(for: event))
-        }
-
-        if let dir = ProcessInfo.processInfo.environment["HUDDLE_SNAPSHOT_DIR"] {
-            SnapshotRunner.run(outputDir: dir)
         }
     }
 

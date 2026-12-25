@@ -34,11 +34,41 @@
 - No Fable/deep subagents or reviews unless Johnny asks in that request; lanes run on `standard`.
 
 ## Environment & how-to
-- Run: not built yet. The scaffold adds `Tools/run-app.sh`, `.vscode/launch.json` and `.harness.json`.
-- Test: not built yet. Planned gates: `test` = `bash Tools/test.sh` (Core package on Linux, ends with `SUMMARY: <n> passed, <m> failed`), `build` = xcodebuild on the Mac (`platform.build = darwin`).
-- Linux Swift toolchain: `/opt/data/.local/swift/swift-6.0.3-RELEASE-debian12/usr/bin`, `LD_LIBRARY_PATH=/opt/data/.local/swift/shimlib`.
+- Run: `bash Tools/run-app.sh` (Mac, builds + opens `Agent Huddle.xcodeproj`'s app target).
+  `.vscode/launch.json`/`tasks.json` run the same script. `HUDDLE_DEMO=1` (or no sign-in yet)
+  shows the built-in demo team; `HUDDLE_DEMO=permission|question|queue|long|empty` picks a
+  variant (`Core/Demo/DemoTeam.swift`). `HUDDLE_SNAPSHOT_DIR=<dir>` renders the judged screens
+  offscreen to PNGs and exits; `HUDDLE_CI_HEADLESS=1` is the CI-only "stay alive, show nothing"
+  mode (no status item, no popover) — never use it outside CI.
+- Test (scaffold built 2026-12-25, verified green on this box):
+  `bash Tools/test.sh` — Core package tests on Linux/Mac (`swift test --package-path
+  Tools/CorePackage`), ends with `SUMMARY: <n> passed, <m> failed`; 17/17 at scaffold landing.
+  `bash Tools/test-server.sh` — Python tests for `Server/huddle/dashboard` (auto-creates
+  `Tools/.server-venv` with fastapi/httpx/pytest if the system python lacks them); 3/3 at
+  scaffold landing. `bash Tools/test.sh`/`test-server.sh` + `python3 Tools/gen_xcodeproj.py &&
+  git diff --exit-code -- '*.pbxproj'` are the Linux-side gates; `build` (xcodebuild) is
+  `platform.build: darwin` in `.harness.json` and only runs for real in CI on Johnny's Mac.
+- Linux Swift toolchain: `/opt/data/.local/swift/swift-6.0.3-RELEASE-debian12/usr/bin`,
+  `LD_LIBRARY_PATH=/opt/data/.local/swift/shimlib`.
 - Deploy: none (runs from Xcode / `Tools/run-app.sh` on his Mac).
-- Verified commands: none yet.
+- Verified commands (this box, 2026-12-25): `bash Tools/test.sh` (17 passed), `bash
+  Tools/test-server.sh` (3 passed), `python3 Tools/gen_xcodeproj.py` (unchanged/written,
+  self-checks clean), `python3 /opt/data/skills/.../pbxcheck.py` (0 dangling refs, 0 missing file
+  refs), `harness doctor --save` (test PASS, server PASS, build FAIL as a committed
+  `known_failure` — darwin-only, not runnable on this Linux box). Not yet verified: any real
+  Xcode build/test/launch on a Mac (next: the first CI run on `MacBook-Pro-agenthuddle`).
+- Repo layout: `Agent Huddle/Core/**` (Foundation-only, compiled by both the app target and
+  `Tools/CorePackage`, module `HuddleCore`): `Contract/` (the feed's wire types —
+  `docs/design/feed-contract.md` is the JSON doc), `Demo/DemoTeam.swift` (deterministic
+  `HUDDLE_DEMO` feed), `Presentation/` (RowText/DetailText, list/detail lanes),
+  `Rules/` (RequestRules/AttentionRules/GroupingRules, requests/shell/feed lanes), `Auth/` (PKCE
+  maths, auth lane), `Feed/` (client+staleness, feed lane), `Answer/` (`/api/ws` frame building,
+  answer lane). `Agent Huddle/App/**` + `Agent Huddle/UI/**`: SwiftUI/AppKit (`HuddleStore`,
+  `AgentHuddleApp`/`AppDelegate`, `SnapshotRunner` are PM-owned; `App/Shell`, `App/Auth`,
+  `App/Answer`, `UI/List`, `UI/Detail`, `UI/Requests`, `UI/Settings` are per-lane stubs;
+  `UI/HuddleRoot.swift` + `UI/Components.swift` are shared/PM-owned, ported from the MIT source).
+  `Agent HuddleTests/**`: one suite, dual import (`HuddleCore` on Linux / `@testable import
+  Agent_Huddle` in Xcode). `Server/huddle/dashboard/`: the VPS feed plugin (stub feed today).
 - Dashboard facts measured 2026-12-25: `/api/status` public, `auth_flows` = cookie + native_pkce, providers drain-secret + nous, version 1.1.0; every other path 401 without sign-in (real and bogus alike).
 - Team data on the VPS the feed reads: `/opt/data/cache/delegation/live/<deleg>/manifest.json` + `task-N.log` (`PROGRESS: NN% — step` lines), `/opt/data/dev-team/harness/runs/`, swarm boards, `/opt/data/cache/progress`, `/opt/data/sessions/sessions.json`, `/opt/data/dev-team/registry.md` (channel → project).
 - Dashboard plugins already on this box that overlap the feed: `founder-os` (`/roster`, `/stats`, `/feed`, `/conductor`, websocket `/events`; source `/opt/data/projects/founder-os`), `org-console` (`/org`), `harness` (`/runs`). The feed lane reads these FIRST and reuses or extends one where it fits (Johnny: extend the surface that exists before adding one); a new `huddle` plugin only for what none of them returns.

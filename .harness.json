@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "AgentHuddle",
+  "toolchain": "swift",
+  "gates": {
+    "test": "bash Tools/test.sh",
+    "server": "bash Tools/test-server.sh",
+    "build": "xcodebuild -project 'Agent Huddle.xcodeproj' -scheme 'Agent Huddle' -destination 'platform=macOS' -configuration Debug CODE_SIGNING_ALLOWED=NO build test"
+  },
+  "gate_order": [
+    "test",
+    "server",
+    "build"
+  ],
+  "heavy": [
+    "test",
+    "server",
+    "build"
+  ],
+  "sandboxed": [],
+  "e2e": {
+    "runner": "netns"
+  },
+  "platform": {
+    "build": "darwin"
+  },
+  "link_deps": [],
+  "append_only": [
+    "handoff.md",
+    "MEMORY.md"
+  ],
+  "branch": {
+    "integration": "main",
+    "base": "main"
+  },
+  "baseline": {
+    "tests": 17,
+    "known_failures": [
+      "build"
+    ]
+  },
+  "worktree_root": "../.harness-wt"
+}

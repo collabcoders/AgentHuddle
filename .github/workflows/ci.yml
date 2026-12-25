@@ -1,0 +1,198 @@
+name: CI
+
+# Runs on Johnny's Mac, on THIS repo's own self-hosted runner (`MacBook-Pro-agenthuddle`,
+# RUN_LOCAL.md). Never push this project's code to another repo to use that repo's runner.
+# The runner IS the Mac Johnny works on: every step below must stay invisible to him —
+# no window, no popover on screen, no keyboard focus, no sound, no permission/notification
+# prompt, no Keychain read, no non-loopback socket (HUDDLE_CI_HEADLESS / HUDDLE_SNAPSHOT_DIR
+# both skip the status item and popover entirely — see AgentHuddleApp.swift).
+on:
+  push:
+    branches: [main, scaffold]
+  workflow_dispatch:
+    inputs:
+      hosted:
+        description: "Run on GitHub's paid macOS runner instead of Johnny's Mac"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  build-test:
+    name: xcodebuild build + test (macOS)
+    runs-on: ${{ inputs.hosted && 'macos-latest' || fromJSON('["self-hosted","macOS","johnny-mac"]') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Project file is generated from the folders
+        run: |
+          python3 Tools/gen_xcodeproj.py
+          git diff --exit-code -- "Agent Huddle.xcodeproj/project.pbxproj"
+
+      # Two xcodebuild runs (build, then test), each kept awake for at most 5 minutes with
+      # `caffeinate`, and each REPORTS ITS RESULT AS A COMMIT COMMENT right away: the runner is a
+      # laptop that may fall asleep mid-job, and a job that loses its runner uploads no log at all.
+      - name: Build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          status=0
+          caffeinate -i -t 300 xcodebuild \
+              -project "Agent Huddle.xcodeproj" \
+              -scheme "Agent Huddle" \
+              -destination 'platform=macOS' \
+              -configuration Debug \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGN_IDENTITY= \
+              build-for-testing > build.log 2>&1 || status=$?
+          {
+            echo "CI build (exit $status) on $(sw_vers -productVersion), $(xcodebuild -version | tr '\n' ' ')"
+            echo '```'
+            grep -E "error:|warning: var|BUILD (SUCCEEDED|FAILED)|TEST BUILD (SUCCEEDED|FAILED)|xcodebuild: error" build.log | sed -E 's#^.*/Agent Huddle#Agent Huddle#' | sort -u | head -80
+            echo '```'
+          } > build-summary.md
+          cat build-summary.md
+          python3 Tools/ci_comment.py build-summary.md || true
+          if [ "$status" -ne 0 ]; then tail -60 build.log; fi
+          exit $status
+
+      - name: Test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          status=0
+          caffeinate -i -t 300 xcodebuild \
+              -project "Agent Huddle.xcodeproj" \
+              -scheme "Agent Huddle" \
+              -destination 'platform=macOS' \
+              -configuration Debug \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGN_IDENTITY= \
+              test-without-building > test.log 2>&1 || status=$?
+          cat test.log >> build.log
+          {
+            echo "CI test (exit $status)"
+            echo '```'
+            grep -E "Executed [0-9]+ tests|error:|Test Case .* failed|\*\* TEST (SUCCEEDED|FAILED|EXECUTE FAILED)" test.log | sort -u | tail -60
+            echo '```'
+          } > test-summary.md
+          cat test-summary.md
+          python3 Tools/ci_comment.py test-summary.md || true
+          exit $status
+
+      - name: Server plugin tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          status=0
+          bash Tools/test-server.sh > server.log 2>&1 || status=$?
+          {
+            echo "CI server plugin tests (exit $status)"
+            echo '```'
+            tail -40 server.log
+            echo '```'
+          } > server-summary.md
+          cat server-summary.md
+          python3 Tools/ci_comment.py server-summary.md || true
+          exit $status
+
+      - name: App opens
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          status=0
+          APP=".build/xcode/Build/Products/Debug/Agent Huddle.app"
+          BIN="$APP/Contents/MacOS/Agent Huddle"
+          if [ ! -x "$BIN" ]; then
+            echo "binary not found at $BIN"
+            status=1
+          else
+            HUDDLE_CI_HEADLESS=1 HUDDLE_DEMO=1 caffeinate -i -t 60 "$BIN" &
+            APP_PID=$!
+            sleep 8
+            if kill -0 "$APP_PID" 2>/dev/null; then
+              echo "App opens: still running after 8 s (pid $APP_PID, headless — no window, no status item)"
+            else
+              echo "App opens: the app quit within 8 s"
+              status=1
+            fi
+            # Quit ONLY the copy this job started, by PID — never pkill by name, which would
+            # also kill any copy of Agent Huddle Johnny is running himself.
+            kill "$APP_PID" 2>/dev/null || true
+            wait "$APP_PID" 2>/dev/null || true
+          fi
+          printf 'CI app launch (exit %s): %s\n' "$status" "$( [ "$status" -eq 0 ] && echo 'Agent Huddle launched headless and stayed open 8 s' || echo 'launch FAILED' )" > launch-summary.md
+          cat launch-summary.md
+          python3 Tools/ci_comment.py launch-summary.md || true
+          exit $status
+
+      - name: Snapshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          status=0
+          APP=".build/xcode/Build/Products/Debug/Agent Huddle.app"
+          BIN="$APP/Contents/MacOS/Agent Huddle"
+          mkdir -p snapshots
+          if [ ! -x "$BIN" ]; then
+            echo "binary not found at $BIN"
+            status=1
+          else
+            HUDDLE_CI_HEADLESS=1 HUDDLE_SNAPSHOT_DIR="$PWD/snapshots" caffeinate -i -t 60 "$BIN" &
+            SNAP_PID=$!
+            for _ in $(seq 1 30); do
+              kill -0 "$SNAP_PID" 2>/dev/null || break
+              sleep 1
+            done
+            if kill -0 "$SNAP_PID" 2>/dev/null; then
+              echo "Snapshots: timed out after 30 s, killing pid $SNAP_PID"
+              kill "$SNAP_PID" 2>/dev/null || true
+              status=1
+            else
+              wait "$SNAP_PID" 2>/dev/null || status=$?
+            fi
+          fi
+          {
+            echo "CI snapshots (exit $status)"
+            echo '```'
+            ls -la snapshots 2>&1
+            echo '```'
+          } > snapshots-summary.md
+          cat snapshots-summary.md
+          python3 Tools/ci_comment.py snapshots-summary.md || true
+          exit $status
+
+      - name: Upload snapshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: snapshots
+          if-no-files-found: warn
+
+      - name: Upload build log
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: warn

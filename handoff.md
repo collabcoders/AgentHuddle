@@ -11,6 +11,34 @@
 
 ## Log
 
+## 2026-12-25 15:40 — scaffold dev
+- What changed: `.harness.json` (`test`=`bash Tools/test.sh`, `server`=`bash Tools/test-server.sh`,
+  `build`=xcodebuild, `platform.build: darwin`, `known_failures: ["build"]`, branch base/integration
+  `main`, `append_only` handoff.md+MEMORY.md, `baseline.tests: 17`) — `harness doctor --save` run,
+  red gate matches committed known_failures, nothing changed (already correct). `.github/workflows/ci.yml`
+  (push to main+scaffold, workflow_dispatch, cancel-in-progress: true, runs on
+  `[self-hosted, macOS, johnny-mac]`): generated-project check, Build, Test, Server plugin tests,
+  then "App opens" (`HUDDLE_CI_HEADLESS=1 HUDDLE_DEMO=1`, launches the binary directly — not
+  `open`/`run-app.sh` — so the PID is known and ONLY that PID is killed afterward, never a
+  name-based `pkill` that could hit a copy Johnny is running himself), then "Snapshots"
+  (`HUDDLE_CI_HEADLESS=1 HUDDLE_SNAPSHOT_DIR=...`, uploaded as artifact `snapshots`). Every step
+  posts a commit comment and survives the runner sleeping mid-job (build-log always uploaded).
+  `AgentHuddleApp.swift`: `HUDDLE_CI_HEADLESS` now short-circuits `applicationDidFinishLaunching`
+  before any status item/popover is created — CI's two runtime checks are provably invisible on
+  Johnny's own screen. `docs/design/feed-contract.md` (full JSON example matching the Swift test
+  fixture verbatim) and `docs/design/answer-path.md` (the /api/ws frames, who builds what, what's
+  unproven). RUN_LOCAL.md / MEMORY.md updated with verified commands and the real repo layout.
+  `/opt/data/projects/agent-huddle-work/briefs/claims.json` written (8 disjoint lane slices).
+- Current state: `bash Tools/test.sh` 17/17, `bash Tools/test-server.sh` 3/3, `pbxcheck.py` clean,
+  `harness doctor --save` clean (test/server PASS, build FAIL matches known_failures) — all on
+  this Linux box. Nothing built on a Mac yet; this is the last scaffold commit before the first
+  CI dispatch.
+- Next steps: push, dispatch `ci.yml` on `scaffold`, wait on the run by head SHA, read the result,
+  fix and re-push if red, download+look at the `snapshots` artifact once green.
+- Blockers: none; first real risk is whatever the Mac compiler finds that `-parse` on Linux
+  cannot (AppKit/SwiftUI/Carbon API usage was written from idioms proven in
+  `PlaylistDJTools`/the MIT `oss-ref`, but none of it has compiled on a real Xcode yet).
+
 ## 2026-12-25 15:20 — scaffold dev
 - What changed: `Tools/test.sh` (green on Linux: `SUMMARY: 17 passed, 0 failed`), `Tools/run-app.sh`,
   `Tools/ci_comment.py`, `.vscode/{launch,tasks,settings}.json`, `THIRD_PARTY_NOTICES.md` (full
