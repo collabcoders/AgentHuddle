@@ -22,19 +22,6 @@ struct SettingsScreen: View {
     @EnvironmentObject var store: HuddleStore
     @State private var urlDraft: String = ""
     @State private var urlError: String?
-    @State private var signInTask: Task<Void, Never>?
-    @State private var showDemoTeam: Bool = false
-
-    /// A second `AppSettings()` instance on the SAME `.standard` suite the app delegate's real
-    /// one reads/writes (the type holds no state besides that suite, so the two stay in sync —
-    /// never a second source of truth). This branch builds AGAINST MAIN's `HuddleStore`, which
-    /// has no `demoMode` yet — core has since posted the contract on the round-2 swarm board
-    /// (`HuddleStore gains var demoMode: Bool, passthrough to AppSettings.showDemoOverride, calls
-    /// connectionChanged() on set`) but that only exists in core's own worktree until the harness
-    /// merges. The PM should drop this `liveSettings` workaround and bind `demoTeamBinding`
-    /// straight to `store.demoMode` once that lands — swapping it now would fail THIS branch's
-    /// own build (same reason shell/answer's new cross-lane APIs aren't called from core yet).
-    private let liveSettings = AppSettings()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -48,9 +35,9 @@ struct SettingsScreen: View {
             }
             linkStateLine
             HStack(spacing: 10) {
-                PillButton(title: buttonTitle, primary: isPrimaryButton, action: buttonAction)
+                PillButton(title: buttonDecision.title, primary: buttonDecision.isPrimary, action: buttonAction)
                 Spacer()
-                Toggle("Show demo team", isOn: demoTeamBinding)
+                Toggle("Show demo team", isOn: $store.demoMode)
                     .toggleStyle(.switch)
                     .font(.system(size: 11))
                     .foregroundStyle(Color.huddleDim)
@@ -59,10 +46,7 @@ struct SettingsScreen: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.huddleCard))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.huddleStroke, lineWidth: 1))
-        .onAppear {
-            urlDraft = store.dashboardURL
-            showDemoTeam = liveSettings.demoMode
-        }
+        .onAppear { urlDraft = store.dashboardURL }
     }
 
     // MARK: - URL draft (D9: a local draft, saved on Return or "Sign in", never per keystroke)
@@ -76,8 +60,18 @@ struct SettingsScreen: View {
             let normalized = try PKCE.validatedBaseURL(urlDraft)
             urlDraft = normalized.absoluteString
             urlError = nil
+            // Round-3 item 2: the stored session isn't tied to a server — saving a DIFFERENT
+            // origin while signed in would otherwise send the old session's access token (and,
+            // on expiry, its refresh token) to the new host. Sign out FIRST, while the OLD url
+            // is still set (so the logout call targets the OLD server), then save the new one.
+            // Same origin with a different path or trailing slash keeps the session.
+            if let oldOrigin = try? PKCE.validatedBaseURL(store.dashboardURL), !PKCE.sameOrigin(oldOrigin, normalized) {
+                store.signOutAction()
+            }
+            // `store.dashboardURL`'s setter already calls `connectionChanged()` (round-2 item 5,
+            // board contract queen 15:23:23) — calling it again here would rebuild the feed/
+            // session services twice for one save.
             store.dashboardURL = normalized.absoluteString
-            store.connectionChanged() // no-op in THIS branch today (core wires it; see gotcha post)
         } catch {
             urlError = Self.urlErrorMessage(for: error)
         }
@@ -93,53 +87,38 @@ struct SettingsScreen: View {
 
     // MARK: - Sign in / Cancel / Sign out button
 
-    private var isSignedIn: Bool {
-        switch store.linkState {
-        case .connecting, .live, .stale: return true
-        case .demo, .signedOut, .failed: return false
-        }
+    /// Round-2 PM correction (swarm board queen 17:51:00): `LinkState.connecting` is NOT "a
+    /// sign-in is in flight" — it also covers the first load after launch, a dashboard URL save,
+    /// and the demo switch. The actual decision lives in `Core/Auth`'s pure
+    /// `SettingsButtonRules.decision`, fed by `App/Auth`'s own in-process signals
+    /// (`SignInSignal.isRunning` — set only while `SessionController.signIn()` itself is
+    /// running, so "Cancel" never appears during a slow first load with a valid session, which
+    /// used to call `signOut()` and clear it — and `SignedInSignal.isActive`, for telling a
+    /// sign-in attempt that never had a session apart from a feed hiccup after a real one).
+    private var buttonDecision: SettingsButtonRules.Decision {
+        SettingsButtonRules.decision(
+            linkState: store.linkState, isSigningIn: SignInSignal.isRunning, signedInSignalActive: SignedInSignal.isActive
+        )
     }
-
-    private var isSigningIn: Bool { signInTask != nil }
-
-    private var buttonTitle: String {
-        if isSigningIn { return "Cancel" }
-        if isSignedIn { return "Sign out" }
-        if case .failed = store.linkState { return "Retry" }
-        return "Sign in"
-    }
-
-    /// "Sign out" (and "Cancel") are never the lime primary button (D9) — only "Sign in"/"Retry" are.
-    private var isPrimaryButton: Bool { !isSignedIn && !isSigningIn }
 
     private func buttonAction() {
-        if isSigningIn {
-            signInTask?.cancel() // SessionController.signIn() reacts via withTaskCancellationHandler.
-            return
-        }
-        if isSignedIn {
+        switch buttonDecision.action {
+        case .signOut:
+            // Pressing "Cancel" mid sign-in just calls `store.signOutAction()` — exactly what
+            // `SessionController.signOut()` already does (`listener?.stop()` ends the pending
+            // loopback wait), so the real running attempt stays reachable no matter how many
+            // times this view is torn down and rebuilt while it's in flight (round-2 item 5).
             store.signOutAction()
-            return
+        case .signIn:
+            saveURL()
+            guard urlError == nil else { return }
+            // Round-2 item 5: starting a real sign-in while "Show demo team" is on would
+            // otherwise leave both on at once — turn the switch off first (its own setter
+            // already calls `connectionChanged()`, so this alone flips the panel back to the
+            // real feed).
+            if store.demoMode { store.demoMode = false }
+            Task { await store.signInAction() }
         }
-        saveURL()
-        guard urlError == nil else { return }
-        signInTask = Task {
-            await store.signInAction()
-            signInTask = nil
-        }
-    }
-
-    // MARK: - Demo team switch (D9: works in both directions, independent of a saved URL)
-
-    private var demoTeamBinding: Binding<Bool> {
-        Binding(
-            get: { showDemoTeam },
-            set: { newValue in
-                showDemoTeam = newValue
-                liveSettings.demoMode = newValue
-                store.connectionChanged()
-            }
-        )
     }
 
     // MARK: - Link state line (D12: nothing silent)

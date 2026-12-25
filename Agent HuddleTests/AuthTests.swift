@@ -112,6 +112,107 @@ final class AuthTests: XCTestCase {
             XCTAssertEqual($0 as? DashboardURLError, .invalidURL)
         }
     }
+
+    // MARK: - sameOrigin (both platforms; round-3 item 2 — a changed origin must sign out first)
+
+    func testSameOriginExactMatch() {
+        XCTAssertTrue(PKCE.sameOrigin(URL(string: "https://dash.example.com")!, URL(string: "https://dash.example.com")!))
+    }
+
+    func testSameOriginIgnoresPathAndTrailingSlash() {
+        let a = URL(string: "https://dash.example.com")!
+        let b = URL(string: "https://dash.example.com/some/path/?x=1")!
+        XCTAssertTrue(PKCE.sameOrigin(a, b))
+    }
+
+    func testSameOriginRequiresSameHost() {
+        XCTAssertFalse(PKCE.sameOrigin(URL(string: "https://a.example.com")!, URL(string: "https://b.example.com")!))
+    }
+
+    func testSameOriginRequiresSameScheme() {
+        XCTAssertFalse(PKCE.sameOrigin(URL(string: "https://dash.example.com")!, URL(string: "http://dash.example.com")!))
+    }
+
+    func testSameOriginRequiresSamePort() {
+        XCTAssertFalse(PKCE.sameOrigin(URL(string: "https://dash.example.com:8443")!, URL(string: "https://dash.example.com")!))
+    }
+
+    func testSameOriginIsCaseInsensitiveOnSchemeAndHost() {
+        XCTAssertTrue(PKCE.sameOrigin(URL(string: "HTTPS://Dash.Example.com")!, URL(string: "https://dash.example.com")!))
+    }
+
+    // MARK: - SettingsButtonRules (both platforms; round-2 PM correction, swarm board queen
+    // 17:51:00 — LinkState.connecting is NOT "a sign-in is in flight" on its own)
+
+    func testButtonDecisionFirstLoadWithSessionShowsSignOut() {
+        let decision = SettingsButtonRules.decision(linkState: .connecting, isSigningIn: false, signedInSignalActive: true)
+        XCTAssertEqual(decision, .init(title: "Sign out", isPrimary: false, action: .signOut))
+    }
+
+    func testButtonDecisionFirstLoadWithoutSessionShowsSignIn() {
+        let decision = SettingsButtonRules.decision(linkState: .connecting, isSigningIn: false, signedInSignalActive: false)
+        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true, action: .signIn))
+    }
+
+    func testButtonDecisionSignInRunningShowsCancelRegardlessOfSignedInSignal() {
+        for signedIn in [true, false] {
+            let decision = SettingsButtonRules.decision(linkState: .connecting, isSigningIn: true, signedInSignalActive: signedIn)
+            XCTAssertEqual(decision, .init(title: "Cancel", isPrimary: false, action: .signOut))
+        }
+    }
+
+    func testButtonDecisionSignInFailedShowsRetry() {
+        let decision = SettingsButtonRules.decision(linkState: .failed(message: "x"), isSigningIn: false, signedInSignalActive: false)
+        XCTAssertEqual(decision, .init(title: "Retry", isPrimary: true, action: .signIn))
+    }
+
+    func testButtonDecisionFeedFailedWhileSignedInStillShowsSignOut() {
+        let decision = SettingsButtonRules.decision(linkState: .failed(message: "x"), isSigningIn: false, signedInSignalActive: true)
+        XCTAssertEqual(decision, .init(title: "Sign out", isPrimary: false, action: .signOut))
+    }
+
+    func testButtonDecisionSignedOutShowsSignIn() {
+        let decision = SettingsButtonRules.decision(linkState: .signedOut, isSigningIn: false, signedInSignalActive: false)
+        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true, action: .signIn))
+    }
+
+    func testButtonDecisionLiveAndStaleAlwaysShowSignOut() {
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .live, isSigningIn: false, signedInSignalActive: false),
+            .init(title: "Sign out", isPrimary: false, action: .signOut)
+        )
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .stale(since: 0), isSigningIn: false, signedInSignalActive: false),
+            .init(title: "Sign out", isPrimary: false, action: .signOut)
+        )
+    }
+
+    func testButtonDecisionDemoNeverShowsSignOutEvenWithAnActiveSession() {
+        // The demo switch is independent of a real session: showing demo data always offers
+        // "Sign in" (to switch to live mode), never "Sign out", even if a session is on disk.
+        let decision = SettingsButtonRules.decision(linkState: .demo, isSigningIn: false, signedInSignalActive: true)
+        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true, action: .signIn))
+    }
+
+    func testButtonDecisionActionGroupsCancelWithSignOutAndRetryWithSignIn() {
+        // Round-3 item 7: `action` is what `SettingsScreen.buttonAction()` switches on now,
+        // never a `title` string comparison — "Cancel" and "Sign out" both mean `.signOut`
+        // (both already go through `SessionController.signOut()`); "Retry" and "Sign in" both
+        // mean `.signIn`.
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .connecting, isSigningIn: true, signedInSignalActive: false).action, .signOut
+        )
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .live, isSigningIn: false, signedInSignalActive: false).action, .signOut
+        )
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .failed(message: "x"), isSigningIn: false, signedInSignalActive: false).action,
+            .signIn
+        )
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .signedOut, isSigningIn: false, signedInSignalActive: false).action, .signIn
+        )
+    }
 }
 
 #if canImport(HuddleCore)
@@ -119,26 +220,107 @@ final class AuthTests: XCTestCase {
 // this suite only runs via Xcode on macOS (the CorePackage target never compiles this file's body).
 #else
 import Network
+import Security
 
 /// In-memory `TokenStore` fake — never touches the real Keychain (team rule: CI/tests must not).
-private final class FakeTokenStore: TokenStore {
+/// `failNextSave` (round-2 item 6) simulates a `KeychainTokenStore`-style save that silently
+/// fails, via the same `FallibleTokenSave` seam `SessionController` checks. `saveCount` (round-2
+/// PM correction) lets a test prove a stale/superseded `signIn()` did NOT re-save its session.
+private final class FakeTokenStore: TokenStore, FallibleTokenSave {
     private(set) var saved: StoredSession?
     var cleared = false
+    var failNextSave = false
+    private(set) var lastSaveFailed = false
+    private(set) var saveCount = 0
 
     func load() -> StoredSession? { saved }
-    func save(_ session: StoredSession) { saved = session; cleared = false }
+
+    func save(_ session: StoredSession) {
+        saveCount += 1
+        if failNextSave {
+            failNextSave = false
+            lastSaveFailed = true
+            return
+        }
+        saved = session
+        cleared = false
+        lastSaveFailed = false
+    }
+
     func clear() { saved = nil; cleared = true }
+}
+
+/// In-memory `SecureItemStore` (round-2 item 6: `KeychainTokenStoreTests` must never touch the
+/// real Keychain). `failNextAdd`/`failNextUpdate` simulate the real `SecItemAdd`/`SecItemUpdate`
+/// silently refusing a write.
+private final class FakeSecureItemStore: SecureItemStore {
+    private var items: [String: Data] = [:]
+    var failNextAdd = false
+    var failNextUpdate = false
+
+    private func key(_ query: [String: Any]) -> String {
+        "\(query[kSecAttrService as String] as? String ?? "")|\(query[kSecAttrAccount as String] as? String ?? "")"
+    }
+
+    func copyMatching(_ query: [String: Any]) -> (status: OSStatus, data: Data?) {
+        guard let data = items[key(query)] else { return (errSecItemNotFound, nil) }
+        return (errSecSuccess, data)
+    }
+
+    func add(_ attributes: [String: Any]) -> OSStatus {
+        if failNextAdd {
+            failNextAdd = false
+            return errSecIO
+        }
+        items[key(attributes)] = attributes[kSecValueData as String] as? Data
+        return errSecSuccess
+    }
+
+    func update(_ query: [String: Any], attributesToUpdate: [String: Any]) -> OSStatus {
+        if failNextUpdate {
+            failNextUpdate = false
+            return errSecIO
+        }
+        items[key(query)] = attributesToUpdate[kSecValueData as String] as? Data
+        return errSecSuccess
+    }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+        items.removeValue(forKey: key(query))
+        return errSecSuccess
+    }
 }
 
 /// Records every `(baseURL, session)` call it's given; a fake `SessionTransport` that copies the
 /// real handlers' shapes without any networking (`exchangeCode`/`refresh` return a `StoredSession`;
-/// `logout` is fire-and-forget on the real server too, so it returns `Void`).
+/// `logout` is fire-and-forget on the real server too, so it returns `Void`). `holdRefreshUntilReleased`
+/// (round-3 item 1) makes `refresh` suspend until `releaseRefresh()` is called, so a test can run
+/// `signOut()` (or a newer sign-in/refresh) WHILE an old session's refresh is still in flight.
 private final class FakeSessionTransport: SessionTransport {
     var exchangeResult: Result<StoredSession, Error> = .failure(SessionTransportError.networkError)
     var refreshResult: Result<StoredSession, Error> = .failure(SessionTransportError.networkError)
     private(set) var exchangeCalls: [(baseURL: URL, code: String, verifier: String)] = []
     private(set) var refreshCalls: [(baseURL: URL, refreshToken: String, provider: String)] = []
     private(set) var logoutCalls: [(baseURL: URL, session: StoredSession)] = []
+    var holdRefreshUntilReleased = false
+    private let lock = NSLock()
+    private var refreshReleased = false
+    private var refreshContinuation: CheckedContinuation<Void, Never>?
+
+    /// Resumes a held `refresh(...)` call. Deliberately NOT cancellation-aware (no `Task.sleep`
+    /// in the hold loop) — round-3 item 1's scenario is a refresh whose NETWORK CALL already
+    /// completed/is completing regardless of `SessionController.signOut()` cancelling the Swift
+    /// `Task` that's awaiting it (cancellation is cooperative/best-effort; it can't un-send an
+    /// HTTP request already past a certain point), so a test simulating that must not let
+    /// cancellation stop the hold either.
+    func releaseRefresh() {
+        lock.lock()
+        refreshReleased = true
+        let continuation = refreshContinuation
+        refreshContinuation = nil
+        lock.unlock()
+        continuation?.resume()
+    }
 
     func exchangeCode(baseURL: URL, code: String, verifier: String) async throws -> StoredSession {
         exchangeCalls.append((baseURL, code, verifier))
@@ -147,6 +329,18 @@ private final class FakeSessionTransport: SessionTransport {
 
     func refresh(baseURL: URL, session: StoredSession) async throws -> StoredSession {
         refreshCalls.append((baseURL, session.refreshToken, session.provider))
+        if holdRefreshUntilReleased {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if refreshReleased {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    refreshContinuation = continuation
+                    lock.unlock()
+                }
+            }
+        }
         return try refreshResult.get()
     }
 
@@ -156,23 +350,51 @@ private final class FakeSessionTransport: SessionTransport {
 }
 
 /// Fake `LoopbackListening` — lets tests drive `SessionController.signIn()` end to end (success,
-/// wrong state, provider `error`, cancellation) without a real socket.
+/// wrong state, provider `error`, cancellation) without a real socket. `holdUntilReleased`
+/// (round-2 PM correction: a stale/superseded `signIn()` must not clobber a newer one) makes
+/// `waitForCallback` suspend until `release()` or `stop()` is called, so a test can hold one
+/// `signIn()` call open while a second one runs concurrently.
 private final class FakeLoopbackListener: LoopbackListening {
     var port: Int = 54009
     var bindError: Error?
     var callbackResult: Result<String, Error> = .failure(LoopbackError.cancelled)
-    private(set) var stopped = false
+    var holdUntilReleased = false
+    private let lock = NSLock()
+    private var isStopped = false
+    private var isReleased = false
 
-    func bind() async throws {
+    var stopped: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return isStopped
+    }
+
+    func release() {
+        lock.lock(); isReleased = true; lock.unlock()
+    }
+
+    func bind(expectedState: String) async throws {
         if let bindError { throw bindError }
     }
 
-    func waitForCallback(expectedState: String, timeout: TimeInterval) async throws -> String {
-        try callbackResult.get()
+    func waitForCallback(timeout: TimeInterval) async throws -> String {
+        if holdUntilReleased {
+            while true {
+                lock.lock()
+                let stoppedNow = isStopped
+                let doneNow = isReleased || isStopped
+                lock.unlock()
+                if doneNow {
+                    if stoppedNow { throw LoopbackError.cancelled }
+                    break
+                }
+                try await Task.sleep(nanoseconds: 2_000_000)
+            }
+        }
+        return try callbackResult.get()
     }
 
     func stop() {
-        stopped = true
+        lock.lock(); isStopped = true; lock.unlock()
     }
 }
 
@@ -350,6 +572,312 @@ final class SessionControllerTests: XCTestCase {
         await controller.signIn()
         XCTAssertEqual(states.last, .signedOut)
     }
+
+    // MARK: - Round-2 item 6: a save that silently fails is a visible sentence, not a silent "live"
+
+    func testSignInWithFailedSaveReportsFailureNotLive() async throws {
+        let store = FakeTokenStore()
+        store.failNextSave = true
+        let transport = FakeSessionTransport()
+        transport.exchangeResult = .success(session())
+        let listener = FakeLoopbackListener()
+        listener.callbackResult = .success("the-code")
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        let controller = SessionController(
+            tokenStore: store, settings: settings, transport: transport,
+            opener: { _ in }, makeListener: { listener }
+        )
+        controller.onStateChange = { states.append($0) }
+        await controller.signIn()
+        guard case .failed = states.last else {
+            return XCTFail("expected .failed, got \(String(describing: states.last))")
+        }
+        XCTAssertNil(store.saved) // the fake never actually stored it either
+    }
+
+    // MARK: - Round-2 item 3: refreshedAccessToken() forces a refresh and shares the outcome
+
+    func testRefreshedAccessTokenForcesRefreshEvenWhenNotExpired() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 3600)) // nowhere near expiry — validAccessToken() would NOT refresh
+        let transport = FakeSessionTransport()
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        let token = try await controller.refreshedAccessToken()
+        XCTAssertEqual(token, "at-2")
+        XCTAssertEqual(transport.refreshCalls.count, 1)
+    }
+
+    func testRefreshedAccessTokenReturnsAlreadyNewTokenWithoutRefreshingAgain() async throws {
+        // Simulates "another caller already refreshed since the refused token was read": the
+        // store moves on to `at-2` via a path that never went through THIS controller (so
+        // `lastIssuedAccessToken` is still the stale `at-1`), and `refreshedAccessToken()` must
+        // notice and return `at-2` directly rather than refreshing a second time.
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 3600))
+        let transport = FakeSessionTransport()
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        _ = try await controller.validAccessToken() // sets lastIssuedAccessToken = "at-1"
+        store.save(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let token = try await controller.refreshedAccessToken()
+        XCTAssertEqual(token, "at-2")
+        XCTAssertEqual(transport.refreshCalls.count, 0) // never called — the newer token was already there
+    }
+
+    func testRefreshedAccessTokenSharesRefreshTaskWithValidAccessToken() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5)) // inside the margin — validAccessToken() refreshes too
+        let transport = FakeSessionTransport()
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        async let forced = controller.refreshedAccessToken()
+        async let valid = controller.validAccessToken()
+        let (a, b) = try await (forced, valid)
+        XCTAssertEqual(a, "at-2")
+        XCTAssertEqual(b, "at-2")
+        XCTAssertEqual(transport.refreshCalls.count, 1)
+    }
+
+    func testRefreshedAccessTokenThrowsNotSignedInWhenNoSession() async {
+        let controller = SessionController(tokenStore: FakeTokenStore(), settings: AppSettings(suite: AppSettings.throwawaySuite()))
+        await XCTAssertThrowsErrorAsync(try await controller.refreshedAccessToken()) {
+            XCTAssertEqual($0 as? SessionControllerError, .notSignedIn)
+        }
+    }
+
+    // MARK: - Round-2 item 5: SignedInSignal (the real "is there a session" signal Settings reads)
+
+    func testSignedInSignalTracksSignInAndSignOut() async {
+        SignedInSignal.isActive = false
+        let store = FakeTokenStore()
+        let transport = FakeSessionTransport()
+        transport.exchangeResult = .success(session())
+        let listener = FakeLoopbackListener()
+        listener.callbackResult = .success("the-code")
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(
+            tokenStore: store, settings: settings, transport: transport,
+            opener: { _ in }, makeListener: { listener }
+        )
+        await controller.signIn()
+        XCTAssertTrue(SignedInSignal.isActive)
+        controller.signOut()
+        XCTAssertFalse(SignedInSignal.isActive)
+    }
+
+    func testSignedInSignalStaysTrueAfterAnOutageDuringForcedRefresh() async throws {
+        // Round-2 item 4/5: a 503 while forcing a refresh is an outage, not a sign-out — the
+        // session (and therefore `SignedInSignal`) must survive it.
+        SignedInSignal.isActive = true
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 3600))
+        let transport = FakeSessionTransport()
+        transport.refreshResult = .failure(SessionTransportError.providerUnreachable)
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        await XCTAssertThrowsErrorAsync(try await controller.refreshedAccessToken())
+        XCTAssertTrue(SignedInSignal.isActive)
+    }
+
+    // MARK: - Round-2 PM correction (swarm board queen 17:51:00): a stale/superseded `signIn()`
+    // must never clobber whatever a newer attempt (or an explicit sign-out) already decided.
+
+    func testStaleAttemptSucceedingLateDoesNotOverrideANewerLiveOne() async throws {
+        let store = FakeTokenStore()
+        let transport = FakeSessionTransport()
+        transport.exchangeResult = .success(session())
+        let oldListener = FakeLoopbackListener()
+        oldListener.holdUntilReleased = true
+        oldListener.callbackResult = .success("old-code")
+        let newListener = FakeLoopbackListener()
+        newListener.callbackResult = .success("new-code")
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        var useOld = true
+        let controller = SessionController(
+            tokenStore: store, settings: settings, transport: transport,
+            opener: { _ in }, makeListener: { useOld ? oldListener : newListener }
+        )
+        controller.onStateChange = { states.append($0) }
+
+        let firstTask = Task { await controller.signIn() } // #1: hangs in waitForCallback
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        useOld = false
+        await controller.signIn() // #2: completes fully with "new-code"
+        XCTAssertEqual(states.last, .live)
+        XCTAssertEqual(transport.exchangeCalls.last?.code, "new-code")
+        XCTAssertEqual(store.saveCount, 1)
+
+        // The STALE #1 now "succeeds" late (simulating a cancelled/superseded attempt whose
+        // network call was already past the point of no return). Its OWN `exchangeCode` call
+        // still happens (and is recorded — nothing can un-happen a network call already in
+        // flight) but it must not re-save its session or re-report `.live` over #2's.
+        oldListener.release()
+        _ = await firstTask.value
+        XCTAssertEqual(states.last, .live)
+        XCTAssertEqual(store.saveCount, 1) // the stale attempt's own save never ran
+        XCTAssertEqual(store.saved?.accessToken, session().accessToken) // #2's session, untouched
+    }
+
+    func testCancelledEarlierAttemptDoesNotReportSignedOutOverANewerRunningOne() async throws {
+        let store = FakeTokenStore()
+        let transport = FakeSessionTransport()
+        let oldListener = FakeLoopbackListener()
+        oldListener.holdUntilReleased = true
+        let newListener = FakeLoopbackListener()
+        newListener.holdUntilReleased = true
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        var useOld = true
+        let controller = SessionController(
+            tokenStore: store, settings: settings, transport: transport,
+            opener: { _ in }, makeListener: { useOld ? oldListener : newListener }
+        )
+        controller.onStateChange = { states.append($0) }
+
+        let firstTask = Task { await controller.signIn() } // #1: hangs
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        useOld = false
+        let secondTask = Task { await controller.signIn() } // #2: also hangs, but is now "current"
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(states.last, .connecting)
+
+        // #1 gets cancelled/superseded and unwinds late — must NOT report `.signedOut` over #2,
+        // which is still legitimately running.
+        oldListener.stop()
+        _ = await firstTask.value
+        XCTAssertEqual(states.last, .connecting)
+
+        newListener.release()
+        _ = await secondTask.value
+    }
+
+    // MARK: - Round-3 item 1: a refresh racing signOut()/a newer sign-in must act on the
+    // session it started with, never a newer (or already-cleared) one.
+
+    func testOldRefreshSucceedingAfterSignOutDoesNotSignBackIn() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5)) // near expiry — validAccessToken() refreshes
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        let newTokens = StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        )
+        transport.refreshResult = .success(newTokens)
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        controller.onStateChange = { states.append($0) }
+
+        let refreshTask = Task { try? await controller.validAccessToken() } // hangs in transport.refresh
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        controller.signOut()
+        XCTAssertNil(store.saved)
+        XCTAssertEqual(states.last, .signedOut)
+
+        // The held-open refresh's network call now "completes" regardless (cancellation is
+        // cooperative/best-effort — it can't un-send an HTTP request already past a certain
+        // point) — it started with the OLD (now-cleared) session, so it must save nothing,
+        // report nothing, and revoke the new tokens it got back instead of leaving them live on
+        // the server with nothing local to show for them.
+        transport.releaseRefresh()
+        _ = await refreshTask.value
+        XCTAssertNil(store.saved) // still nothing saved — did NOT sign back in
+        XCTAssertEqual(states.last, .signedOut) // unchanged — never reported `.live`
+        // Two best-effort revokes: `signOut()`'s own (for the session that was active when
+        // Johnny signed out) plus this refresh's own orphan-revoke (for the NEW tokens it got
+        // back instead of saving) — the LAST one is the one this test cares about.
+        XCTAssertEqual(transport.logoutCalls.count, 2)
+        XCTAssertEqual(transport.logoutCalls.last?.session.accessToken, "at-2")
+    }
+
+    func testOldRefreshEndingInSessionExpiredDoesNotClearANewerSession() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5, refreshToken: "rt-old")) // near expiry
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        transport.refreshResult = .failure(SessionTransportError.sessionExpired)
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        controller.onStateChange = { states.append($0) }
+
+        let refreshTask = Task { try? await controller.validAccessToken() } // hangs in transport.refresh
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        // A newer sign-in/refresh completes while the old one is still held open (simulated
+        // directly — `testStaleAttemptSucceedingLateDoesNotOverrideANewerLiveOne` already covers
+        // the `signIn()` side of this same race).
+        let newerSession = StoredSession(
+            accessToken: "at-new", refreshToken: "rt-new", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        )
+        store.save(newerSession)
+        states = []
+
+        // The OLD refresh now ends in `sessionExpired` — it must NOT clear the newer session a
+        // sign-in/refresh just saved, and must not report anything over whatever that newer one
+        // already decided.
+        transport.releaseRefresh()
+        _ = await refreshTask.value
+        XCTAssertEqual(store.saved, newerSession) // untouched
+        XCTAssertTrue(states.isEmpty) // no `.signedOut` reported over the newer session
+    }
+
+    func testOrphanedRefreshTokensAreRevokedAgainstTheServerThatIssuedThem() async throws {
+        // The refresh is sent to the OLD dashboard URL; `settings.dashboardURL` then changes
+        // (Johnny typing a new one, or item 2's own flow) before the held-open call resumes —
+        // the best-effort revoke must still target the server that actually issued these tokens,
+        // never whatever `settings.dashboardURL` reads by the time it fires.
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5))
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://old-dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+
+        let refreshTask = Task { try? await controller.validAccessToken() } // sent to old-dash.example
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        controller.signOut()
+        settings.dashboardURL = "https://new-dash.example"
+
+        transport.releaseRefresh()
+        _ = await refreshTask.value
+        XCTAssertEqual(transport.logoutCalls.last?.baseURL.host, "old-dash.example")
+    }
 }
 
 /// `XCTAssertThrowsError` has no `async` overload pre-Xcode 16; this keeps the suite portable.
@@ -365,20 +893,184 @@ private func XCTAssertThrowsErrorAsync<T>(
     }
 }
 
+/// Round-2 items 1/2: a real `LoopbackListener` over real loopback sockets (never the live
+/// dashboard — `127.0.0.1` only, nothing ever reaches Johnny's Mac's real network).
+final class LoopbackListenerTests: XCTestCase {
+    private func get(_ url: URL) async throws -> (data: Data, status: Int) {
+        let (data, response) = try await URLSession.shared.data(from: url)
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? -1)
+    }
+
+    func testIgnoresNonCallbackRequestThenServesTheRealCallback() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "xyz")
+        // A browser's spare connection (favicon prefetch) — must be ignored, not block the real one.
+        _ = try? await get(URL(string: "http://127.0.0.1:\(listener.port)/favicon.ico")!)
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=abc&state=xyz")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(timeout: 5)
+        XCTAssertEqual(code, "abc")
+    }
+
+    func testWrongStateDoesNotEndSignInSubsequentCorrectStateSucceeds() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "expected")
+        let (_, wrongStatus) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=wrong&state=nope")!)
+        XCTAssertEqual(wrongStatus, 200) // still gets the closing page
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=real&state=expected")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(timeout: 5)
+        XCTAssertEqual(code, "real")
+    }
+
+    func testErrorParamWithWrongStateDoesNotEndSignIn() async throws {
+        // Round-3 item 4: `state` is checked BEFORE `error` — a page that merely hits this port
+        // with an `error` param but the wrong (or no) `state` must not end the sign-in either.
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "expected")
+        let (_, wrongStatus) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=anything&state=wrong")!)
+        XCTAssertEqual(wrongStatus, 200) // still gets the closing page
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=real&state=expected")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(timeout: 5)
+        XCTAssertEqual(code, "real")
+    }
+
+    func testStopBeforeWaitForCallbackStartsStillEndsIt() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "s")
+        listener.stop()
+        await XCTAssertThrowsErrorAsync(try await listener.waitForCallback(timeout: 5)) {
+            XCTAssertEqual($0 as? LoopbackError, .cancelled)
+        }
+    }
+
+    func testCallbackArrivingBeforeWaitForCallbackIsNotLost() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "xyz")
+        // The HTTP exchange completes in full BEFORE `waitForCallback` is ever called — exactly
+        // the gap round-2 item 2 describes.
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=early&state=xyz")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(timeout: 5)
+        XCTAssertEqual(code, "early")
+    }
+
+    func testProviderErrorWithMatchingStateIsAFixedSentenceNeverURLText() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "xyz")
+        async let waiting = listener.waitForCallback(timeout: 5)
+        _ = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=some_attacker_text&state=xyz")!)
+        do {
+            _ = try await waiting
+            XCTFail("expected a spoofedError")
+        } catch {
+            XCTAssertEqual(error as? LoopbackError, .spoofedError)
+        }
+    }
+
+    // MARK: - Round-3 item 5: cap the request line, drop a connection that never sends one
+
+    func testDropsAConnectionThatSendsMoreThan16KBWithoutANewline() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "xyz")
+        let connection = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(listener.port))!, using: .tcp
+        )
+        connection.start(queue: .main)
+        try await Task.sleep(nanoseconds: 100_000_000) // let the connection actually come up
+        // Raw bytes, no `\n` anywhere — well past the 16 KB cap on the request line alone (a
+        // real HTTP request's own first line always ends in `\r\n` within a few dozen bytes, so
+        // this has to bypass `URLSession`/HTTP framing entirely to exercise the cap at all).
+        let garbage = Data(repeating: UInt8(ascii: "a"), count: 20 * 1024)
+        connection.send(content: garbage, completion: .contentProcessed { _ in })
+        let closed = await waitForConnectionToClose(connection)
+        XCTAssertTrue(closed, "expected a connection with no newline past 16 KB to be dropped")
+        connection.cancel()
+
+        // The real callback must still work afterward — the listener itself survived.
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=abc&state=xyz")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(timeout: 5)
+        XCTAssertEqual(code, "abc")
+    }
+
+    func testDropsAConnectionThatNeverSendsALineWithinTheTimeout() async throws {
+        let listener = LoopbackListener(lineTimeout: 0.2)
+        try await listener.bind(expectedState: "xyz")
+        let connection = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(listener.port))!, using: .tcp
+        )
+        connection.start(queue: .main)
+        // Never sends a request line — well past the 0.2s `lineTimeout` above.
+        let closed = await waitForConnectionToClose(connection, timeoutNanoseconds: 3_000_000_000)
+        XCTAssertTrue(closed, "expected the connection with no request line to be dropped after the timeout")
+        connection.cancel()
+    }
+}
+
+/// Waits (bounded) for `connection`'s PEER to have closed it — more reliable than relying on
+/// `stateUpdateHandler` alone, which isn't guaranteed to update promptly without a live read/
+/// write already in flight. A fresh `receive` call immediately reports completion/an error the
+/// moment the server side has actually closed the socket; the parallel sleep bounds the wait so
+/// a genuine bug (the connection never gets dropped) fails the test instead of hanging it.
+private func waitForConnectionToClose(_ connection: NWConnection, timeoutNanoseconds: UInt64 = 3_000_000_000) async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
+        group.addTask {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                var resumed = false
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume(returning: isComplete || error != nil)
+                }
+            }
+        }
+        group.addTask {
+            try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+            return false
+        }
+        let result = await group.next() ?? false
+        group.cancelAll()
+        return result
+    }
+}
+
 final class KeychainTokenStoreTests: XCTestCase {
+    // Round-2 item 6: these used to hit the real Keychain (even with a throwaway service name);
+    // every test here now goes through `FakeSecureItemStore` instead.
+
     func testRoundTripsASession() {
-        // A distinct service per test run — never the real bundle id's item, so a test run can
-        // never collide with or clobber Johnny's real signed-in session.
-        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests.\(UUID().uuidString)")
-        defer { store.clear() }
+        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests", store: FakeSecureItemStore())
         XCTAssertNil(store.load())
         let saved = session()
         store.save(saved)
         XCTAssertEqual(store.load(), saved)
+        XCTAssertFalse(store.lastSaveFailed)
         store.save(session(refreshToken: "rt-2"))
         XCTAssertEqual(store.load()?.refreshToken, "rt-2") // update, not a duplicate item
         store.clear()
         XCTAssertNil(store.load())
+    }
+
+    func testFailedAddIsVisibleNotSilent() {
+        let fake = FakeSecureItemStore()
+        fake.failNextAdd = true
+        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests", store: fake)
+        store.save(session())
+        XCTAssertTrue(store.lastSaveFailed)
+        XCTAssertNil(store.load()) // nothing was actually persisted
+    }
+
+    func testFailedUpdateIsVisibleNotSilent() {
+        let fake = FakeSecureItemStore()
+        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests", store: fake)
+        store.save(session())
+        XCTAssertFalse(store.lastSaveFailed)
+        fake.failNextUpdate = true
+        store.save(session(refreshToken: "rt-2"))
+        XCTAssertTrue(store.lastSaveFailed)
+        XCTAssertEqual(store.load()?.refreshToken, "rt-1") // the stale item was left untouched
     }
 }
 #endif

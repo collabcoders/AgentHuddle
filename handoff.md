@@ -521,6 +521,358 @@
   `PromptWatcher` (one socket, attach/detach, reconnect backoff), then the `AnswerSocket` fixes,
   then `docs/design/answer-path.md`.
 - Blockers: none.
+## 2026-12-25 21:00 — auth lane (round 3): CI green, brief done
+- Mac CI green on `e583df9` (run 51842593198): build + 250 tests (0 failures) + server plugin
+  tests + app-launch + snapshots, all steps succeeded. 232 (round-2 final) + 18 round-3
+  additions = 250 (item 1: +3 Mac-only `SessionControllerTests`; item 2: +6 both-platform
+  `sameOrigin` cases; item 3: +5 both-platform `RedirectPolicy` cases; item 4: net +1 Mac-only
+  `LoopbackListenerTests` (renamed one, added one); item 5: +2 Mac-only `LoopbackListenerTests`;
+  item 6: +0 (shell comment only); item 7: +1 both-platform `SettingsButtonRules` case).
+- All 7 `r3-auth.md` items done: (1) `SessionController.refresh(_:)` checks, after the network
+  call returns, whether the session that STARTED the refresh is still the stored one before
+  acting (success or `sessionExpired`) — stale completions save/clear/report nothing, return a
+  newer token if one exists, and best-effort-revoke orphaned new tokens against the SAME server
+  that issued them (captured before the `await`, confirmed by a dedicated test); `signOut()`
+  cancels and drops `refreshTask`. (2) `PKCE.sameOrigin` (pure) + `SettingsScreen.saveURL()`:
+  a changed origin calls `signOutAction()` first, while the OLD url is still set. (3)
+  `RedirectPolicy.mayFollow` requires the same scheme and port too, with one narrow http->https-
+  on-loopback exception. (4) `LoopbackListener.handle` checks `state` before `error`; a
+  matching-state `error` hit maps to a new `.spoofedError` (one fixed sentence, never URL text).
+  (5) the request line is capped at 16 KB and a connection with no line within `lineTimeout`
+  (10s, injectable) is dropped. (6) `run-app.sh`'s ad hoc comment/message corrected — it is NOT a
+  stable identity across rebuilds. (7) `SettingsButtonRules.Decision` gained an `action` enum;
+  `SettingsScreen.buttonAction()` switches on it instead of comparing `title` strings.
+- Also fixed, post-CI, before green: 3 test bugs this round's own new tests had (not production
+  bugs) — a `logoutCalls` count that forgot `signOut()`'s own pre-existing best-effort revoke
+  runs alongside the new orphan-revoke (correctly 2 calls, not 1), and two connection-drop tests
+  that relied on `NWConnection.stateUpdateHandler` alone (not reliably prompt without a live
+  read/write in flight) — replaced with a `receive`-based close detection, bounded by a parallel
+  timeout.
+- Nothing needed from a file this lane doesn't own; no cross-lane symbol introduced (board
+  contract, queen 17:51:00/18:10:17 — HuddleStore/HuddleRoot/AgentHuddleApp stay closed until
+  the integration pass).
+- Blockers: none. Posting `done` on the swarm board.
+
+## 2026-12-25 20:53 — auth lane (round 3): fix 3 Mac CI failures (test bugs, not production bugs)
+- What changed: Mac CI (`0c62bf5`, run 51842218047) built clean (250 tests) but found 3 test
+  bugs, all in test code I wrote this round, not production: (1)
+  `testOldRefreshSucceedingAfterSignOutDoesNotSignBackIn` expected exactly one
+  `logoutCalls` — forgot `signOut()` ALSO best-effort-revokes the session that was active when
+  Johnny signed out (pre-existing behavior), on top of this round's new orphan-tokens revoke —
+  correctly 2 calls, not 1; now asserts the count is 2 and the LAST one is the orphaned tokens.
+  (2)/(3) `testDropsAConnectionThatSendsMoreThan16KBWithoutANewline` and
+  `testDropsAConnectionThatNeverSendsALineWithinTheTimeout` relied on a raw `NWConnection`'s
+  `stateUpdateHandler` alone to notice the server closed it — not reliably prompt without a live
+  read/write already in flight. Replaced with a shared `waitForConnectionToClose` helper: a fresh
+  `receive` call immediately reports completion/an error the moment the peer actually closes,
+  raced against a bounded timeout (so a genuine regression fails the test instead of hanging it).
+- Current state: `bash Tools/test.sh` → 206 passed, 0 failed (unchanged — Mac-only fixes).
+  Re-dispatching Mac CI.
+- Blockers: none.
+
+## 2026-12-25 20:48 — auth lane (round 3): item 7 — Decision gets an action enum
+- What changed: `SettingsButtonRules.Decision` gained `action: Action` (`.signOut`/`.signIn`),
+  decoupled from the display `title`. `SettingsScreen.buttonAction()` now switches on `action`
+  instead of comparing `buttonDecision.title` against string literals ("Cancel", "Sign out").
+  "Cancel" and "Sign out" both map to `.signOut` (both already call
+  `SessionController.signOut()`); "Retry" and "Sign in" both map to `.signIn`.
+- Tests: added `action:` to all 8 existing `Decision` assertions; added
+  `testButtonDecisionActionGroupsCancelWithSignOutAndRetryWithSignIn` asserting the action
+  grouping directly.
+- Current state: `bash Tools/test.sh` → 206 passed, 0 failed (was 205, +1).
+- Next steps: all 7 `r3-auth.md` items done — `harness verify auth`, Mac CI on the final SHA,
+  `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 20:43 — auth lane (round 3): item 6 — run-app.sh ad hoc comment was wrong
+- What changed: the comment (and the echoed line) used to claim ad hoc signing was "a stable,
+  consistent identity across rebuilds" — wrong: an ad hoc signature is derived from the binary's
+  own contents, which change with every build, so macOS still treats each ad hoc rebuild as a new
+  app and may re-prompt regardless. Corrected the comment and the exact message, per the brief:
+  "Signed ad hoc: macOS may ask for Keychain access again after each build."
+- Current state: `bash -n Tools/run-app.sh` passes. No test changes (shell script).
+- Next steps: `r3-auth.md` item 7.
+- Blockers: none.
+
+## 2026-12-25 20:40 — auth lane (round 3): item 5 — cap the request line, drop a stalled connection
+- What changed: `LoopbackListener` now caps the buffered request line at 16 KB (a connection that
+  never sends a newline past that is dropped, never buffered without bound) and drops any
+  connection that sends no request line within `lineTimeout` (10s in production; injectable via
+  `init(lineTimeout:)` so a test can use a short one). Added `forgetConnection`/`dropConnection`
+  helpers so every exit path (handled, ignored, timed out, capped, listener torn down) cancels
+  the per-connection line-timeout work item the same way — nothing is left dangling.
+- Tests: `testDropsAConnectionThatSendsMoreThan16KBWithoutANewline` (a raw `NWConnection` sending
+  20 KB with no `\n` anywhere — a real HTTP request's own first line always ends in `\r\n` within
+  a few dozen bytes, so `URLSession` can't exercise this cap at all; the listener itself still
+  serves the real callback afterward), `testDropsAConnectionThatNeverSendsALineWithinTheTimeout`
+  (a 0.2s `lineTimeout`, a raw connection that sends nothing, observed via its own
+  `stateUpdateHandler` going `.failed`/`.cancelled`).
+- Current state: `bash Tools/test.sh` → 205 passed, 0 failed (unchanged — Mac-only).
+- Next steps: `r3-auth.md` items 6-7.
+- Blockers: none.
+
+## 2026-12-25 20:33 — auth lane (round 3): item 4 — state checked before error, fixed sentence
+- What changed: `LoopbackListener.handle` now checks `state` FIRST for every callback, including
+  one with an `error` query param — the old order let ANY page that merely hit this port (no
+  matching `state` needed at all) end the sign-in and show its own URL text in the app. Added
+  `LoopbackError.spoofedError` (the real server never sends `error` to the loopback redirect —
+  it answers 400 itself, `routes.py:487` — so a matching-`state` hit with `error` set can only be
+  spoofed); `SessionController.message(for:)` maps it to one fixed sentence, never the query
+  string's own text. `.provider(String)` is kept only for "missing code" (an internal fixed
+  string this app wrote itself, never from the URL).
+- Tests (Mac-only, not in the Linux-visible 205): renamed `testProviderErrorEndsSignIn` ->
+  `testProviderErrorWithMatchingStateIsAFixedSentenceNeverURLText` (now expects `.spoofedError`),
+  added `testErrorParamWithWrongStateDoesNotEndSignIn` (wrong state + `error` set still just gets
+  the page, a subsequent correct-state request still succeeds).
+- Current state: `bash Tools/test.sh` → 205 passed, 0 failed (unchanged — these are Mac-only).
+- Next steps: `r3-auth.md` items 5-7.
+- Blockers: none.
+
+## 2026-12-25 20:27 — auth lane (round 3): item 3 — RedirectPolicy requires scheme and port too
+- What changed: `RedirectPolicy.mayFollow` now requires the SAME scheme and port, not just host
+  — an https -> http redirect on the same host used to be allowed, which would carry the Bearer
+  token in clear text. One narrow exception: http -> https on loopback only (a local fake test
+  server upgrading mid-test); any other scheme change, or that same upgrade off loopback, is
+  blocked.
+- Tests: 5 new `RedirectPolicy` cases — blocks https->http same host, blocks a different port
+  same host, allows http->https on loopback, blocks http->https off loopback, blocks the reverse
+  (https->http) on loopback too (the exception is one direction only).
+- Current state: `bash Tools/test.sh` → 205 passed, 0 failed (was 200, +5).
+- Next steps: `r3-auth.md` items 4-7.
+- Blockers: none.
+
+## 2026-12-25 20:22 — auth lane (round 3): item 2 — a changed origin signs out first
+- What changed: `PKCE.sameOrigin(_:_:)` (pure, Core/Auth) compares scheme+host+port only, case-
+  insensitive on scheme/host. `SettingsScreen.saveURL()` now calls it against the CURRENTLY saved
+  `store.dashboardURL` before overwriting it: a different origin calls `store.signOutAction()`
+  FIRST (while the old URL is still set, so the logout targets the OLD server), then saves the
+  new URL; same origin with a different path/trailing slash never triggers it. No
+  `connectionChanged()` double-call introduced — `signOutAction`/`dashboardURL`'s own setters
+  already call it once each.
+- Tests: 6 new `sameOrigin` cases (both platforms) — exact match, ignores path/trailing slash,
+  requires same host/scheme/port, case-insensitive on scheme/host.
+- Current state: `bash Tools/test.sh` → 200 passed, 0 failed (was 194, +6).
+- Next steps: `r3-auth.md` items 3-7.
+- Blockers: none.
+
+## 2026-12-25 20:15 — auth lane (round 3): item 1 tests added, passing for the right reason
+- What changed: added the two tests `r3-auth.md` item 1 named plus a third verifying the PM's
+  specific follow-up check ("the revoke goes to the server that issued the tokens"):
+  `testOldRefreshSucceedingAfterSignOutDoesNotSignBackIn`,
+  `testOldRefreshEndingInSessionExpiredDoesNotClearANewerSession`,
+  `testOrphanedRefreshTokensAreRevokedAgainstTheServerThatIssuedThem`. `FakeSessionTransport`'s
+  `holdRefreshUntilReleased` (committed earlier, pre-budget-stop) uses a plain
+  `withCheckedContinuation`, deliberately NOT `Task.sleep`-based — `SessionController.signOut()`
+  cancelling `refreshTask` must NOT interrupt the hold, since the real-world race is "the network
+  call already completed/is completing regardless of Swift Task cancellation" (cancellation is
+  cooperative; it can't un-send an HTTP request already past a certain point). The third test
+  confirms the orphan-revoke's `baseURL` is the one captured BEFORE the `await transport.refresh`
+  call (the server that ACTUALLY issued the orphaned tokens), not `settings.dashboardURL`
+  re-read later (which may have changed, e.g. to a new URL Johnny just typed) — this was already
+  correct in the committed code (the capture point), this test just proves it.
+- Current state: Linux `swiftc -parse` passes; `bash Tools/test.sh` → 194 passed, 0 failed
+  (unchanged — none of this touches Linux-visible code).
+- Next steps: `r3-auth.md` items 2-7.
+- Blockers: none.
+
+## 2026-12-25 20:08 — PM (Johnny5), saving lane auth after the daily budget stop
+- What changed: work in progress committed as found, UNVERIFIED: r3-auth item 1 only (refresh that ends after a sign-out): SessionController guard plus a held-refresh fake; its two tests are NOT written yet, items 2-7 not started.
+- Current state: not mergeable.
+- Next steps: the lane finishes its round-3 brief and runs the gates.
+- Blockers: none, the daily budget is raised.
+
+## 2026-12-25 19:35 — auth lane (round 2): CI green, brief done
+- Mac CI green on `6ff9576` (run 51826259912): build + 232 tests (0 failures) + server plugin
+  tests + app-launch + snapshots, all steps succeeded. 205 base + 27 auth additions (24 in
+  `AuthTests.swift`: +2 Keychain fake-backed tests replacing the real-Keychain one, +5
+  `LoopbackListenerTests` over real loopback sockets, +9 `SessionControllerTests` (forced
+  refresh/shared outcome, a failed save, the two PM-correction race tests), +8
+  `SettingsButtonRules` pure-function cases; +3 net in `FeedTests.swift`: -1 the old blanket
+  "any token error is signedOut" test, +4 split generic-error-vs-SignedOutError-vs-isSignedOut
+  coverage) = 232.
+- All 8 `r2-auth-full.md` items done: (1) listener accepts multiple connections, ignores
+  non-`/callback` requests, a wrong `state` gets the page but doesn't end sign-in; (2) all
+  listener state mutation funnels through its own serial queue, a pending outcome survives a
+  callback or cancellation arriving before `waitForCallback`; (3) `refreshedAccessToken()` forces
+  a refresh but returns an already-newer token without a second network call via
+  `lastIssuedAccessToken`; (4) `FeedClient` only maps a `SignedOutError`-conforming token failure
+  to `.signedOut`, exposes `isSignedOut`, never conforms the whole enum; (5) Settings binds
+  `store.demoMode` directly (no `liveSettings`), never double-calls `connectionChanged`, turns
+  demo off on sign-in, derives "Cancel" from `SignInSignal` (not `LinkState.connecting`, per the
+  PM's own correction), and "Sign out" survives a failed feed via `SignedInSignal`; (6)
+  `KeychainTokenStore` takes an injectable `SecureItemStore`, tests never touch the real
+  Keychain, a failed save is a visible sentence; (7) `run-app.sh` codesigns (real identity, else
+  ad hoc) and never fails the run; (8) `URLSessionAuthTransport` is ephemeral with a cross-host
+  redirect guard.
+- Also fixed, post-CI, before green: a real race the PM's own correction exposed in testing —
+  `expectedState` used to only be set inside `waitForCallback`, so a callback arriving before
+  that call (even the legitimate one) was wrongly treated as a state mismatch; moved it to
+  `bind(expectedState:)` instead, closing the gap rather than narrowing it.
+- Deviations: `SettingsButtonRules` (new pure decision function) lives in `Core/Auth/PKCE.swift`
+  rather than a new file (team rule: no new `.swift` files — helpers go inside owned files).
+  `LoopbackListening`'s protocol signature changed (`bind(expectedState:)`/
+  `waitForCallback(timeout:)` instead of `bind()`/`waitForCallback(expectedState:timeout:)`) —
+  this lane's own internal protocol, no other lane calls it, not one of the frozen signatures.
+- Unproven: real-browser, real-dashboard, real-Keychain end-to-end sign-in (by design — CI/tests
+  never touch the real Keychain, a real browser, or the live dashboard); only simulated via fakes
+  and real loopback sockets.
+- Nothing needed from a file this lane doesn't own.
+- Blockers: none. Posting `done` on the swarm board.
+
+## 2026-12-25 19:25 — auth lane (round 2): fix real LoopbackListener race CI caught + a test bug
+- What changed: Mac CI (`0883c7c`) build succeeded but found a REAL bug: `expectedState` was
+  only ever set inside `waitForCallback`, so a callback that arrived (even the legitimate one)
+  before `waitForCallback` was called got compared against the default `""` and wrongly treated
+  as a state mismatch — it was never completed, and `waitForCallback` then had nothing to
+  consume but the timeout. Fixed by moving `expectedState` to `bind(expectedState:)` (the caller
+  already knows the state before binding — `SessionController.signIn()` generates it before
+  `makeListener()`/`bind()` — so this closes the gap entirely, not just narrows it); dropped the
+  now-redundant parameter from `waitForCallback(timeout:)`. `LoopbackListening`/`FakeLoopbackListener`/
+  all `LoopbackListenerTests` call sites updated to match (purely this lane's own internal
+  protocol — no cross-lane signature affected). Also fixed a genuinely wrong test assertion
+  (`testStaleAttemptSucceedingLateDoesNotOverrideANewerLiveOne`): it checked
+  `exchangeCalls.last?.code`, but the stale attempt's own (already in-flight) network call
+  obviously still gets recorded when it resumes — added `FakeTokenStore.saveCount` and asserted
+  THAT doesn't move instead, which is what the fix actually guarantees.
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (unchanged — none of this touches
+  code the Linux package sees). Re-dispatching Mac CI.
+- Blockers: none.
+
+## 2026-12-25 19:12 — auth lane (round 2): fix Mac CI compile error #2 (async let capture)
+- What changed: Mac CI (`2f0a9f2`) build-for-testing failed: `testProviderErrorEndsSignIn`
+  (`LoopbackListenerTests`) passed an `async let` binding through the `XCTAssertThrowsErrorAsync`
+  helper's `@autoclosure` parameter — "capturing 'async let' variables is not supported". Inlined
+  a plain `do`/`catch` instead (no closure involved).
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (unchanged — Linux never compiles
+  this Mac-only test file body at all). Re-dispatching Mac CI.
+- Blockers: none.
+
+## 2026-12-25 19:05 — auth lane (round 2): fix Mac CI compile errors (not caught by Linux parse)
+- What changed: Mac CI (`14256ac7`, `ca29a18`) failed to BUILD — 5 errors Linux `swiftc -parse`
+  can't catch (it only checks syntax, not types): `Result<String, Error>` uses the existential
+  `any Error`, so `.failure(.timedOut)`/`.failure(.cancelled)`/`.failure(.provider(...))` in
+  `LoopbackListener.swift` can't infer `LoopbackError` — fully qualified now
+  (`.failure(LoopbackError.timedOut)` etc., 4 call sites). `URLSessionAuthTransport.init`'s
+  default argument `Self.makeSession()` is also illegal (`Self` can't appear in a default
+  argument expression) — changed to `URLSessionAuthTransport.makeSession()`.
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (unchanged — these were pure
+  type-checking errors Linux can't see at all). Re-dispatching Mac CI.
+- Blockers: none.
+
+## 2026-12-25 18:35 — auth lane (round 2): PM correction — SignInSignal + generation guard
+- What changed: fixed a bug the PM caught (swarm board queen 17:51:00) before CI: `isSigningIn`
+  had been reading `LinkState.connecting` directly, but that state also covers the first load
+  after launch, a dashboard URL save, and the demo switch — a slow first load with a valid
+  session showed "Cancel", and pressing it ran `signOut()` and cleared a perfectly good session.
+  Fix: `SessionController` gets a new in-process `SignInSignal.isRunning`, true ONLY while its
+  own `signIn()` is actually executing; `SettingsScreen`'s button decision now goes through a new
+  pure `Core/Auth.SettingsButtonRules.decision(linkState:isSigningIn:signedInSignalActive:)`
+  (Linux-testable) fed by `SignInSignal.isRunning` and the existing `SignedInSignal.isActive` —
+  no new `HuddleStore` symbol, per the board contract. Also added `signInGeneration` (bumped by
+  every `signIn()` and by `signOut()`): a cancelled/superseded `signIn()` call now checks it
+  before touching `listener`, `SignInSignal`, `SignedInSignal` or `onStateChange` at every
+  post-`await` point (including BEFORE `tokenStore.save` — a stale attempt's own session must
+  never silently overwrite a newer one's), so it can never clobber a newer attempt or an
+  explicit sign-out that started meanwhile.
+- Tests: 8 new `SettingsButtonRules` cases (both platforms) — first load with/without a session,
+  sign-in running, sign-in failed, feed failed while signed in, signed out, live/stale, demo.
+  2 new `SessionControllerTests` (Mac-only, using a `FakeLoopbackListener` enhanced with
+  `holdUntilReleased`/`release()` to hold one `signIn()` call open while a second runs
+  concurrently): a stale attempt succeeding late doesn't override a newer `.live`, and doesn't
+  re-save its own session over the newer one's; a cancelled earlier attempt doesn't report
+  `.signedOut` over a newer attempt that's still legitimately running.
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (up from 186: +8 new, all
+  Linux-visible — the 2 new Mac-only `SessionControllerTests` don't compile here).
+- Next steps: Mac CI on the final SHA (re-dispatching — the earlier dispatch was on code this
+  fix has since changed).
+- Blockers: none.
+
+## 2026-12-25 18:18 — auth lane (round 2): run-app.sh signing (item 7)
+- What changed: `Tools/run-app.sh` now codesigns the build it just produced — Johnny's own
+  "Apple Development" identity (from `security find-identity -v -p codesigning`) when one is
+  installed, else ad hoc (`codesign --sign -`) — and prints which one in one line. Never fails
+  the run: both signing attempts are `if` conditions (`set -e` doesn't fire inside one), so a
+  `codesign` failure just falls through to "continuing unsigned". CI is untouched — it still
+  builds with `CODE_SIGNING_ALLOWED=NO` and never calls this script.
+- Current state: `bash -n Tools/run-app.sh` passes. All 8 brief items now addressed in this
+  lane's files; next is the Mac build/test gate (`harness verify auth`) and CI.
+- Blockers: none.
+
+## 2026-12-25 18:12 — auth lane (round 2): Settings rewrite (item 5)
+- What changed: `SettingsScreen.swift` — demo switch now binds `$store.demoMode` directly (that
+  contract landed in round 1's core merge, confirmed present in this worktree); `liveSettings`
+  and the local `showDemoTeam`/`onAppear` sync are gone. Neither `saveURL()` nor the demo toggle
+  calls `connectionChanged()` itself any more — `store.dashboardURL`/`store.demoMode`'s own
+  setters already do (board contract, queen 15:23:23). Starting a real sign-in while "Show demo
+  team" is on now turns the switch off first. `isSigningIn` reads `store.linkState == .connecting`
+  (durable, survives Settings being torn down and rebuilt) instead of a local `@State
+  signInTask`; "Cancel" and "Sign out" both now just call `store.signOutAction()` —
+  `SessionController.signOut()` already calls `listener?.stop()`, which is exactly "cancel" for a
+  sign-in still in flight, and the running attempt lives in `SessionController` (held by the app
+  delegate for the app's lifetime), never in this view's state. `isSignedIn` now falls back to
+  `SignedInSignal.isActive` for `.failed` (added to `SessionController.swift` earlier this run),
+  so a feed hiccup after a real sign-in still offers "Sign out" instead of "Retry"/"Sign in".
+- Current state: Linux `swiftc -parse` passes (SwiftUI/AppKit files don't type-check on Linux —
+  per `AGENTS.md` this is the best available pre-CI check for this half). `bash Tools/test.sh`
+  unaffected (186 passed, 0 failed — this file isn't in the Linux `HuddleCore` package).
+- Still to do: `Tools/run-app.sh` signing (item 7), then the Mac build/test gate and CI.
+- Blockers: none.
+
+## 2026-12-25 18:02 — auth lane (round 2): Keychain fake + FeedClient outage/signed-out split
+- What changed: `KeychainTokenStore` now takes an injectable `SecureItemStore` seam (real
+  `SecItemStore` in production); `KeychainTokenStoreTests` goes through a new
+  `FakeSecureItemStore` and never touches the real Keychain again (item 6). `lastSaveFailed`
+  (via `FallibleTokenSave`, added to `SessionController.swift` earlier this run) now reflects a
+  real `SecItemAdd`/`SecItemUpdate` failure. `FeedClient.fetchAttempt`'s token-provider catch now
+  only maps to `.signedOut` for an error conforming to `Core/Store`'s `SignedOutError` (item 4);
+  everything else (a 503/network error while `refreshedAccessToken()` forces a refresh) maps to
+  `.networkError`. Added `FeedClientError.isSignedOut` (not a blanket `SignedOutError`
+  conformance on the whole enum — board contract, queen 15:23:21); `wire` matches `.signedOut`
+  directly until the merge.
+- Tests: `AuthTests.swift` — `LoopbackListenerTests` (NEW, real loopback sockets, items 1/2):
+  ignores a non-`/callback` request then serves the real one, a wrong `state` doesn't end
+  sign-in, `stop()` before `waitForCallback` still ends it, a callback that fully completes
+  before `waitForCallback` is called is not lost, a provider `error` ends sign-in.
+  `SessionControllerTests` — forced-refresh (item 3, 4 new tests), a failed save reports
+  `.failed` not `.live` (item 6), `SignedInSignal` tracks sign-in/out and survives an outage
+  (item 5). `FeedTests.swift` — renamed/split the old blanket "any token error is signedOut"
+  test into generic-error-is-networkError + `SignedOutError`-conforming-is-signedOut, same for
+  the retry path, plus `isSignedOut` coverage.
+- Current state: `bash Tools/test.sh` → 186 passed, 0 failed (Linux-visible subset: PKCE +
+  Core/Store + Core/Feed; the Mac-only `App/Auth`/`UI/Settings` suites above don't compile here
+  and will only run on Mac CI).
+- Still to do: `SettingsScreen.swift` (item 5's remaining pieces), `run-app.sh` signing (item 7),
+  then Mac CI.
+- Blockers: none.
+
+## 2026-12-25 17:55 — auth lane (round 2), resuming after the budget stop
+- What changed: `SessionController.swift` rewritten to match the already-committed
+  `LoopbackListener.swift` (the two had drifted after the budget stop). Items 2/3/4/5/6/8 of
+  `r2-auth-full.md`: `refreshedAccessToken()` now forces a refresh (bypassing the local
+  `isExpired` check) but returns the already-current token without a second network call when
+  `tokenStore`'s session has moved on since `lastIssuedAccessToken` was read (item 3).
+  `URLSessionAuthTransport` uses an ephemeral `URLSession` and a redirect delegate that blocks a
+  cross-host hop via the feed lane's own `RedirectPolicy` (item 8). `signOut()`/the Cancel path
+  now clear a new in-process `SignedInSignal.isActive` flag (item 5, see below) and
+  `lastIssuedAccessToken`. A failed `tokenStore.save` (checked via a new `FallibleTokenSave`
+  protocol — `TokenStore.save` itself returns `Void`, frozen, can't signal failure) now reports a
+  plain sentence instead of silently claiming `.live` (item 6); `KeychainTokenStore` itself isn't
+  updated to conform yet — next step.
+- Still to do (this file only, from `r2-auth-full.md`): `KeychainTokenStore` (inject a
+  `SecureItemStore` seam, conform to `FallibleTokenSave`, update `AuthTests`' Keychain test to
+  use a fake), `FeedClient.isSignedOut` + outage-vs-signed-out reclassification, `SettingsScreen`
+  (`store.demoMode` binding, drop `liveSettings`, no double `connectionChanged()`, Cancel via
+  `store.signOutAction()`, Sign-out still offered on a failed feed via `SignedInSignal`),
+  `run-app.sh` codesigning, new tests for all of the above, then `harness verify auth` + Mac CI.
+- Current state: Linux `swiftc -parse` passes on this file; `Tools/test.sh` not yet run (other
+  owned files still mid-rewrite). Not mergeable yet.
+- Blockers: none.
+
+## 2026-12-25 17:41 — PM (Johnny5), saving lane auth after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: LoopbackListener.swift rewritten, never compiled; SessionController and everything else still the old version.
+- Current state: not mergeable.
+- Next steps: the lane finishes its brief and runs the gates.
+- Blockers: none, the budget is raised.
 
 ## 2026-12-25 15:35 — PM (Johnny5), after merging the nine lanes
 - What changed: run 20261225-144714-21a1 merged and pushed (`e8ca56f`). Its harness test gate stayed red only because `build` cannot run on Linux; the Mac build of the same commit is green (run 51805901085). Now pinned for the next run: `HuddleAgent.session_id`, stubs `PromptRules`/`PromptWatcher`, `SessionController.refreshedAccessToken()`, `FeedClient(refreshedTokenProvider:)`.

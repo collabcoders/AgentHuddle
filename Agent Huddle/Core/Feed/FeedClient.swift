@@ -24,9 +24,11 @@ public protocol HTTPTransport: Sendable {
 }
 
 /// Every way `FeedClient.fetch()` can fail, each with one plain sentence a user can read (never
-/// a Swift case name) through `LocalizedError`. `core`'s `SignedOutError` protocol (`Core/Store`)
-/// is expected to be conformed onto `.signedOut` after the merge (board contract, queen
-/// 14:48:19) — this file does not know that protocol and must not reference it.
+/// a Swift case name) through `LocalizedError`. Round-2 item 4: deliberately NOT conformed to
+/// `Core/Store/PollingRules.swift`'s `SignedOutError` — every other case (`.serverError`,
+/// `.networkError`, …) would then also read as "signed out" to anyone checking `is
+/// SignedOutError`. `isSignedOut` below is the precise, per-case way to ask that instead (lane
+/// `wire` matches `.signedOut` directly until the merge — board contract, queen 15:23:21).
 public enum FeedClientError: LocalizedError, Equatable, Sendable {
     /// No valid session: the initial token request failed, or a retried request after a fresh
     /// token still came back 401, or the response was a login page / HTML body instead of the
@@ -36,7 +38,9 @@ public enum FeedClientError: LocalizedError, Equatable, Sendable {
     case notInstalled
     /// 5xx from the server.
     case serverError
-    /// The transport itself threw (DNS, timeout, connection refused, TLS failure, …).
+    /// The transport itself threw (DNS, timeout, connection refused, TLS failure, …) — also what
+    /// a token refresh reports for a transient outage (round-2 item 4): an outage is not a
+    /// sign-out, so it must read the same as any other network trouble, never `.signedOut`.
     case networkError
     /// The body didn't decode as `HuddleFeed` at all, or decoded but its `version` is greater
     /// than 1 (a future incompatible shape this app build doesn't understand yet). Both read the
@@ -44,6 +48,10 @@ public enum FeedClientError: LocalizedError, Equatable, Sendable {
     case needsUpdate
     /// Any other status code this app has no specific handling for.
     case unexpectedStatus
+
+    /// Round-2 item 4: the one precise, per-case way to ask "does this mean Johnny is signed
+    /// out" without conforming the whole enum to `SignedOutError` (see the type's own doc above).
+    public var isSignedOut: Bool { self == .signedOut }
 
     public var errorDescription: String? {
         switch self {
@@ -77,16 +85,25 @@ public enum FeedResponseRules {
     }
 }
 
-/// Whether the Bearer token may follow an HTTP redirect (feed lane): only ever to the SAME host
-/// as the original request, so a redirect (malicious or merely misconfigured) can never carry
-/// the token to a different host. Pure and testable on Linux; `URLSessionTransport` is the only
-/// caller, from its `URLSessionTaskDelegate` redirect callback.
+/// Whether the Bearer token may follow an HTTP redirect (feed lane): only ever to the SAME
+/// origin as the original request — host, scheme AND port (round-3 item 3: a host-only check
+/// let an https -> http redirect on the same host carry the token in clear text). One narrow
+/// exception: http -> https on loopback only (a local fake test server upgrading mid-test) —
+/// never any other scheme change, and never that same upgrade off loopback. Pure and testable on
+/// Linux; `URLSessionTransport` is the only caller, from its `URLSessionTaskDelegate` redirect
+/// callback.
 public enum RedirectPolicy {
+    private static let loopbackHosts: Set<String> = ["127.0.0.1", "::1"]
+
     public static func mayFollow(from original: URL, to redirected: URL) -> Bool {
         guard let originalHost = original.host?.lowercased(), !originalHost.isEmpty,
-              let redirectedHost = redirected.host?.lowercased(), !redirectedHost.isEmpty
+              let redirectedHost = redirected.host?.lowercased(), !redirectedHost.isEmpty,
+              originalHost == redirectedHost, original.port == redirected.port,
+              let originalScheme = original.scheme?.lowercased(),
+              let redirectedScheme = redirected.scheme?.lowercased()
         else { return false }
-        return originalHost == redirectedHost
+        if originalScheme == redirectedScheme { return true }
+        return originalScheme == "http" && redirectedScheme == "https" && loopbackHosts.contains(originalHost)
     }
 }
 
@@ -124,8 +141,15 @@ public final class FeedClient: FeedSource, @unchecked Sendable {
         let token: String
         do {
             token = try await (isRetry ? refreshedTokenProvider() : tokenProvider())
-        } catch {
+        } catch is SignedOutError {
+            // Round-2 item 4: the ONLY token-provider failure that means "signed out" is one the
+            // auth lane itself marked as such (`SessionControllerError.notSignedIn` conforms to
+            // this very `Core/Store` protocol via `AgentHuddleApp.swift`) — never a blanket catch.
             throw FeedClientError.signedOut
+        } catch {
+            // A 503/network error while `refreshedAccessToken()` forces a refresh, or any other
+            // token-provider trouble that ISN'T "not signed in", is an outage, not a sign-out.
+            throw FeedClientError.networkError
         }
 
         let url = baseURL.appendingPathComponent("api/plugins/huddle/feed")

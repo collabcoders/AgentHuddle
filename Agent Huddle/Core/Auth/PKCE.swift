@@ -87,6 +87,20 @@ public enum PKCE {
         return url
     }
 
+    /// Whether `a` and `b` are the same origin — scheme, host and port (round-3 item 2): the
+    /// stored session isn't tied to a server, so saving a DIFFERENT origin while signed in would
+    /// otherwise send the old session's access token (and, on expiry, its refresh token) to the
+    /// new host on the next poll/refresh. `UI/Settings/SettingsScreen.swift`'s `saveURL()` calls
+    /// this on two already-`validatedBaseURL`-normalized URLs (scheme+host+port only, no path/
+    /// query/fragment), so a different path or trailing slash on the SAME origin never looks
+    /// like a change — but works the same on any two URLs regardless (pure, no normalization of
+    /// its own).
+    public static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+        a.scheme?.lowercased() == b.scheme?.lowercased()
+            && a.host?.lowercased() == b.host?.lowercased()
+            && a.port == b.port
+    }
+
     // MARK: - base64url
 
     private static func base64URLEncode(_ bytes: [UInt8]) -> String {
@@ -104,6 +118,56 @@ public enum PKCE {
         #else
         return SHA256Pure.hash(Array(data))
         #endif
+    }
+}
+
+/// Settings' sign-in/out button decision (round-2 PM correction, swarm board queen 17:51:00):
+/// `LinkState.connecting` does NOT mean "a sign-in is in flight" — it also covers the first
+/// load after launch, a dashboard URL save, and the demo switch. `isSigningIn` must come from
+/// `SessionController`'s own in-process signal (`App/Auth`'s `SignInSignal`, set only while
+/// `signIn()` itself is running), never derived from `LinkState` alone — otherwise a slow first
+/// load with a valid session shows "Cancel", and pressing it calls `signOut()` and clears a
+/// perfectly good session. `signedInSignalActive` similarly comes from `App/Auth`'s
+/// `SignedInSignal`: for `.connecting` (first load, URL save, demo switch) and `.failed` (a
+/// sign-in attempt that never had a session vs. a feed hiccup AFTER a real sign-in), `LinkState`
+/// alone can't tell "was there already a session" apart from "was there never one" — pure and
+/// Linux-testable; neither signal type needs to exist here, only their current `Bool` value.
+public enum SettingsButtonRules {
+    public struct Decision: Equatable, Sendable {
+        /// Round-3 item 7: what pressing the button should DO, decoupled from its display
+        /// `title` — `UI/Settings/SettingsScreen.swift` used to dispatch by comparing `title`
+        /// strings ("Cancel", "Sign out", …), which breaks silently the moment either string
+        /// changes. "Cancel" and "Sign out" share `.signOut` (both already go through
+        /// `SessionController.signOut()` today — round-2 item 5: `listener?.stop()` IS
+        /// "cancel"); "Retry" and "Sign in" share `.signIn`.
+        public enum Action: Equatable, Sendable {
+            case signOut
+            case signIn
+        }
+        public let title: String
+        public let isPrimary: Bool
+        public let action: Action
+        public init(title: String, isPrimary: Bool, action: Action) {
+            self.title = title
+            self.isPrimary = isPrimary
+            self.action = action
+        }
+    }
+
+    public static func decision(linkState: LinkState, isSigningIn: Bool, signedInSignalActive: Bool) -> Decision {
+        if isSigningIn { return Decision(title: "Cancel", isPrimary: false, action: .signOut) }
+        let isSignedIn: Bool
+        switch linkState {
+        case .live, .stale:
+            isSignedIn = true
+        case .connecting, .failed:
+            isSignedIn = signedInSignalActive
+        case .demo, .signedOut:
+            isSignedIn = false
+        }
+        if isSignedIn { return Decision(title: "Sign out", isPrimary: false, action: .signOut) }
+        if case .failed = linkState { return Decision(title: "Retry", isPrimary: true, action: .signIn) }
+        return Decision(title: "Sign in", isPrimary: true, action: .signIn)
     }
 }
 
