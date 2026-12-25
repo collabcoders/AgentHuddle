@@ -219,7 +219,7 @@ final class SessionController {
             let state = PKCE.makeVerifier(length: 32)
             let listener = makeListener()
             self.listener = listener
-            try await listener.bind()
+            try await listener.bind(expectedState: state)
             guard let authorizeURL = PKCE.authorizeURL(
                 baseURL: baseURL, challenge: challenge, redirectPort: listener.port, state: state
             ) else {
@@ -227,7 +227,7 @@ final class SessionController {
             }
             opener(authorizeURL)
             let code = try await withTaskCancellationHandler {
-                try await listener.waitForCallback(expectedState: state, timeout: 300)
+                try await listener.waitForCallback(timeout: 300)
             } onCancel: { [weak listener] in
                 listener?.stop()
             }

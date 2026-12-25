@@ -11,6 +11,25 @@
 
 ## Log
 
+## 2026-12-25 19:25 — auth lane (round 2): fix real LoopbackListener race CI caught + a test bug
+- What changed: Mac CI (`0883c7c`) build succeeded but found a REAL bug: `expectedState` was
+  only ever set inside `waitForCallback`, so a callback that arrived (even the legitimate one)
+  before `waitForCallback` was called got compared against the default `""` and wrongly treated
+  as a state mismatch — it was never completed, and `waitForCallback` then had nothing to
+  consume but the timeout. Fixed by moving `expectedState` to `bind(expectedState:)` (the caller
+  already knows the state before binding — `SessionController.signIn()` generates it before
+  `makeListener()`/`bind()` — so this closes the gap entirely, not just narrows it); dropped the
+  now-redundant parameter from `waitForCallback(timeout:)`. `LoopbackListening`/`FakeLoopbackListener`/
+  all `LoopbackListenerTests` call sites updated to match (purely this lane's own internal
+  protocol — no cross-lane signature affected). Also fixed a genuinely wrong test assertion
+  (`testStaleAttemptSucceedingLateDoesNotOverrideANewerLiveOne`): it checked
+  `exchangeCalls.last?.code`, but the stale attempt's own (already in-flight) network call
+  obviously still gets recorded when it resumes — added `FakeTokenStore.saveCount` and asserted
+  THAT doesn't move instead, which is what the fix actually guarantees.
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (unchanged — none of this touches
+  code the Linux package sees). Re-dispatching Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 19:12 — auth lane (round 2): fix Mac CI compile error #2 (async let capture)
 - What changed: Mac CI (`2f0a9f2`) build-for-testing failed: `testProviderErrorEndsSignIn`
   (`LoopbackListenerTests`) passed an `async let` binding through the `XCTAssertThrowsErrorAsync`

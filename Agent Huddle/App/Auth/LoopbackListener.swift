@@ -6,8 +6,8 @@ import Network
 /// sign-in end to end without a socket.
 protocol LoopbackListening: AnyObject {
     var port: Int { get }
-    func bind() async throws
-    func waitForCallback(expectedState: String, timeout: TimeInterval) async throws -> String
+    func bind(expectedState: String) async throws
+    func waitForCallback(timeout: TimeInterval) async throws -> String
     func stop()
 }
 
@@ -58,16 +58,22 @@ final class LoopbackListener: LoopbackListening {
     /// error) — the loopback page never reveals which, so a stray/replayed hit learns nothing.
     private static let closePageHTML = "<html><body>You can close this tab.</body></html>"
 
-    /// Binds a free `127.0.0.1` port. Any previous listener/pending outcome is discarded first
-    /// (D8: starting a second sign-in closes the first). Throws `.bindFailed` if the OS refuses
-    /// every port. All mutation happens inside one `queue.async` block so a concurrent `stop()`
-    /// can never interleave with this setup.
-    func bind() async throws {
+    /// Binds a free `127.0.0.1` port and fixes the `state` this attempt will accept (round-2
+    /// post-CI fix: `expectedState` must be known from the very FIRST connection accepted, not
+    /// only once `waitForCallback` is called — a callback that arrives in that gap used to be
+    /// compared against the default `""` and wrongly treated as a state mismatch, so it was
+    /// never completed, which then left `waitForCallback` with nothing to do but time out). Any
+    /// previous listener/pending outcome is discarded first (D8: starting a second sign-in
+    /// closes the first). Throws `.bindFailed` if the OS refuses every port. All mutation
+    /// happens inside one `queue.async` block so a concurrent `stop()` can never interleave with
+    /// this setup.
+    func bind(expectedState: String) async throws {
         try await withCheckedThrowingContinuation { (bindContinuation: CheckedContinuation<Void, Error>) in
             queue.async { [weak self] in
                 guard let self else { return }
                 self.stopLocked()
                 self.pendingOutcome = nil // a fresh attempt discards any stale outcome from before
+                self.expectedState = expectedState
 
                 let parameters = NWParameters.tcp
                 parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
@@ -101,14 +107,13 @@ final class LoopbackListener: LoopbackListening {
 
     /// Suspends until the first valid callback arrives, `stop()` is called, or `timeout` elapses
     /// — or returns/throws immediately if that outcome is already pending (see `pendingOutcome`).
-    func waitForCallback(expectedState: String, timeout: TimeInterval = 300) async throws -> String {
+    func waitForCallback(timeout: TimeInterval = 300) async throws -> String {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
             queue.async { [weak self] in
                 guard let self else {
                     continuation.resume(throwing: LoopbackError.cancelled)
                     return
                 }
-                self.expectedState = expectedState
                 if let pending = self.pendingOutcome {
                     self.pendingOutcome = nil
                     switch pending {

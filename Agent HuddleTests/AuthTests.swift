@@ -176,16 +176,19 @@ import Security
 
 /// In-memory `TokenStore` fake — never touches the real Keychain (team rule: CI/tests must not).
 /// `failNextSave` (round-2 item 6) simulates a `KeychainTokenStore`-style save that silently
-/// fails, via the same `FallibleTokenSave` seam `SessionController` checks.
+/// fails, via the same `FallibleTokenSave` seam `SessionController` checks. `saveCount` (round-2
+/// PM correction) lets a test prove a stale/superseded `signIn()` did NOT re-save its session.
 private final class FakeTokenStore: TokenStore, FallibleTokenSave {
     private(set) var saved: StoredSession?
     var cleared = false
     var failNextSave = false
     private(set) var lastSaveFailed = false
+    private(set) var saveCount = 0
 
     func load() -> StoredSession? { saved }
 
     func save(_ session: StoredSession) {
+        saveCount += 1
         if failNextSave {
             failNextSave = false
             lastSaveFailed = true
@@ -288,11 +291,11 @@ private final class FakeLoopbackListener: LoopbackListening {
         lock.lock(); isReleased = true; lock.unlock()
     }
 
-    func bind() async throws {
+    func bind(expectedState: String) async throws {
         if let bindError { throw bindError }
     }
 
-    func waitForCallback(expectedState: String, timeout: TimeInterval) async throws -> String {
+    func waitForCallback(timeout: TimeInterval) async throws -> String {
         if holdUntilReleased {
             while true {
                 lock.lock()
@@ -643,14 +646,17 @@ final class SessionControllerTests: XCTestCase {
         await controller.signIn() // #2: completes fully with "new-code"
         XCTAssertEqual(states.last, .live)
         XCTAssertEqual(transport.exchangeCalls.last?.code, "new-code")
+        XCTAssertEqual(store.saveCount, 1)
 
         // The STALE #1 now "succeeds" late (simulating a cancelled/superseded attempt whose
-        // network call was already past the point of no return) — it must not re-save its own
-        // session or re-report `.live` over #2's.
+        // network call was already past the point of no return). Its OWN `exchangeCode` call
+        // still happens (and is recorded — nothing can un-happen a network call already in
+        // flight) but it must not re-save its session or re-report `.live` over #2's.
         oldListener.release()
         _ = await firstTask.value
         XCTAssertEqual(states.last, .live)
-        XCTAssertEqual(transport.exchangeCalls.last?.code, "new-code") // #1's "old-code" exchange never overwrote this
+        XCTAssertEqual(store.saveCount, 1) // the stale attempt's own save never ran
+        XCTAssertEqual(store.saved?.accessToken, session().accessToken) // #2's session, untouched
     }
 
     func testCancelledEarlierAttemptDoesNotReportSignedOutOverANewerRunningOne() async throws {
@@ -712,50 +718,50 @@ final class LoopbackListenerTests: XCTestCase {
 
     func testIgnoresNonCallbackRequestThenServesTheRealCallback() async throws {
         let listener = LoopbackListener()
-        try await listener.bind()
+        try await listener.bind(expectedState: "xyz")
         // A browser's spare connection (favicon prefetch) — must be ignored, not block the real one.
         _ = try? await get(URL(string: "http://127.0.0.1:\(listener.port)/favicon.ico")!)
         let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=abc&state=xyz")!)
         XCTAssertEqual(status, 200)
-        let code = try await listener.waitForCallback(expectedState: "xyz", timeout: 5)
+        let code = try await listener.waitForCallback(timeout: 5)
         XCTAssertEqual(code, "abc")
     }
 
     func testWrongStateDoesNotEndSignInSubsequentCorrectStateSucceeds() async throws {
         let listener = LoopbackListener()
-        try await listener.bind()
+        try await listener.bind(expectedState: "expected")
         let (_, wrongStatus) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=wrong&state=nope")!)
         XCTAssertEqual(wrongStatus, 200) // still gets the closing page
         let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=real&state=expected")!)
         XCTAssertEqual(status, 200)
-        let code = try await listener.waitForCallback(expectedState: "expected", timeout: 5)
+        let code = try await listener.waitForCallback(timeout: 5)
         XCTAssertEqual(code, "real")
     }
 
     func testStopBeforeWaitForCallbackStartsStillEndsIt() async throws {
         let listener = LoopbackListener()
-        try await listener.bind()
+        try await listener.bind(expectedState: "s")
         listener.stop()
-        await XCTAssertThrowsErrorAsync(try await listener.waitForCallback(expectedState: "s", timeout: 5)) {
+        await XCTAssertThrowsErrorAsync(try await listener.waitForCallback(timeout: 5)) {
             XCTAssertEqual($0 as? LoopbackError, .cancelled)
         }
     }
 
     func testCallbackArrivingBeforeWaitForCallbackIsNotLost() async throws {
         let listener = LoopbackListener()
-        try await listener.bind()
+        try await listener.bind(expectedState: "xyz")
         // The HTTP exchange completes in full BEFORE `waitForCallback` is ever called — exactly
         // the gap round-2 item 2 describes.
         let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=early&state=xyz")!)
         XCTAssertEqual(status, 200)
-        let code = try await listener.waitForCallback(expectedState: "xyz", timeout: 5)
+        let code = try await listener.waitForCallback(timeout: 5)
         XCTAssertEqual(code, "early")
     }
 
     func testProviderErrorEndsSignIn() async throws {
         let listener = LoopbackListener()
-        try await listener.bind()
-        async let waiting = listener.waitForCallback(expectedState: "xyz", timeout: 5)
+        try await listener.bind(expectedState: "xyz")
+        async let waiting = listener.waitForCallback(timeout: 5)
         _ = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=access_denied&state=xyz")!)
         do {
             _ = try await waiting
