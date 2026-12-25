@@ -44,6 +44,9 @@ final class HuddleStore: ObservableObject {
     /// calls these, never `Core/Auth`/`App/Auth` directly.
     var signInAction: () async -> Void = {}
     var signOutAction: () -> Void = {}
+    /// Settings calls this after it saved a new dashboard URL or switched demo data on or off; the
+    /// app delegate rebuilds the feed, answer and session services from `AppSettings`.
+    var connectionChanged: () -> Void = {}
 
     private let settings: AppSettings
     private let feedSource: FeedSource?
@@ -157,6 +160,12 @@ final class HuddleStore: ObservableObject {
     /// the feed is older than 30s", `LinkLineText.rowAge`).
     var currentTime: Double { now() }
 
+    /// The age every row shows once the FEED is older than 30 s (D12); nil while it is fresh and
+    /// always nil for demo data. Rows use this, never their own `updatedAt`.
+    var staleAge: String? {
+        linkState == .demo ? nil : LinkLineText.rowAge(updatedAt: feed.generatedAt, now: now())
+    }
+
     /// Bound by `UI/Settings/SettingsScreen.swift`; persisted via `AppSettings`.
     var dashboardURL: String {
         get { settings.dashboardURL }
@@ -267,8 +276,13 @@ final class HuddleStore: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await responder.respond(to: request, with: answer)
-                await MainActor.run { self.applyAnsweredOutcome(request, answer: answer) }
+                let receipt = try await responder.respond(to: request, with: answer)
+                await MainActor.run {
+                    switch receipt {
+                    case .resolved: self.applyAnsweredOutcome(request, answer: answer)
+                    case .alreadyResolved: self.answerOutcomes[request.id] = .alreadyAnswered
+                    }
+                }
             } catch {
                 await MainActor.run { self.answerOutcomes[request.id] = .failed(message: String(describing: error)) }
             }

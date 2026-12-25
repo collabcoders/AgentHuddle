@@ -47,7 +47,7 @@ struct AgentRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(agent.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                        if let age = LinkLineText.rowAge(updatedAt: agent.updatedAt, now: store.currentTime) {
+                        if let age = store.staleAge {
                             Text(age).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Color.huddleFaint)
                         }
                     }

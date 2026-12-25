@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 14:50 — PM (Johnny5), review of round 2
+- What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
+- Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.
+- Next steps: merge, then nine lanes through the harness. Lane `core` owns the shared store and app-delegate fixes found in this review.
+- Blockers: none.
+
 ## 2026-12-25 — scaffold round 2 fix — SnapshotRunnerTests `@MainActor` isolation
 - What changed: CI run 51800696520 (head e83d487) failed Build: 3 errors, `call to main
   actor-isolated static method 'isBlank' in a synchronous nonisolated context`

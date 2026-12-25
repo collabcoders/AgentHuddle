@@ -24,6 +24,11 @@ public struct HuddleAgent: Codable, Equatable, Sendable {
     /// When this row last changed, epoch seconds — used for "done earlier" collapsing and the
     /// stale-feed age label (D12).
     public let updatedAt: Double
+    /// When the CURRENT stretch of work began, epoch seconds; it does not move while the agent
+    /// keeps working. Nil whenever `state` is not `.working`, or the feed cannot tell. A crossed-off
+    /// row returns only when this is later than the time it was crossed off (`updatedAt` moves on
+    /// every step, so it cannot answer that).
+    public let workingSince: Double?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -34,12 +39,14 @@ public struct HuddleAgent: Codable, Equatable, Sendable {
         case slackUrl = "slack_url"
         case requests
         case updatedAt = "updated_at"
+        case workingSince = "working_since"
     }
 
     public init(
         id: String, groupId: String, role: AgentRole, title: String, statusLine: String,
         state: AgentState, progress: HuddleProgress?, steps: [HuddleStep], terminal: TerminalSnapshot?,
-        slackUrl: String?, requests: [HuddleRequest], updatedAt: Double
+        slackUrl: String?, requests: [HuddleRequest], updatedAt: Double,
+        workingSince: Double? = nil
     ) {
         self.id = id
         self.groupId = groupId
@@ -53,5 +60,6 @@ public struct HuddleAgent: Codable, Equatable, Sendable {
         self.slackUrl = slackUrl
         self.requests = requests
         self.updatedAt = updatedAt
+        self.workingSince = workingSince
     }
 }

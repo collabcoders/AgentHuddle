@@ -53,6 +53,8 @@ HuddleAgent
   slack_url: String?
   requests: [HuddleRequest]   -- usually 0 or 1; more than 1 means a queue
   updated_at: Double
+  working_since: Double?      -- start of the CURRENT stretch of work; must not move while the
+                              -- agent keeps working; null when state is not "working"
 
 HuddleProgress
   completed: Int?

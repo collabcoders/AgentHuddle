@@ -26,7 +26,7 @@ struct GroupRow: View {
                         Text(RowText.memberCountBadge(group))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color.huddleDim)
-                        if let pm, let age = LinkLineText.rowAge(updatedAt: pm.updatedAt, now: store.currentTime) {
+                        if let age = store.staleAge {
                             Text(age)
                                 .font(.system(size: 9.5, weight: .medium))
                                 .foregroundStyle(Color.huddleFaint)

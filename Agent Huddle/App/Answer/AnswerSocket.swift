@@ -1,5 +1,11 @@
 import Foundation
 
+enum AnswerSocketError: LocalizedError, Equatable {
+    case notImplemented
+
+    var errorDescription: String? { "Answering is not available yet" }
+}
+
 /// Sends answers over the gateway's `/api/ws` (`docs/design/answer-path.md`). No-op stub: the
 /// answer lane adds the real `URLSessionWebSocketTask` connection, reconnect-with-backoff, and
 /// matching `{status, prompt_id}` replies back to the request that sent them via the JSON-RPC
@@ -11,10 +17,12 @@ final class AnswerSocket: RequestResponder {
     private var nextRpcId = 1
     private let lock = NSLock()
 
-    func respond(to request: HuddleRequest, with answer: RequestAnswer) async throws {
+    func respond(to request: HuddleRequest, with answer: RequestAnswer) async throws -> AnswerReceipt {
         let rpcId = allocateRpcId()
         _ = try AnswerFrames.frame(for: request, answer: answer, rpcId: rpcId)
-        // no-op stub beyond this point: the answer lane opens the socket and sends the frame.
+        // Stub: nothing is sent yet, so it must fail. Returning here would show "Allowed ✓" for an
+        // answer the gateway never received.
+        throw AnswerSocketError.notImplemented
     }
 
     private func allocateRpcId() -> Int {
