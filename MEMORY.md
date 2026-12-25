@@ -30,7 +30,7 @@
 - Product copy: strings from the video are verbatim (`Agent Huddle`, `needs permission`, `asks a question`, `Allow`, `Deny`, `Send`, `Allowed ✓`, `Close`, `Terminal`). `In Slack` / `Type in Slack` were written by the PM and Johnny may replace them.
 - Swift: language mode 5, macOS 14+, bundle id `com.collabcoders.AgentHuddle`, no Dock icon (menu-bar app).
 - Repo shape and Linux/Mac build split follow skill `xcode-project-from-linux` → `references/new-mac-app-from-linux.md` (Core as a Swift package under `Tools/CorePackage`, generated project, `Tools/run-app.sh`, own Mac runner). Working example to copy conventions from: `/opt/data/projects/playlist/PlaylistDJTools`.
-- CI runs on Johnny's Mac (`[self-hosted, macOS, johnny-mac]`), never on paid hosted macOS runners, and never through another repo's runner.
+- CI runs on Johnny's Mac (`[self-hosted, macOS, johnny-mac]`), never on paid hosted macOS runners, and never through another repo's runner. Runner `MacBook-Pro-agenthuddle`, installed 2026-12-25; it runs only while the Mac is awake.
 - No Fable/deep subagents or reviews unless Johnny asks in that request; lanes run on `standard`.
 
 ## Environment & how-to
@@ -54,4 +54,4 @@
 ## People / integrations / external context
 - Johnny's Mac: `/Users/jarguelles/Documents/AgentHuddle` (repos are siblings under Documents). Apple Silicon, macOS 27.2, Xcode 27.2.
 - Work dir outside the repo: `/opt/data/projects/agent-huddle-work` (`reference/` = the video, frames, contact sheet; `oss-ref/` = the MIT source; `briefs/` = lane briefs and claims).
-- Open items: (1) Johnny installs this repo's Mac runner (RUN_LOCAL.md); (2) scaffold through the harness; (3) the three unproven link items in `docs/design/link-probe.md`.
+- Open items: (1) scaffold through the harness; (2) the three unproven link items in `docs/design/link-probe.md`.

@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 13:29 — PM (Johnny5)
+- What changed: Johnny installed the Mac runner (`MacBook-Pro-agenthuddle`, GitHub API: online, label johnny-mac). RUN_LOCAL.md + MEMORY.md updated. The no-argument install worked with the Keychain token, so the previous entry's token-page route is not needed.
+- Current state: no app code, no CI run yet.
+- Next steps: scaffold by one standard dev, then the harness run.
+- Blockers: none.
+
 ## 2026-12-25 13:28 — PM (Johnny5)
 - What changed: RUN_LOCAL.md step 2 now installs the runner with a one-hour registration token from the repo's settings page; the Keychain token path was refused (401) on 2026-12-03.
 - Current state: runner not installed yet (0 runners on the repo).
