@@ -11,6 +11,38 @@
 
 ## Log
 
+## 2026-12-25 21:00 — auth lane (round 3): CI green, brief done
+- Mac CI green on `e583df9` (run 51842593198): build + 250 tests (0 failures) + server plugin
+  tests + app-launch + snapshots, all steps succeeded. 232 (round-2 final) + 18 round-3
+  additions = 250 (item 1: +3 Mac-only `SessionControllerTests`; item 2: +6 both-platform
+  `sameOrigin` cases; item 3: +5 both-platform `RedirectPolicy` cases; item 4: net +1 Mac-only
+  `LoopbackListenerTests` (renamed one, added one); item 5: +2 Mac-only `LoopbackListenerTests`;
+  item 6: +0 (shell comment only); item 7: +1 both-platform `SettingsButtonRules` case).
+- All 7 `r3-auth.md` items done: (1) `SessionController.refresh(_:)` checks, after the network
+  call returns, whether the session that STARTED the refresh is still the stored one before
+  acting (success or `sessionExpired`) — stale completions save/clear/report nothing, return a
+  newer token if one exists, and best-effort-revoke orphaned new tokens against the SAME server
+  that issued them (captured before the `await`, confirmed by a dedicated test); `signOut()`
+  cancels and drops `refreshTask`. (2) `PKCE.sameOrigin` (pure) + `SettingsScreen.saveURL()`:
+  a changed origin calls `signOutAction()` first, while the OLD url is still set. (3)
+  `RedirectPolicy.mayFollow` requires the same scheme and port too, with one narrow http->https-
+  on-loopback exception. (4) `LoopbackListener.handle` checks `state` before `error`; a
+  matching-state `error` hit maps to a new `.spoofedError` (one fixed sentence, never URL text).
+  (5) the request line is capped at 16 KB and a connection with no line within `lineTimeout`
+  (10s, injectable) is dropped. (6) `run-app.sh`'s ad hoc comment/message corrected — it is NOT a
+  stable identity across rebuilds. (7) `SettingsButtonRules.Decision` gained an `action` enum;
+  `SettingsScreen.buttonAction()` switches on it instead of comparing `title` strings.
+- Also fixed, post-CI, before green: 3 test bugs this round's own new tests had (not production
+  bugs) — a `logoutCalls` count that forgot `signOut()`'s own pre-existing best-effort revoke
+  runs alongside the new orphan-revoke (correctly 2 calls, not 1), and two connection-drop tests
+  that relied on `NWConnection.stateUpdateHandler` alone (not reliably prompt without a live
+  read/write in flight) — replaced with a `receive`-based close detection, bounded by a parallel
+  timeout.
+- Nothing needed from a file this lane doesn't own; no cross-lane symbol introduced (board
+  contract, queen 17:51:00/18:10:17 — HuddleStore/HuddleRoot/AgentHuddleApp stay closed until
+  the integration pass).
+- Blockers: none. Posting `done` on the swarm board.
+
 ## 2026-12-25 20:53 — auth lane (round 3): fix 3 Mac CI failures (test bugs, not production bugs)
 - What changed: Mac CI (`0c62bf5`, run 51842218047) built clean (250 tests) but found 3 test
   bugs, all in test code I wrote this round, not production: (1)
