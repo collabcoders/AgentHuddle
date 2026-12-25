@@ -17,6 +17,17 @@
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
 
+## 2026-12-25 — lane `prompts` — step 7: fix Mac CI actor-isolation errors in PromptWatcherTests
+- What changed: `Agent HuddleTests/PromptTests.swift` — first Mac CI round (run 51824440522) failed
+  build+test with ~20 `#ActorIsolatedCall` errors: `PromptWatcher` is `@MainActor` (its frozen
+  contract), so a plain `async throws` XCTest method is NOT isolated to that actor by default and
+  cannot call its init/`watch(sessionIds:)`/`stop()` or mutate `onChange`/`onProblem` directly.
+  Fix: annotated `PromptWatcherTests` itself `@MainActor`, isolating every test method to match.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 203/203 (unaffected — Linux never
+  compiles this Mac-only suite in the first place, so this class of error only surfaces on Mac CI).
+- Next steps: push, re-dispatch Mac CI, wait for green on this SHA, then `swarm post ... done`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — step 6: answer-path.md — what attaching itself does (brief item 2)
 - What changed: `docs/design/answer-path.md` — new "PromptWatcher: the one socket that reads open
   prompts" section, traced end to end with exact file:line: `session.resume`'s compression

@@ -328,6 +328,11 @@ private struct WaitTimedOut: Error {}
 /// `PromptWatcher`'s real socket behaviour against a scripted fake transport (brief item 7): a
 /// prompt already open at attach, one arriving later, one settled elsewhere, two sessions with one
 /// refused, reconnect, detach without a reason, and the compression id mapping both ways.
+///
+/// `@MainActor`: `PromptWatcher` itself is (its frozen contract), so every call into it — its
+/// init, `watch(sessionIds:)`, `stop()`, and the `onChange`/`onProblem` closures this test sets —
+/// must run isolated to the same actor.
+@MainActor
 final class PromptWatcherTests: XCTestCase {
     private func watcher(_ transport: FakePromptTransport, minReconnectDelaySeconds: UInt64 = 0) -> PromptWatcher {
         PromptWatcher(
