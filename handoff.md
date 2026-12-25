@@ -11,6 +11,21 @@
 
 ## Log
 
+## 2026-12-25 18:08 — wire lane — r3 step 6: fixed a Task-scheduling flake in NotifierTests
+- What changed: first Mac CI dispatch of the footprint fix (run 51826483757 on `9a919c5`) failed
+  one assertion: `testSecondNotificationQueuesWhileTheFirstGrantIsStillPendingThenBothPostOnGrant`
+  saw `[]` instead of `["r1", "r2"]`. Same root cause as the earlier `HuddleStoreTests` flake
+  (step 4 of r2's gates pass) — `Notifier.post`'s flush runs inside `Task { @MainActor in ... }`,
+  which is NEVER synchronous even when called from the MainActor already; the fake center's
+  `authorizationCompletion` closure is called directly from the (synchronous) test body, so the
+  flush `Task` hadn't been scheduled yet by the time the assertion ran. Made all three
+  `NotifierTests` methods `async` and added a 50ms `Task.sleep` after triggering
+  `authorizationCompletion`, so the already-started flush `Task` gets a turn first.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 191/191 (unaffected, Linux doesn't
+  compile this file's Mac-only body). Re-dispatching Mac CI on this fix next.
+- Next steps: push, dispatch CI, confirm green + test-count arithmetic, post `done`.
+- Blockers: none.
+
 ## 2026-12-25 18:06 — wire lane — r3 step 5: footprint fix — moved AgentCopy, reverted pbxproj
 - What changed: `harness verify wire` flagged the earlier `AgentCopy.swift`-as-its-own-file
   approach as OUT OF FOOTPRINT — regenerating `Agent Huddle.xcodeproj/project.pbxproj` to register

@@ -193,7 +193,7 @@ final class NotifierTests: XCTestCase {
         HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()))
     }
 
-    func testSecondNotificationQueuesWhileTheFirstGrantIsStillPendingThenBothPostOnGrant() {
+    func testSecondNotificationQueuesWhileTheFirstGrantIsStillPendingThenBothPostOnGrant() async {
         let center = FakeNotificationCenter()
         let notifier = Notifier(store: makeStore(), openAgent: { _ in }, centerProvider: { center })
 
@@ -206,17 +206,22 @@ final class NotifierTests: XCTestCase {
         XCTAssertEqual(center.authorizationRequests, 1, "never asks a second time")
         XCTAssertTrue(center.addedRequests.isEmpty, "queued, not posted ahead of the grant and lost")
 
+        // The flush runs inside `Task { @MainActor in ... }` (hopping off whatever thread
+        // `requestAuthorization`'s real completion handler calls back on) — never synchronous
+        // even when, as here, it's triggered from the MainActor already; give it a turn.
         center.authorizationCompletion?(true, nil)
+        try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(Set(center.addedRequests.map(\.identifier)), ["r1", "r2"])
     }
 
-    func testNoNotificationsEverPostOncePermissionIsRefused() {
+    func testNoNotificationsEverPostOncePermissionIsRefused() async {
         let center = FakeNotificationCenter()
         let notifier = Notifier(store: makeStore(), openAgent: { _ in }, centerProvider: { center })
 
         notifier.notify(makeRequest(id: "r1"))
         notifier.notify(makeRequest(id: "r2"))
         center.authorizationCompletion?(false, nil)
+        try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertTrue(center.addedRequests.isEmpty, "none posted once refused")
 
         // A third notification after the refusal never asks again and never posts.
@@ -225,7 +230,7 @@ final class NotifierTests: XCTestCase {
         XCTAssertTrue(center.addedRequests.isEmpty)
     }
 
-    func testRemoveAnsweredDropsAQueuedNotificationBeforeTheGrantArrives() {
+    func testRemoveAnsweredDropsAQueuedNotificationBeforeTheGrantArrives() async {
         let center = FakeNotificationCenter()
         let store = makeStore()
         let notifier = Notifier(store: store, openAgent: { _ in }, centerProvider: { center })
@@ -246,6 +251,7 @@ final class NotifierTests: XCTestCase {
         notifier.removeAnswered()
 
         center.authorizationCompletion?(true, nil)
+        try? await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertTrue(center.addedRequests.isEmpty, "a request answered while still queued must never post once granted")
     }
 }
