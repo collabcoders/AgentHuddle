@@ -77,6 +77,20 @@
 - Next steps: `harness verify server`, CI on the final SHA, `done` on the board, report per item.
 - Blockers: none.
 
+## 2026-12-25 21:35 — server lane round 3, Mac CI found 2 tests assuming Hermes everywhere
+- What changed: Mac CI (run 51844290230) failed two existing e2e tests
+  (`test_build_feed_end_to_end`, `test_build_feed_older_finished_batch_drops_but_keeps_still_running`)
+  because the Mac runner has no `/opt/hermes` — item 3's new fail-closed free-text reduction
+  correctly kicked in there, so task titles came back as `"idle 40%"`/`"working"` instead of the
+  real `"server"`/`"beta"`/`"gamma"` the tests expected. Both tests predate the `force_redactor`
+  fixture (round 2) and never adopted it; added it to both, same as every other structural test
+  that checks real title/label content rather than Hermes' own redaction.
+- Current state: `bash Tools/test-server.sh` 104/104 green, verified BOTH with Hermes importable
+  (this box) and with it import-blocked (local Mac-CI simulation) before pushing, not just
+  assumed this time.
+- Next steps: re-dispatch Mac CI on the new SHA and wait for green, then `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 20:35 — server lane round 3 item 2: redact() class coverage — attack.py 0/84
 - What changed: `redact()` now runs `_CLI_FLAG_SECRET_RE`/`_BARE_KV_SECRET` BEFORE Hermes (its own
   env-assignment pass stops at the first whitespace, so a QUOTED value containing a space —

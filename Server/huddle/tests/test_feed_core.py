@@ -1068,7 +1068,7 @@ def test_build_agent_from_task_reduces_free_text_without_the_real_redactor(tmp_p
         assert agent["progress"]["label"] is None
 
 
-def test_build_feed_end_to_end(tmp_path):
+def test_build_feed_end_to_end(tmp_path, force_redactor):
     now = time.time()
     deleg_root = tmp_path / "deleg"
     _make_delegation(deleg_root, "deleg_x", "2026-12-25 12:42:21",
@@ -1145,7 +1145,7 @@ def test_build_feed_pm_without_subagents_gets_a_group_and_row(tmp_path):
     assert pm["state"] == "working"             # activity 20s ago is inside the 5-minute window
 
 
-def test_build_feed_older_finished_batch_drops_but_keeps_still_running(tmp_path):
+def test_build_feed_older_finished_batch_drops_but_keeps_still_running(tmp_path, force_redactor):
     """Brief item 8: keep the newest delegation batch of a PM plus anything still running; an
     older, now-finished batch's OTHER members drop out."""
     import datetime
