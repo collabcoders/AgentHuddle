@@ -11,6 +11,34 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 4c: PromptWatcherTests items 6,7,8,9,10,12,13 + carry-overs
+- What changed: `Agent HuddleTests/PromptTests.swift` — added the remaining round-3 items: item 6
+  `testBackoffOnlyResetsAfterTheFirstActuallyReceivedFrame` (two connections that never produce a
+  single frame before dropping, proving the backoff still doubles instead of resetting, then a
+  third that DOES reply, proving the reset only happens then — measured with generous real-time
+  bounds, `minReconnectDelaySeconds: 1`). Item 7:
+  `testShortDropKeepsLastKnownPromptsOnChangeNeverEmptiesInBetween` (records every `onChange`
+  value and asserts `[]` never appears mid-drop) and
+  `testReAttachThatIsRefusedDropsThatSessionsStalePrompts`. Item 8:
+  `testADeadSocketIsNoticedViaAPingThatNeverGetsItsPong` (`FakePromptConnection.PingBehavior
+  .hangs`) and `testAHealthyPingNeverCausesADisconnect`. Item 9:
+  `testOneUndecodableFrameIsSkippedNotFatal` and `testHandleDisconnectAlwaysClosesTheDyingConnection`.
+  Item 10: `testReplayGapReattachesImmediatelyBypassingBackoff` (backoff deliberately set to ~2.7
+  hours so only an immediate bypass could possibly succeed within the test's timeout). Item 12:
+  `testExpireOverdueRemovesOnlyPromptsPastTheirOwnDeadline` (direct, deterministic `now:` calls —
+  no sleep) and `testExpireOverdueWithNothingDueIsANoOp`. Item 13:
+  `testTokenWithAPlusIsPercentEncodedInTheConnectedURL`. Carried back over (unaffected by the
+  redesign, just reinserted): `testCompressionIdMappingLandsOnTheRowThatAsked`,
+  `testDroppingAWatchedSessionDetachesWithoutAnEndReason`, `testTokensNeverAppearInOnProblem`,
+  `testStopClosesTheConnectionAndNeverReconnectsAfter`.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+  `PromptTests.swift` now has 46 `func test...` total (19 pure `PromptTests` + 27
+  `PromptWatcherTests`, up from the prior suite's ~10 `PromptWatcherTests`); will show once Mac CI
+  runs (236 base + however many net-new here).
+- Next steps: `docs/design/answer-path.md` corrections for items 11/12 (cited lines), then
+  `harness verify prompts`, then Mac CI — the FIRST real compile of the rewritten `PromptWatcher`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 4b: PromptWatcherTests items 1, 3, 4, 5
 - What changed: `Agent HuddleTests/PromptTests.swift` — `PromptWatcherTests`' `watcher()` helper
   now exposes every new init param. Item 1: replaced the old luck-based
