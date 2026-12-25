@@ -11,6 +11,27 @@
 
 ## Log
 
+## 2026-12-25 21:10 — integration pass — items 6, 11: RUN_LOCAL.md signing + first sign-in
+- What changed: item 6 — "regenerate the project only if a file was added" is a discipline this
+  whole pass already followed (checked `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`
+  after every step; only regenerated/committed the pbxproj when a file was actually added — none
+  of items 1-10 added one, so the pbxproj is untouched this entire run). `RUN_LOCAL.md` corrected
+  for signing: added a paragraph explaining what `Tools/run-app.sh`'s codesign step actually does
+  and why (Apple Development identity = stable across rebuilds, one Keychain prompt; ad hoc =
+  derived from the binary's own contents, changes every build, may re-prompt each time; a signing
+  failure never stops the run). Item 11 — new "Sign in for real" section, step by step: open
+  Settings, paste the URL (placeholder only, never a real one), Sign in, what the browser shows
+  (dashboard's own native PKCE page, then a "close this tab" page), what the app shows after
+  (Connected/green, button becomes Sign out), a table mapping every one of `SessionController
+  .message(for:)`'s sentences (plus the Keychain-save-failed one) to what it actually means,
+  Cancel's behavior, and the origin-change-signs-out-first behavior (item 5).
+- Current state: `bash Tools/test.sh` 260/260 (docs-only, no code touched). Item 12 (report: every
+  live-test-only part) is the brief's last remaining item.
+- Next steps: write the final report, re-run `test.sh`/`test-server.sh` one more time, dispatch
+  Mac CI on the final SHA, confirm green + arithmetic, look at every snapshot with
+  `vision_analyze`.
+- Blockers: none.
+
 ## 2026-12-25 21:09 — integration pass — item 10: demo-first — no Keychain read before a URL is saved
 - What changed (`briefs/r4-integrate.md` item 10): found a real violation by tracing the code —
   `SessionController.init` (`App/Auth/SessionController.swift`) called `tokenStore.load() != nil`

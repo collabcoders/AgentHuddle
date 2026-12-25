@@ -30,7 +30,20 @@ cd /Users/jarguelles/Documents/AgentHuddle && git pull && bash Tools/run-app.sh
 This builds `Agent Huddle.xcodeproj` and opens the app. It shows up as a small robot icon in
 your menu bar (top-right of the screen) — click it to open the panel. There is no Dock icon on
 purpose. The first run shows a built-in demo team (`HUDDLE_DEMO=1` also works as an environment
-variable if you want to force it).
+variable if you want to force it) — nothing is signed in yet, and nothing on your Mac (network,
+Keychain, a notification permission prompt) is touched until you actually save a dashboard URL
+in Settings (see "Sign in for real" below).
+
+**Signing (r4 integration item 6):** the build above is unsigned
+(`CODE_SIGNING_ALLOWED=NO`, same as CI). `run-app.sh` then code-signs the built app itself, so
+macOS treats it as the SAME app across rebuilds instead of a brand-new one each time (which would
+otherwise re-ask for Keychain access and may silently refuse the notification permission prompt):
+- If you have an "Apple Development" signing identity installed (Xcode's own, from any Apple ID
+  signed into Xcode), it signs with that — stable across every rebuild, so macOS only asks once.
+- Otherwise it falls back to an ad hoc signature, printing "macOS may ask for Keychain access
+  again after each build" — an ad hoc signature is derived from the binary's own contents, which
+  change on every build, so macOS still sees a "new" app each time and may re-prompt.
+- Either way, a signing failure never stops the run — it just continues unsigned and says so.
 
 ## 4. Try a specific demo screen
 
@@ -63,3 +76,43 @@ F5 in VS Code (or the default build task) runs the same script. Opening the fold
 pressing ⌘R, or `swift run`, starts a different thing — a windowless Core-package build — so
 always use `Tools/run-app.sh` (or the generated `Agent Huddle.xcodeproj`'s own scheme, run from
 Xcode once it is open) to see the app itself.
+
+## 5. Sign in for real (connect to your own dashboard)
+
+Everything above shows the demo team — nothing is signed in and nothing touches your network,
+Keychain or a system notification prompt. To see your ACTUAL team feed:
+
+1. Click the robot icon, then the gear icon (Settings).
+2. Paste your dashboard's URL into DASHBOARD URL — e.g. `https://your-dashboard.example.com`
+   (never a real one committed to this repo; `https` is required except for a local loopback
+   address, which stays `http`) — and press Return, or go straight to step 3 (it saves the URL
+   either way).
+3. Click "Sign in". Your DEFAULT BROWSER opens to your dashboard's own native sign-in page (this
+   app never talks to an identity provider directly — it's all PKCE against your dashboard).
+4. Finish signing in there, the normal way for your dashboard. The browser then shows a small
+   "you can close this window/tab now" page — Agent Huddle picked up the result over a local
+   loopback connection the moment that page loaded, so you don't need to switch back manually.
+5. Back in the app: the red/grey line under DASHBOARD URL disappears, the line below it reads
+   "Connected" in green once the first real poll succeeds, and the button changes to "Sign out".
+   Your real team feed replaces the demo one everywhere in the panel.
+6. If something went wrong instead, the line under DASHBOARD URL turns red with one of these:
+
+   | What it says | What it means |
+   | --- | --- |
+   | Enter a valid dashboard URL in Settings, then try again. | The URL itself wasn't accepted — empty, not a URL at all, or not `https://` (and not a loopback address). |
+   | Couldn't open a local port for sign-in. Try again. | The app couldn't open the local listener it needs for the browser to call back into (another process may be using the port). |
+   | That sign-in link didn't match this attempt. Try again. | The browser callback didn't match this attempt's own token — usually a stale browser tab left over from an earlier try. Click "Sign in" again. |
+   | Sign-in didn't complete: *(reason)*. | Your dashboard's own sign-in provider reported an error; *(reason)* is whatever it said. |
+   | Sign-in didn't complete. Try again. | The provider reported an error without a usable reason (or something tried to spoof one). |
+   | Sign-in timed out. Try again. | Nothing came back within 5 minutes of the browser opening. |
+   | Couldn't reach the dashboard. Check your connection and try again. | A real network problem talking to the dashboard itself. |
+   | The dashboard's sign-in provider is unreachable right now. | The dashboard answered, but it can't reach its OWN identity provider — try again shortly. |
+   | Couldn't save your sign-in on this Mac. Try again. | Signing in worked, but saving the session to this Mac's Keychain failed (a full Keychain, a declined permission prompt, disk trouble). Click "Sign in" again. |
+
+   "Not signed in" (grey, not red) is the normal state before your first sign-in, or right after
+   "Sign out" — it's not an error.
+7. Clicking "Cancel" while a sign-in is in progress stops that attempt and goes back to
+   "Not signed in" — nothing partial is ever saved.
+8. Saving a DIFFERENT dashboard URL while already signed in signs you out of the old one first
+   (so its own "sign out" call reaches the right server), then connects fresh to the new one.
+
