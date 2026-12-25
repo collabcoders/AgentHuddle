@@ -414,18 +414,29 @@ def test_slack_link_form():
 
 # ---------------------------------------------------------------------------------- end to end
 
+def _session(session_id, display_name=None, last_activity_at=None, *, source="slack",
+             parent_session_id=None, model_config=None, end_reason=None,
+             chat_id=None, chat_type="group", origin_json=None):
+    """One `sessions` row, keyword-friendly — the real table has far more columns than this
+    fixture needs; only the ones round-2 code actually reads are modeled."""
+    return (session_id, display_name, last_activity_at, source, parent_session_id,
+            model_config, end_reason, chat_id, chat_type, origin_json)
+
+
 def _make_state_db(path, delegations, sessions=(), messages=()):
     con = sqlite3.connect(path)
     con.execute("""CREATE TABLE async_delegations (
         delegation_id TEXT PRIMARY KEY, origin_session TEXT, parent_session_id TEXT,
         state TEXT, dispatched_at REAL, completed_at REAL, updated_at REAL)""")
     con.execute("""CREATE TABLE sessions (
-        id TEXT PRIMARY KEY, display_name TEXT, last_activity_at REAL)""")
+        id TEXT PRIMARY KEY, display_name TEXT, last_activity_at REAL, source TEXT,
+        parent_session_id TEXT, model_config TEXT, end_reason TEXT,
+        chat_id TEXT, chat_type TEXT, origin_json TEXT)""")
     con.execute("""CREATE TABLE messages (
         id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL)""")
     con.executemany(
         "INSERT INTO async_delegations VALUES (?,?,?,?,?,?,?)", delegations)
-    con.executemany("INSERT INTO sessions VALUES (?,?,?)", sessions)
+    con.executemany("INSERT INTO sessions VALUES (?,?,?,?,?,?,?,?,?,?)", sessions)
     con.executemany("INSERT INTO messages VALUES (?,?,?,?,?)", messages)
     con.commit()
     con.close()
@@ -452,7 +463,7 @@ def test_build_feed_end_to_end(tmp_path):
         str(db_path),
         delegations=[("deleg_x", "agent:main:slack:group:T0:C0HUD:111.222",
                       "sess-pm-1", "running", now - 10, None, now - 1)],
-        sessions=[("sess-pm-1", "Johnny5", now - 1)],
+        sessions=[_session("sess-pm-1", "Johnny5", now - 1, chat_id="C0HUD")],
         messages=[(1, "sess-pm-1", "assistant", "PROGRESS: 55% \u2014 wiring routes", now - 2)],
     )
     registry = tmp_path / "registry.md"
@@ -475,9 +486,13 @@ def test_build_feed_end_to_end(tmp_path):
     roles = [a["role"] for a in group["agents"]]
     assert roles[0] == "pm"
     assert "developer" in roles
+    pm = group["agents"][0]
+    assert pm["title"] == feed_core.pm_title(group["title"])
+    assert pm["session_id"] == "sess-pm-1"   # brief item 6: source == "slack", no fork/lineage
     worker = next(a for a in group["agents"] if a["role"] == "developer")
     assert worker["title"] == "server"
     assert worker["requests"] == []
+    assert worker["session_id"] is None   # brief item 6: never set on a member row
     assert worker["steps"] and worker["steps"][0]["kind"] == "terminal"
 
 

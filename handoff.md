@@ -29,6 +29,18 @@
 - Next steps: fixture schema, then tests for items 3-8, then docs, then the real-data run.
 - Blockers: none.
 
+## 2026-12-25 18:05 — server lane round 2, sessions fixture schema (gap 3)
+- What changed: `_make_state_db`'s `sessions` fixture table extended with the columns round-2 code
+  actually reads (`source`, `parent_session_id`, `model_config`, `end_reason`, `chat_id`,
+  `chat_type`, `origin_json`); a keyword-friendly `_session(...)` helper replaces bare positional
+  tuples at call sites. `test_build_feed_end_to_end` now also asserts the PM row's title
+  (`pm_title(group title)`, never the raw session `display_name`) and `session_id` (set on the PM,
+  null on every member row).
+- Current state: `bash Tools/test-server.sh` 51/51 green again.
+- Next steps: tests for items 3-8 (finished-agent step states, PM working/done/idle +
+  working_since, PM-without-delegation groups, batch pruning), then docs, then the real-data run.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.
