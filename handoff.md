@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 17:41 — PM (Johnny5), saving lane prompts after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: PromptWatcher.swift written, never parsed or tested; askedSessionId(forLive:) has a wrong first branch.
+- Current state: not mergeable.
+- Next steps: the lane finishes its brief and runs the gates.
+- Blockers: none, the budget is raised.
+
 ## 2026-12-25 — lane `prompts` — step 3: AnswerSocket fixes (brief item 5)
 - What changed: `App/Answer/AnswerSocket.swift` — `URLSessionAnswerTransport.connect` sets
   `task.maximumMessageSize = 16 * 1024 * 1024` (the default 1 MB cap can refuse a wide
