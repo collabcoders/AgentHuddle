@@ -3,6 +3,11 @@ import SwiftUI
 /// The step checklist (D5's "it's doing step"). Detail lane owns this file and `DetailText.swift`.
 struct Checklist: View {
     let agent: HuddleAgent
+    var compact: Bool = false
+
+    private var windowed: (hiddenEarlier: Int, visible: [HuddleStep]) {
+        DetailText.visibleSteps(agent.steps, limit: compact ? 4 : 8)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -12,9 +17,16 @@ struct Checklist: View {
                 .foregroundStyle(Color.huddleFaint)
             if agent.steps.isEmpty {
                 Text("No steps yet").font(.system(size: 12)).foregroundStyle(Color.huddleDim)
-            }
-            ForEach(agent.steps, id: \.id) { step in
-                StepRow(step: step)
+            } else {
+                let window = windowed
+                if window.hiddenEarlier > 0 {
+                    Text(DetailText.hiddenEarlierLabel(window.hiddenEarlier))
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.huddleFaint)
+                }
+                ForEach(window.visible, id: \.id) { step in
+                    StepRow(step: step)
+                }
             }
         }
     }
