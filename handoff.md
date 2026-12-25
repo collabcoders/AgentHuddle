@@ -11,6 +11,22 @@
 
 ## Log
 
+## 2026-12-25 16:05 — scaffold dev
+- What changed: fix CI round 1's only build error. `App/SnapshotRunner.swift`: marked the whole
+  `enum SnapshotRunner` `@MainActor` and switched its delay from `DispatchQueue.main.asyncAfter`
+  to `Task { @MainActor in try? await Task.sleep(...) }` — a `DispatchQueue`/bare `Task` closure
+  is NOT automatically main-actor-isolated even when it runs on the main queue, so the previous
+  code's calls into `HuddleStore()` / `store.feed` / `store.route` (all main-actor-isolated) were
+  18 compile errors ("main actor-isolated property 'X' can not be mutated from a nonisolated
+  context"), all confined to this one file (checked the full run's uploaded logs — no other
+  errors anywhere).
+- Current state: CI run 51795749658 (head `bcb940c`) — `build-test` job FAILED at the `Build`
+  step on exactly those 18 errors; every other step never ran. Fixed locally, Linux gate still
+  17/17, `gen_xcodeproj.py` unchanged (same file set). This is CI round 2.
+- Next steps: push, dispatch, wait on the new head SHA's run, read jobs + `Executed N tests`,
+  look at the snapshots artifact once green.
+- Blockers: none.
+
 ## 2026-12-25 15:40 — scaffold dev
 - What changed: `.harness.json` (`test`=`bash Tools/test.sh`, `server`=`bash Tools/test-server.sh`,
   `build`=xcodebuild, `platform.build: darwin`, `known_failures: ["build"]`, branch base/integration

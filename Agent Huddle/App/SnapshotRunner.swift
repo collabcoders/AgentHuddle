@@ -4,12 +4,16 @@ import SwiftUI
 /// Renders the judged-by-eye screens OFFSCREEN (no window shown, no status item) to 2x PNGs and
 /// exits 0, or non-zero if any PNG is missing or blank. Launch with
 /// `HUDDLE_SNAPSHOT_DIR=<dir>`. Each screen gets its own fresh `HuddleStore` so no screen's
-/// state leaks into another's PNG.
+/// state leaks into another's PNG. `@MainActor`: `DispatchQueue`/`Task` closures are NOT
+/// automatically main-actor-isolated even when they run on the main queue, so every static func
+/// here must be explicitly isolated to touch `HuddleStore`/AppKit from inside the `Task` below.
+@MainActor
 enum SnapshotRunner {
     static let screenNames = ["list", "team", "detail", "permission", "question", "queue", "long", "empty", "settings"]
 
     static func run(outputDir: String) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 200_000_000)
             var failed = false
             for name in screenNames {
                 if !renderOne(name: name, outputDir: outputDir) { failed = true }
