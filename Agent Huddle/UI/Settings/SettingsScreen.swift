@@ -26,10 +26,14 @@ struct SettingsScreen: View {
     @State private var showDemoTeam: Bool = false
 
     /// A second `AppSettings()` instance on the SAME `.standard` suite the app delegate's real
-    /// one reads/writes (the type holds no state besides that suite, so the two are always in
-    /// sync — never a second source of truth). Workaround for `HuddleStore` exposing no
-    /// `demoMode` get/set of its own (only `dashboardURL`); posted as a `need` on the round-2
-    /// swarm board for a future `HuddleStore.demoMode` property mirroring `dashboardURL`.
+    /// one reads/writes (the type holds no state besides that suite, so the two stay in sync —
+    /// never a second source of truth). This branch builds AGAINST MAIN's `HuddleStore`, which
+    /// has no `demoMode` yet — core has since posted the contract on the round-2 swarm board
+    /// (`HuddleStore gains var demoMode: Bool, passthrough to AppSettings.showDemoOverride, calls
+    /// connectionChanged() on set`) but that only exists in core's own worktree until the harness
+    /// merges. The PM should drop this `liveSettings` workaround and bind `demoTeamBinding`
+    /// straight to `store.demoMode` once that lands — swapping it now would fail THIS branch's
+    /// own build (same reason shell/answer's new cross-lane APIs aren't called from core yet).
     private let liveSettings = AppSettings()
 
     var body: some View {
@@ -73,7 +77,7 @@ struct SettingsScreen: View {
             urlDraft = normalized.absoluteString
             urlError = nil
             store.dashboardURL = normalized.absoluteString
-            store.connectionChanged()
+            store.connectionChanged() // no-op in THIS branch today (core wires it; see gotcha post)
         } catch {
             urlError = Self.urlErrorMessage(for: error)
         }

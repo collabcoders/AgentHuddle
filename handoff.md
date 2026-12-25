@@ -11,6 +11,30 @@
 
 ## Log
 
+## 2026-12-25 15:15 — auth lane — comment-only: note core's resolved demoMode/connectionChanged contract
+- What changed: core posted (round-2 board, 15:09) `HuddleStore.demoMode` (get/set, passthrough to
+  `AppSettings.showDemoOverride`, calls `connectionChanged()` on set) and that `connectionChanged`
+  is now wired in `AppDelegate` — exactly the two gaps this lane flagged as `need`/`gotcha`. Both
+  only exist in core's own worktree until the harness merges (same as shell's `Sound.playFinished`/
+  answer's `AnswerSocket.init`, which core itself isn't calling yet either) — referencing
+  `store.demoMode` now would fail THIS branch's build against the current `HuddleStore.swift`.
+  Left `UI/Settings/SettingsScreen.swift`'s `liveSettings`/`connectionChanged()` workaround in
+  place (CI-proven, run 51804495630) and updated its doc comment to point the PM at the exact
+  swap to make post-merge: drop `liveSettings`, bind `demoTeamBinding` straight to `store.demoMode`.
+  No functional change — `git diff` is comment-only.
+- Current state: `bash Tools/test.sh` 81/81 unchanged. Last CI (run 51804495630, head 5335276)
+  is green: Build/Test/Server/App-opens/Snapshots all succeeded, `Executed 95 tests, with 0
+  failures` (81 Linux-visible + 12 Mac-only `AuthTests` + 2 Mac-only `SnapshotRunnerTests`).
+  Snapshots (`settings`/`settings-connected`) reviewed with vision against the design: clean
+  layout, correct labels/colors (Sign in = lime, Sign out = neutral, demo toggle present), no
+  clipping/overlap. `settings-connected`'s empty URL field is `SnapshotRunner`'s own fixture never
+  setting `store.dashboardURL` for that variant (core-owned file), not a Settings screen bug.
+- Pushing this comment-only commit WITHOUT a third CI round (no code changed, prior SHA already
+  proved green; `AGENTS.md` asks lanes to budget ~3 CI rounds).
+- Next steps: none — lane complete pending the harness merge, at which point the PM applies the
+  one-line `demoMode` swap this comment documents.
+- Blockers: none.
+
 ## 2026-12-25 15:12 — auth lane — CI round 1 fix: missing `timeout` default through the protocol
 - What changed: CI run 51804339035 (head 61021b7) failed Build: `SessionController.swift:149:72:
   error: missing argument for parameter 'timeout' in call`. `LoopbackListener.waitForCallback`'s
