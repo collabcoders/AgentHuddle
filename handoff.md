@@ -11,6 +11,44 @@
 
 ## Log
 
+## 2026-12-25 19:35 — auth lane (round 2): CI green, brief done
+- Mac CI green on `6ff9576` (run 51826259912): build + 232 tests (0 failures) + server plugin
+  tests + app-launch + snapshots, all steps succeeded. 205 base + 27 auth additions (24 in
+  `AuthTests.swift`: +2 Keychain fake-backed tests replacing the real-Keychain one, +5
+  `LoopbackListenerTests` over real loopback sockets, +9 `SessionControllerTests` (forced
+  refresh/shared outcome, a failed save, the two PM-correction race tests), +8
+  `SettingsButtonRules` pure-function cases; +3 net in `FeedTests.swift`: -1 the old blanket
+  "any token error is signedOut" test, +4 split generic-error-vs-SignedOutError-vs-isSignedOut
+  coverage) = 232.
+- All 8 `r2-auth-full.md` items done: (1) listener accepts multiple connections, ignores
+  non-`/callback` requests, a wrong `state` gets the page but doesn't end sign-in; (2) all
+  listener state mutation funnels through its own serial queue, a pending outcome survives a
+  callback or cancellation arriving before `waitForCallback`; (3) `refreshedAccessToken()` forces
+  a refresh but returns an already-newer token without a second network call via
+  `lastIssuedAccessToken`; (4) `FeedClient` only maps a `SignedOutError`-conforming token failure
+  to `.signedOut`, exposes `isSignedOut`, never conforms the whole enum; (5) Settings binds
+  `store.demoMode` directly (no `liveSettings`), never double-calls `connectionChanged`, turns
+  demo off on sign-in, derives "Cancel" from `SignInSignal` (not `LinkState.connecting`, per the
+  PM's own correction), and "Sign out" survives a failed feed via `SignedInSignal`; (6)
+  `KeychainTokenStore` takes an injectable `SecureItemStore`, tests never touch the real
+  Keychain, a failed save is a visible sentence; (7) `run-app.sh` codesigns (real identity, else
+  ad hoc) and never fails the run; (8) `URLSessionAuthTransport` is ephemeral with a cross-host
+  redirect guard.
+- Also fixed, post-CI, before green: a real race the PM's own correction exposed in testing —
+  `expectedState` used to only be set inside `waitForCallback`, so a callback arriving before
+  that call (even the legitimate one) was wrongly treated as a state mismatch; moved it to
+  `bind(expectedState:)` instead, closing the gap rather than narrowing it.
+- Deviations: `SettingsButtonRules` (new pure decision function) lives in `Core/Auth/PKCE.swift`
+  rather than a new file (team rule: no new `.swift` files — helpers go inside owned files).
+  `LoopbackListening`'s protocol signature changed (`bind(expectedState:)`/
+  `waitForCallback(timeout:)` instead of `bind()`/`waitForCallback(expectedState:timeout:)`) —
+  this lane's own internal protocol, no other lane calls it, not one of the frozen signatures.
+- Unproven: real-browser, real-dashboard, real-Keychain end-to-end sign-in (by design — CI/tests
+  never touch the real Keychain, a real browser, or the live dashboard); only simulated via fakes
+  and real loopback sockets.
+- Nothing needed from a file this lane doesn't own.
+- Blockers: none. Posting `done` on the swarm board.
+
 ## 2026-12-25 19:25 — auth lane (round 2): fix real LoopbackListener race CI caught + a test bug
 - What changed: Mac CI (`0883c7c`) build succeeded but found a REAL bug: `expectedState` was
   only ever set inside `waitForCallback`, so a callback that arrived (even the legitimate one)
