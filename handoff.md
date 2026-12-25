@@ -11,6 +11,30 @@
 
 ## Log
 
+## 2026-12-25 20:13 — look lane, PM review #2 item 1a: real word-wrap simulation (RED→GREEN)
+- What changed: `RequestRules.swift` replaces the old `wrapThreshold` (110 chars, a 3-line-era
+  heuristic) with `estimatedWrappedLineCount(_:charactersPerLine:)` — a real greedy word-wrap
+  simulation (pack whole words per line, character-level fallback only for one oversized word),
+  at `commandCharactersPerLine = 40` (measured off `long.png`'s widest rendered line, ~41 chars,
+  rounded down to err towards blocking). `commandIsLong`/`allowBlockedByUnseenCommand`/
+  `allowBlockedHintText` all route through it now (same function, same constant, as PM review
+  asked). `allowBlockedByUnseenCommand` keeps its name; `wrapThreshold` is gone, replaced by
+  `charactersPerLine` — first two params (`_ text:, expanded:`) unchanged. Tests written RED
+  first (confirmed compile failure against the removed `wrapThreshold` test calls), then green:
+  `bash Tools/test.sh` 205 passed (was 195, +10 — includes a word-wrap-never-undercounts proof
+  against the real measured `long` command, the 6 PM-specified cases: 300-char one-liner,
+  10/11 estimated lines, few-real-lines-that-wrap-past-10, one oversized word, empty text).
+- Current state: the rule itself is fixed and tested. Not yet wired: `CommandBlock` still applies
+  `.lineLimit` unconditionally in its collapsed branch (needs to apply NONE when `commandIsLong`
+  is false); item 2 (description `.lineLimit(2)` can still hide `Why:`/`Runs on:`); item 3
+  (confirm `.id(request.id)` in `RequestCard` actually resets `PermissionCard`'s `commandExpanded`)
+  not yet checked/documented. Board contract `contract.look.175942` still names the old
+  `wrapThreshold` param and needs correcting.
+- Next steps: fix `CommandBlock`'s lineLimit gating, item 2 (description scroll, `very-long` demo
+  gets `Why:`/`Runs on:` lines), item 3 (verify + document, no code change expected), correct the
+  board contract, re-run the verify/CI/vision loop.
+- Blockers: none.
+
 ## 2026-12-25 18:25 — look lane, PM follow-up verified: CI green, vision-checked
 - What changed: no code this entry — verification only. `harness verify look` (test gate green,
   195 tests; `build` still the expected non-Mac known-failure). Mac CI dispatched on final SHA

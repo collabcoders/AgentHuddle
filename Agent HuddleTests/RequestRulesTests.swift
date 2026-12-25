@@ -139,11 +139,47 @@ final class RequestRulesTests: XCTestCase {
         XCTAssertEqual(RequestRules.questionKeyHints(openEnded, queueCount: 2), ["↩ Send", "← → Switch", "Esc Close"])
     }
 
-    func testCommandIsLongDetectsWrapOrNewlines() {
+    func testCommandIsLongUsesTheNewTenLineDefault() {
+        // PM review (second follow-up): `commandIsLong` no longer takes a `wrapThreshold` char
+        // count — replaced below by `estimatedWrappedLineCount`'s real word-wrap simulation.
         XCTAssertFalse(RequestRules.commandIsLong("short command"))
-        XCTAssertTrue(RequestRules.commandIsLong(String(repeating: "x", count: 111)))
-        XCTAssertTrue(RequestRules.commandIsLong("one\ntwo\nthree\nfour"))
-        XCTAssertFalse(RequestRules.commandIsLong("one\ntwo\nthree"))
+        XCTAssertFalse(RequestRules.commandIsLong(linesText(10)))
+        XCTAssertTrue(RequestRules.commandIsLong(linesText(11)))
+    }
+
+    // MARK: - estimatedWrappedLineCount (PM review, second follow-up)
+    // `wrapThreshold` (110 chars, sized for a 3-line collapse) under-counted almost every real
+    // command once the collapse default became 10 lines — most real commands are well over 110
+    // characters. Replaced with a real greedy word-wrap simulation at the panel's measured width
+    // (40 characters/line, measured off the `long` snapshot's widest rendered line, ~41 chars),
+    // shared by `CommandBlock` (the view) and this rule so both agree exactly.
+
+    func testEstimatedWrappedLineCountOneLineForAShortCommand() {
+        XCTAssertEqual(RequestRules.estimatedWrappedLineCount("docker compose up -d postgres"), 1)
+    }
+
+    func testEstimatedWrappedLineCountZeroForEmptyText() {
+        XCTAssertEqual(RequestRules.estimatedWrappedLineCount(""), 0)
+    }
+
+    func testEstimatedWrappedLineCountNeverUndercountsRealWordWrap() {
+        // CI's `long.png` (measured via screenshot): this exact command renders as 8 visual
+        // lines at the panel's real width. Word-wrap leaves most lines short of the character
+        // limit (it never splits a word to pack tighter), so the TRUE wrapped count is never
+        // below a naive `ceil(length / charactersPerLine)` — a simulation that undercounted
+        // would let a command through "short" when it still needs more screen space than
+        // estimated. This proves the estimate matches (or exceeds) the real 8-line render on a
+        // real, measured example, not just small synthetic strings.
+        let longCommand = """
+        Bash: cd /Users/demo/projects/cheat-sheet && npx markdownlint cheat-sheet.md --fix && git add -A && git commit -q -m "docs: finish the context-window and caching sections, with worked token-cost examples for each major provider" && git push origin HEAD:refs/heads/docs/cheat-sheet-tokens --force-with-lease
+        """
+        XCTAssertGreaterThanOrEqual(RequestRules.estimatedWrappedLineCount(longCommand), 8)
+    }
+
+    func testEstimatedWrappedLineCountOneOversizedWordFallsBackToCharacterWrap() {
+        // SwiftUI's word-wrapping `Text` only breaks mid-word when a single word alone cannot
+        // fit one line — the one case this simulation treats as a character-level `ceil`.
+        XCTAssertEqual(RequestRules.estimatedWrappedLineCount(String(repeating: "x", count: 500)), 13)
     }
 
     // MARK: - allowBlockedByUnseenCommand / allowBlockedHintText (safety follow-up, PM review)
@@ -171,6 +207,42 @@ final class RequestRulesTests: XCTestCase {
     func testAllowBlockedByUnseenCommandDefaultCollapsesAtTenLines() {
         XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(linesText(10), expanded: false), "exactly 10 lines must still fit the new default")
         XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(linesText(11), expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommand300CharacterOneLinerNotBlocked() {
+        // Real command text, not one unbroken word: 60 short words wrap to 8 estimated lines.
+        let command = String(repeating: "echo ", count: 60)
+        XCTAssertEqual(command.count, 300)
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(command, expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommandTenEstimatedWrappedLinesNotBlocked() {
+        let command = Array(repeating: "alpha", count: 60).joined(separator: " ")
+        XCTAssertEqual(RequestRules.estimatedWrappedLineCount(command), 10)
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(command, expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommandElevenEstimatedWrappedLinesBlocked() {
+        let command = Array(repeating: "alpha", count: 61).joined(separator: " ")
+        XCTAssertEqual(RequestRules.estimatedWrappedLineCount(command), 11)
+        XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(command, expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommandFewRealLinesThatWrapPastTenBlocked() {
+        // Only 3 real newlines, but each one alone wraps to 4 visual lines (12 total) — the
+        // block must come from WRAPPING, not merely counting literal "\n"s.
+        let oneLine = Array(repeating: "alpha", count: 20).joined(separator: " ")
+        let command = [oneLine, oneLine, oneLine].joined(separator: "\n")
+        XCTAssertEqual(RequestRules.estimatedWrappedLineCount(command), 12)
+        XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(command, expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommandOneVeryLongWordBlocked() {
+        XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(String(repeating: "x", count: 500), expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommandEmptyTextNotBlocked() {
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand("", expanded: false))
     }
 
     func testAllowBlockedHintTextOnlyWhenBlocked() {

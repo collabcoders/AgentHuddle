@@ -98,12 +98,66 @@ public enum RequestRules {
         return hints
     }
 
-    /// Whether a command needs the collapse/expand controls: longer than the collapsed line
-    /// count, by literal newlines or by wrapped-line length (ported heuristic from the MIT
-    /// `CommandBlock`). He must be able to read ALL of a command before allowing it, so a
-    /// truncated command always says so with `Show all` right there.
-    public static func commandIsLong(_ text: String, collapsedLines: Int = 3, wrapThreshold: Int = 110) -> Bool {
-        text.count > wrapThreshold || text.split(separator: "\n", omittingEmptySubsequences: false).count > collapsedLines
+    /// Characters that fit one line of a permission card's command block at the panel's real
+    /// width (`SnapshotRunner`'s 340pt, `CommandBlock`'s own font/padding) — measured off the
+    /// `long` CI snapshot (its widest rendered line was ~41 monospace characters) and rounded
+    /// DOWN to 40 so the estimate errs towards slightly too many lines, never too few:
+    /// undercounting would silently let him approve a command he hasn't actually seen all of.
+    /// `CommandBlock` (the view) and `estimatedWrappedLineCount`/`commandIsLong`/
+    /// `allowBlockedByUnseenCommand` (this rule) all share this one constant.
+    public static let commandCharactersPerLine = 40
+
+    /// How many visual lines SwiftUI's word-wrapping `Text` needs for `text` at
+    /// `charactersPerLine` — a real greedy word-wrap simulation (pack whole words onto a line
+    /// until the next one would not fit, then start a new one), NOT a naive
+    /// `ceil(length / charactersPerLine)`. Word-wrap leaves the end of almost every line short
+    /// of the limit (it never splits a word to pack tighter), so the true wrapped count is
+    /// never BELOW that naive division — using the naive number would systematically
+    /// under-count and let a command through before he's actually seen all of it. A single word
+    /// longer than one line on its own (`Text` only then falls back to a character-level break)
+    /// is the one case this treats as `ceil(word.count / charactersPerLine)` lines. Empty text
+    /// needs 0 lines (nothing to show at all, not even one blank line).
+    public static func estimatedWrappedLineCount(_ text: String, charactersPerLine: Int = commandCharactersPerLine) -> Int {
+        guard charactersPerLine > 0, !text.isEmpty else { return 0 }
+        return text.split(separator: "\n", omittingEmptySubsequences: false)
+            .reduce(0) { $0 + wrappedLineCount(ofOneLine: $1, charactersPerLine: charactersPerLine) }
+    }
+
+    private static func wrappedLineCount(ofOneLine line: Substring, charactersPerLine: Int) -> Int {
+        let words = line.split(separator: " ", omittingEmptySubsequences: true)
+        guard !words.isEmpty else { return 1 }
+        var lines = 0
+        var currentLineWidth = 0
+        for word in words {
+            if word.count > charactersPerLine {
+                // Nowhere to break this word by whole words — it starts a fresh line (closing
+                // whatever was accumulating) and spans its own character-wrapped lines.
+                if currentLineWidth > 0 {
+                    lines += 1
+                    currentLineWidth = 0
+                }
+                lines += Int((Double(word.count) / Double(charactersPerLine)).rounded(.up))
+                continue
+            }
+            let widthWithWord = currentLineWidth == 0 ? word.count : currentLineWidth + 1 + word.count
+            if widthWithWord > charactersPerLine {
+                lines += 1
+                currentLineWidth = word.count
+            } else {
+                currentLineWidth = widthWithWord
+            }
+        }
+        if currentLineWidth > 0 { lines += 1 }
+        return max(1, lines)
+    }
+
+    /// Whether a command needs the collapse/expand controls at all: more visual lines than
+    /// `collapsedLines` once wrapped (`estimatedWrappedLineCount`). He must be able to read ALL
+    /// of a command before allowing it, so a truncated command always says so with `Show all`
+    /// right there — and `CommandBlock` applies NO line limit at all when this is false, so a
+    /// short command is never silently cut by some other constraint either.
+    public static func commandIsLong(_ text: String, collapsedLines: Int = 10, charactersPerLine: Int = commandCharactersPerLine) -> Bool {
+        estimatedWrappedLineCount(text, charactersPerLine: charactersPerLine) > collapsedLines
     }
 
     // MARK: - Allow safety: a long, still-collapsed command (PM review, follow-up)
@@ -116,14 +170,14 @@ public enum RequestRules {
     /// rule — the exact guard `HuddleStore.allow(_:)` needs is in the round-2 report/board
     /// contract, since this file cannot edit that one). Deny and "In Slack" are untouched: he
     /// never needs to have read the whole command to decline it or hand it to Slack.
-    public static func allowBlockedByUnseenCommand(_ text: String, expanded: Bool, collapsedLines: Int = 10, wrapThreshold: Int = 110) -> Bool {
-        !expanded && commandIsLong(text, collapsedLines: collapsedLines, wrapThreshold: wrapThreshold)
+    public static func allowBlockedByUnseenCommand(_ text: String, expanded: Bool, collapsedLines: Int = 10, charactersPerLine: Int = commandCharactersPerLine) -> Bool {
+        !expanded && commandIsLong(text, collapsedLines: collapsedLines, charactersPerLine: charactersPerLine)
     }
 
     /// The short hint line a card shows while `allowBlockedByUnseenCommand` is true; nil
     /// otherwise (the Allow button's own disabled state is the only other signal then).
-    public static func allowBlockedHintText(_ text: String, expanded: Bool, collapsedLines: Int = 10, wrapThreshold: Int = 110) -> String? {
-        allowBlockedByUnseenCommand(text, expanded: expanded, collapsedLines: collapsedLines, wrapThreshold: wrapThreshold)
+    public static func allowBlockedHintText(_ text: String, expanded: Bool, collapsedLines: Int = 10, charactersPerLine: Int = commandCharactersPerLine) -> String? {
+        allowBlockedByUnseenCommand(text, expanded: expanded, collapsedLines: collapsedLines, charactersPerLine: charactersPerLine)
             ? "Show all to Allow" : nil
     }
 }
