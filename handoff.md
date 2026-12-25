@@ -11,6 +11,29 @@
 
 ## Log
 
+## 2026-12-25 17:55 — auth lane (round 2), resuming after the budget stop
+- What changed: `SessionController.swift` rewritten to match the already-committed
+  `LoopbackListener.swift` (the two had drifted after the budget stop). Items 2/3/4/5/6/8 of
+  `r2-auth-full.md`: `refreshedAccessToken()` now forces a refresh (bypassing the local
+  `isExpired` check) but returns the already-current token without a second network call when
+  `tokenStore`'s session has moved on since `lastIssuedAccessToken` was read (item 3).
+  `URLSessionAuthTransport` uses an ephemeral `URLSession` and a redirect delegate that blocks a
+  cross-host hop via the feed lane's own `RedirectPolicy` (item 8). `signOut()`/the Cancel path
+  now clear a new in-process `SignedInSignal.isActive` flag (item 5, see below) and
+  `lastIssuedAccessToken`. A failed `tokenStore.save` (checked via a new `FallibleTokenSave`
+  protocol — `TokenStore.save` itself returns `Void`, frozen, can't signal failure) now reports a
+  plain sentence instead of silently claiming `.live` (item 6); `KeychainTokenStore` itself isn't
+  updated to conform yet — next step.
+- Still to do (this file only, from `r2-auth-full.md`): `KeychainTokenStore` (inject a
+  `SecureItemStore` seam, conform to `FallibleTokenSave`, update `AuthTests`' Keychain test to
+  use a fake), `FeedClient.isSignedOut` + outage-vs-signed-out reclassification, `SettingsScreen`
+  (`store.demoMode` binding, drop `liveSettings`, no double `connectionChanged()`, Cancel via
+  `store.signOutAction()`, Sign-out still offered on a failed feed via `SignedInSignal`),
+  `run-app.sh` codesigning, new tests for all of the above, then `harness verify auth` + Mac CI.
+- Current state: Linux `swiftc -parse` passes on this file; `Tools/test.sh` not yet run (other
+  owned files still mid-rewrite). Not mergeable yet.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane auth after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: LoopbackListener.swift rewritten, never compiled; SessionController and everything else still the old version.
 - Current state: not mergeable.

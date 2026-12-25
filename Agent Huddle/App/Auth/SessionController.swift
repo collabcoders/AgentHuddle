@@ -21,14 +21,41 @@ enum SessionTransportError: Error, Equatable, Sendable {
     case invalidResponse
 }
 
+/// Only follows a redirect to the SAME host the request was sent to (round-2 item 8): a 307/308
+/// redirect resends the original POST body verbatim, and these bodies carry the authorization
+/// code / refresh token — a redirect (malicious, or merely misconfigured) must never carry that
+/// to a different host. Reuses the feed lane's own `RedirectPolicy` (`Core/Feed/FeedClient.swift`,
+/// also owned by this lane) rather than a second copy of the same rule.
+private final class AuthRedirectDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        guard let originalURL = task.originalRequest?.url, let newURL = request.url,
+              RedirectPolicy.mayFollow(from: originalURL, to: newURL)
+        else {
+            completionHandler(nil)
+            return
+        }
+        completionHandler(request)
+    }
+}
+
 /// `SessionTransport` over `URLSession`, request/response shapes matching
 /// `hermes_cli/dashboard_auth/routes.py` verbatim (`_NativeTokenBody`, `_NativeRefreshBody`,
 /// `_NativeLogoutBody`, `_native_tokens`).
 final class URLSessionAuthTransport: SessionTransport {
     private let urlSession: URLSession
 
-    init(urlSession: URLSession = .shared) {
+    init(urlSession: URLSession = Self.makeSession()) {
         self.urlSession = urlSession
+    }
+
+    /// Ephemeral (round-2 item 8: no cookies, no cache persisted across sign-in attempts) with
+    /// the cross-host-redirect guard above. The default every production call site uses;
+    /// `AuthTests`' fakes never touch this.
+    private static func makeSession() -> URLSession {
+        URLSession(configuration: .ephemeral, delegate: AuthRedirectDelegate(), delegateQueue: nil)
     }
 
     func exchangeCode(baseURL: URL, code: String, verifier: String) async throws -> StoredSession {
@@ -82,9 +109,32 @@ final class URLSessionAuthTransport: SessionTransport {
 }
 
 /// `core` maps this to `LinkState.signedOut` through `SignedOutError` after the merge (queen,
-/// round-2 board) — the case name itself (`notSignedIn`) is frozen.
+/// round-2 board) — the case name itself (`notSignedIn`) is frozen. Round-2 item 4: this is the
+/// ONLY case that means "signed out" — it also conforms to the feed lane's own `SignedOutError`
+/// (`Core/Store/PollingRules.swift`, read-only to this lane) via `AgentHuddleApp.swift`'s
+/// existing extension, so `FeedClient`'s token-provider closure can tell "really signed out"
+/// apart from "a transient outage while forcing a refresh" without ever importing this type.
 enum SessionControllerError: Error, Equatable, Sendable {
     case notSignedIn
+}
+
+/// In-process only, never persisted (round-2 item 5: "a failed feed while signed in must still
+/// offer Sign out"). `store.linkState` conflates two different causes of `LinkState.failed`: a
+/// sign-in attempt that never produced a session, and a feed fetch that failed AFTER Johnny was
+/// already signed in — `UI/Settings/SettingsScreen.swift` can't tell those apart from
+/// `LinkState` alone (a frozen `Core/Contract` type) without this. CI's headless/snapshot modes
+/// never construct a real `SessionController` (`AgentHuddleApp.swift` returns before that), so
+/// this stays `false` there, same as the Keychain itself is never touched in those modes.
+enum SignedInSignal {
+    static var isActive = false
+}
+
+/// Lets `SessionController` notice a Keychain save that silently failed (round-2 item 6: "a
+/// failed save must be a visible sentence, not a silent sign-out") without widening the frozen
+/// `Core/Contract.TokenStore` protocol, whose `save` returns `Void`. Only `KeychainTokenStore`
+/// conforms; a plain test fake (whose `save` never fails) doesn't need to.
+protocol FallibleTokenSave: AnyObject {
+    var lastSaveFailed: Bool { get }
 }
 
 /// Drives native PKCE sign-in/out end to end and tells `HuddleStore` (via `onStateChange`) what
@@ -107,6 +157,11 @@ final class SessionController {
 
     private var listener: LoopbackListening?
     private var refreshTask: Task<String, Error>?
+    /// The access token value most recently handed out by `validAccessToken()`/
+    /// `refreshedAccessToken()` (round-2 item 3): lets `refreshedAccessToken()` notice "someone
+    /// else already refreshed since the now-refused token was read" without `FeedClient` having
+    /// to pass that refused token back in (`refreshedTokenProvider` takes no arguments).
+    private var lastIssuedAccessToken: String?
 
     init(
         tokenStore: TokenStore, settings: AppSettings,
@@ -119,16 +174,20 @@ final class SessionController {
         self.transport = transport
         self.opener = opener
         self.makeListener = makeListener
+        SignedInSignal.isActive = tokenStore.load() != nil
     }
 
     /// Opens the system browser at `/auth/native/authorize` (PKCE + state) through the injected
     /// `opener`, waits on the loopback listener for the callback, exchanges the code, saves the
     /// session, then reports `.live`. Reports `.connecting` the moment this starts; `.failed
     /// (message:)` on any error (bad dashboard URL, a provider `error`, wrong `state`, a network
-    /// failure) — never a raw Swift error description. Cancelling the `Task` that's awaiting this
-    /// (the Settings "Cancel" button does exactly that) stops the listener and reports
+    /// failure, or a session that failed to save — round-2 item 6) — never a raw Swift error
+    /// description. Cancelling the `Task` that's awaiting this stops the listener and reports
     /// `.signedOut`, same as starting a second sign-in (the listener itself closes any previous
-    /// one — see `LoopbackListener.bind`).
+    /// one — see `LoopbackListener.bind`) or calling `signOut()` mid-attempt (round-2 item 5:
+    /// `UI/Settings` routes its "Cancel" button through `signOut()`, since the running sign-in
+    /// lives here, in `SessionController`, not in view state that's lost when Settings is torn
+    /// down and rebuilt).
     func signIn() async {
         onStateChange(.connecting)
         do {
@@ -153,6 +212,9 @@ final class SessionController {
             let session = try await transport.exchangeCode(baseURL: baseURL, code: code, verifier: verifier)
             tokenStore.save(session)
             self.listener = nil
+            if reportIfSaveFailed() { return }
+            lastIssuedAccessToken = session.accessToken
+            SignedInSignal.isActive = true
             onStateChange(.live)
         } catch is CancellationError {
             self.listener = nil
@@ -168,7 +230,9 @@ final class SessionController {
 
     /// Best-effort logout call (fire-and-forget: Johnny is signed out locally either way), then
     /// clears the Keychain session. Keeps the dashboard URL and never switches demo mode on —
-    /// that is a Settings-only "Show demo team" choice, never an effect of signing out.
+    /// that is a Settings-only "Show demo team" choice, never an effect of signing out. Also the
+    /// "Cancel" path for a sign-in still in flight (round-2 item 5): `listener?.stop()` ends the
+    /// pending loopback wait exactly like an explicit cancellation does.
     func signOut() {
         listener?.stop()
         listener = nil
@@ -177,6 +241,8 @@ final class SessionController {
             Task { @MainActor in try? await transport.logout(baseURL: baseURL, session: session) }
         }
         tokenStore.clear()
+        lastIssuedAccessToken = nil
+        SignedInSignal.isActive = false
         onStateChange(.signedOut)
     }
 
@@ -188,15 +254,28 @@ final class SessionController {
     func validAccessToken() async throws -> String {
         guard let session = tokenStore.load() else { throw SessionControllerError.notSignedIn }
         if !session.isExpired(now: Date().timeIntervalSince1970) {
+            lastIssuedAccessToken = session.accessToken
+            SignedInSignal.isActive = true
             return session.accessToken
         }
         return try await refresh(session)
     }
 
-    /// A token fetched after the server refused the current one (401), even if that one has not
-    /// expired yet. Stub: lane `auth` makes it force a refresh (sharing `refreshTask`).
+    /// A token fetched after the server refused the current one (401), even though
+    /// `validAccessToken()`'s own expiry check said it still looked fresh — round-2 item 3:
+    /// unlike `validAccessToken()`, this ALWAYS forces a refresh rather than trusting the local
+    /// expiry, because the 401 proves the local token is actually bad. Still shares the one
+    /// coalesced `refreshTask` with any concurrent `validAccessToken()` refresh; if the stored
+    /// session has ALREADY moved on since the token this caller had refused was read (someone
+    /// else's refresh completed in between), that newer token is returned directly instead of
+    /// refreshing a second time.
     func refreshedAccessToken() async throws -> String {
-        try await validAccessToken()
+        guard let session = tokenStore.load() else { throw SessionControllerError.notSignedIn }
+        if let lastIssuedAccessToken, session.accessToken != lastIssuedAccessToken {
+            self.lastIssuedAccessToken = session.accessToken
+            return session.accessToken
+        }
+        return try await refresh(session)
     }
 
     private func refresh(_ session: StoredSession) async throws -> String {
@@ -208,19 +287,36 @@ final class SessionController {
                 let baseURL = try PKCE.validatedBaseURL(self.settings.dashboardURL)
                 let refreshed = try await self.transport.refresh(baseURL: baseURL, session: session)
                 self.tokenStore.save(refreshed)
+                self.lastIssuedAccessToken = refreshed.accessToken
+                // Round-2 item 6: a save that silently failed still leaves THIS token usable for
+                // the current fetch (it's in hand either way), but must surface as a visible
+                // sentence instead of quietly claiming `.live` as if the refresh fully succeeded.
+                if self.reportIfSaveFailed() { return refreshed.accessToken }
+                SignedInSignal.isActive = true
                 self.onStateChange(.live)
                 return refreshed.accessToken
             } catch SessionTransportError.sessionExpired {
                 self.tokenStore.clear()
+                SignedInSignal.isActive = false
                 self.onStateChange(.signedOut)
                 throw SessionControllerError.notSignedIn
             }
-            // A 503 / network error / invalid dashboard URL propagates as-is: the stored
-            // (expired) session is left in place so the NEXT call can try again (D12: never
-            // silently drop a real session over a transient outage).
+            // Round-2 item 4: a 503 / network error / invalid dashboard URL propagates AS IS —
+            // the stored (expired) session is left in place so the next call can try again
+            // (D12/item 4: an outage is not a sign-out). `FeedClient` is the one that must not
+            // turn this into `.signedOut`; this file never does so itself.
         }
         refreshTask = task
         return try await task.value
+    }
+
+    /// Round-2 item 6. Returns `true` (after reporting the one sentence Johnny sees) exactly
+    /// when `tokenStore` just told us, via `FallibleTokenSave`, that its last `save` silently
+    /// failed — `TokenStore.save` itself returns `Void`, so this is the only way to notice.
+    private func reportIfSaveFailed() -> Bool {
+        guard let fallible = tokenStore as? FallibleTokenSave, fallible.lastSaveFailed else { return false }
+        onStateChange(.failed(message: "Couldn't save your sign-in on this Mac. Try again."))
+        return true
     }
 
     /// Maps an internal error to the one sentence Settings shows next to "Retry" — never a raw
