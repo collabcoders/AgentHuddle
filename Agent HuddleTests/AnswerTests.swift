@@ -221,14 +221,54 @@ final class FakeAnswerConnection: AnswerConnection, @unchecked Sendable {
     }
 }
 
+/// Reproduces a `URLSessionWebSocketTask.receive()` that ignores `Task` cancellation outright: its
+/// `receive()` loop is a synchronous `Thread.sleep` (never an `await` that checks cooperative
+/// cancellation), so cancelling the `Task` awaiting it does nothing on its own — only `close()`
+/// (`wasClosed`) makes it throw. `send` queues an immediate `session.resume` reply so the
+/// handshake clears normally; the real answer's reply never comes, by design.
+final class NeverCancelsConnection: AnswerConnection, @unchecked Sendable {
+    private let lock = NSLock()
+    private var pendingEvents: [[String: Any]] = []
+    private(set) var wasClosed = false
+
+    func send(_ frame: [String: Any]) async throws {
+        lock.lock()
+        defer { lock.unlock() }
+        if frame["method"] as? String == "session.resume", let id = frame["id"] as? Int {
+            pendingEvents.append(["jsonrpc": "2.0", "id": id, "result": ["session_id": "s1"]])
+        }
+    }
+
+    func receive() async throws -> [String: Any] {
+        while true {
+            lock.lock()
+            if !pendingEvents.isEmpty {
+                let frame = pendingEvents.removeFirst()
+                lock.unlock()
+                return frame
+            }
+            if wasClosed {
+                lock.unlock()
+                throw URLError(.networkConnectionLost)
+            }
+            lock.unlock()
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+    }
+
+    func close() async {
+        lock.lock(); wasClosed = true; lock.unlock()
+    }
+}
+
 /// Hands out `connections` in order, one per `connect(to:)` call (answer lane's "connect on
 /// demand" — one fresh connection per attempt, including the one retry).
 final class FakeAnswerTransport: AnswerTransport, @unchecked Sendable {
-    private var connections: [FakeAnswerConnection]
+    private var connections: [AnswerConnection]
     private(set) var connectCount = 0
     private let lock = NSLock()
 
-    init(connections: [FakeAnswerConnection]) {
+    init(connections: [AnswerConnection]) {
         self.connections = connections
     }
 
@@ -303,6 +343,37 @@ final class AnswerSocketTests: XCTestCase {
             XCTAssertEqual(error.localizedDescription, "The answer may not have arrived. Check Slack.")
         }
         XCTAssertEqual(transport.connectCount, 1, "never retries once the answer frame was sent")
+    }
+
+    /// Brief item 5: a timeout must close the connection FIRST, because a real
+    /// `URLSessionWebSocketTask.receive()` can ignore `Task` cancellation outright and simply never
+    /// return — `NeverCancelsConnection.receive()` reproduces that (a synchronous `Thread.sleep`
+    /// loop observes nothing from Swift concurrency's cooperative cancellation) so this proves the
+    /// timeout still fires instead of hanging forever on `withThrowingTaskGroup`'s implicit await.
+    func testTimeoutClosesTheConnectionFirstSoAReceiveThatIgnoresCancellationStillUnblocks() async throws {
+        let connection = NeverCancelsConnection()
+        let transport = FakeAnswerTransport(connections: [connection])
+        do {
+            _ = try await socket(transport, timeoutSeconds: 1).respond(to: permissionRequest(), with: .choice("once"))
+            XCTFail("expected a timeout")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The answer may not have arrived. Check Slack.")
+        }
+        XCTAssertTrue(connection.wasClosed, "the timeout path must close the connection, not just cancel its task")
+    }
+
+    func testTokenProviderNotSignedInGetsItsOwnSentenceNeverTheGenericOne() async throws {
+        let failing = AnswerSocket(
+            baseURL: URL(string: "https://dash.example.com")!,
+            tokenProvider: { throw SessionControllerError.notSignedIn },
+            transport: FakeAnswerTransport(connections: []), replyTimeoutSeconds: 1
+        )
+        do {
+            _ = try await failing.respond(to: permissionRequest(), with: .choice("once"))
+            XCTFail("expected notSignedIn")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "Sign in to Agent Huddle to send this answer.")
+        }
     }
 
     func testConnectionDroppedBeforeSendingRetriesOnceThenSucceeds() async throws {

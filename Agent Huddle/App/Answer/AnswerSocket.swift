@@ -24,6 +24,10 @@ enum AnswerSocketError: LocalizedError, Equatable {
 
     enum BeforeSendReason: Equatable {
         case couldNotConnect
+        /// `tokenProvider()` threw `SessionControllerError.notSignedIn` (auth lane's file): a
+        /// distinct, clearer sentence than the generic "couldn't reach Hermes" — the owner isn't
+        /// signed in, nothing a retry alone will fix.
+        case notSignedIn
         case refused(String)
     }
 
@@ -38,6 +42,8 @@ enum AnswerSocketError: LocalizedError, Equatable {
             return "Answering is not available yet"
         case .beforeSend(.couldNotConnect):
             return "Couldn't reach Hermes to send the answer. Try again."
+        case .beforeSend(.notSignedIn):
+            return "Sign in to Agent Huddle to send this answer."
         case .beforeSend(.refused(let reason)):
             return Self.sentence(forRefusalReason: reason)
         case .afterSend:
@@ -179,6 +185,8 @@ final class AnswerSocket: RequestResponder, @unchecked Sendable {
             let token = try await tokenProvider()
             let url = try Self.webSocketURL(baseURL: baseURL, token: token)
             return try await transport.connect(to: url)
+        } catch SessionControllerError.notSignedIn {
+            throw AnswerSocketError.beforeSend(.notSignedIn)
         } catch {
             throw AnswerSocketError.beforeSend(.couldNotConnect)
         }
@@ -252,6 +260,13 @@ final class AnswerSocket: RequestResponder, @unchecked Sendable {
             }
             group.addTask {
                 try await Task.sleep(nanoseconds: timeoutSeconds * 1_000_000_000)
+                // `withThrowingTaskGroup` implicitly awaits every child before returning, even a
+                // cancelled one: `URLSessionWebSocketTask.receive()` can ignore `Task` cancellation
+                // outright and simply never return, which would hang this whole call past its own
+                // timeout. Closing the connection FIRST forces that pending `receive()` to fail
+                // (the task above throws and finishes) before this task throws — so the group
+                // actually unblocks instead of waiting forever on a `receive()` that never will.
+                await connection.close()
                 throw ReplyTimedOut()
             }
             defer { group.cancelAll() }
@@ -267,6 +282,11 @@ private struct ReplyTimedOut: Error {}
 final class URLSessionAnswerTransport: AnswerTransport {
     func connect(to url: URL) async throws -> AnswerConnection {
         let task = URLSession.shared.webSocketTask(with: url)
+        // `URLSessionWebSocketTask` refuses any message over its own default 1 MB cap outright
+        // (closes the task with a protocol error) — a transcript-bearing event or a wide
+        // `session.resume` reply can exceed that; 16 MB matches `App/Answer/PromptWatcher.swift`'s
+        // own transport so neither socket silently drops a legitimate frame.
+        task.maximumMessageSize = 16 * 1024 * 1024
         task.resume()
         return URLSessionAnswerConnection(task: task)
     }

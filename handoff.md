@@ -11,6 +11,30 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — step 3: AnswerSocket fixes (brief item 5)
+- What changed: `App/Answer/AnswerSocket.swift` — `URLSessionAnswerTransport.connect` sets
+  `task.maximumMessageSize = 16 * 1024 * 1024` (the default 1 MB cap can refuse a wide
+  `session.resume` reply or transcript-bearing event outright). `AnswerSocket.awaitReply`'s timeout
+  branch now closes the connection BEFORE throwing: `withThrowingTaskGroup` implicitly awaits every
+  child, even a cancelled one, and a real `URLSessionWebSocketTask.receive()` can ignore `Task`
+  cancellation and simply never return — without the close-first, a stuck `receive()` would hang
+  the whole call past its own 10s budget. `AnswerSocketError.BeforeSendReason` gained `.notSignedIn`
+  (own sentence: "Sign in to Agent Huddle to send this answer.") — `openConnection` catches
+  `SessionControllerError.notSignedIn` (auth lane's frozen case name) separately from any other
+  connect failure, which keeps the generic "Couldn't reach Hermes..." for everything else.
+  `Agent HuddleTests/AnswerTests.swift`: `FakeAnswerTransport` now holds `[AnswerConnection]`
+  (was the concrete fake type) so a second fake shape can share it; new `NeverCancelsConnection`
+  (a synchronous `Thread.sleep` receive loop — observes nothing from cooperative `Task`
+  cancellation, only `close()`) proves the timeout path actually unblocks; new
+  `testTokenProviderNotSignedInGetsItsOwnSentenceNeverTheGenericOne`.
+- Current state: `bash Tools/test.sh` 203/203 (Mac-only `AnswerSocketTests` additions are outside
+  the Linux-compiled `HuddleCore` package, same as the rest of that suite — `swiftc -parse` clean
+  on both touched files). +2 tests will show once CI runs on Mac.
+- Next steps: `App/Answer/PromptWatcher.swift`'s real socket (one connection, attach/detach,
+  reconnect backoff, compression id-mapping, maximumMessageSize), then
+  `docs/design/answer-path.md`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — step 2: PromptRules real merging + wire-prompt decoding
 - What changed: `Core/Answer/PromptRules.swift` — `merging(_:prompts:)` now really places prompts
   (brief item 4): the agent carrying a session with a non-empty prompt list gets `requests`
