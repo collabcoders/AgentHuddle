@@ -11,6 +11,32 @@
 
 ## Log
 
+## 2026-12-25 15:05 — server lane, real feed reader
+- What changed: `Server/huddle/dashboard/feed_core.py` (NEW, pure/injectable-root functions) +
+  `plugin_api.py` now calls it instead of the stub. Reads, read-only: `state.db`'s
+  `async_delegations`/`sessions`/`messages` (same file `founder-os` already reads), delegation
+  `manifest.json` + `task-N.log` tails under `cache/delegation/live/`, and `registry.md`'s
+  channel index (the arrow-line block, which — unlike my first assumption — sits under its own
+  `## ` header like every project section; fixed before the first real-data run). Builds groups
+  (by registry project, else the channel name from `sessions.json`, else "Other"), one PM row
+  per group (from the dispatching session's own `PROGRESS:` line) and one row per delegation
+  task (role from goal text, title from a `` `lane `id`` `` backtick or a path-stripped headline,
+  state from manifest status + a 30-min staleness check, last-12 tool-call steps and a redacted
+  terminal snapshot tailed from the log, never the whole file). `requests` is always `[]` —
+  `Server/huddle/README.md` documents, with file:line citations, why no supported cross-process
+  read of the gateway's open prompts exists (dashboard and gateway are separate OS processes;
+  the one durable copy, `state_meta`'s prompt ledger, is explicitly documented as not a plugin
+  query surface, so it is not read either). Redaction (`feed_core.redact`) runs before any
+  truncation, covering tokens/AWS keys/JWT/Bearer/key=/password=/credential URLs/private-key
+  blocks/env vars named *KEY*|*TOKEN*|*SECRET*|*PASSWORD*.
+- Current state: `bash Tools/test-server.sh` 42/42 (was 3/3): fixture tests for every pure
+  function plus one real, read-only call of `feed_core.build_feed()` against this box's actual
+  `/opt/data` (found 4 real groups in ~50ms) and a 200-synthetic-delegation timing test (well
+  under the 200ms budget). `test_plugin_api.py` now monkeypatches `feed_core.build_feed` for its
+  two deterministic-shape tests and keeps one smoke test hitting the real route directly.
+- Next steps: none planned by this lane; the PM wires the route's auth/mount after merge.
+- Blockers: none.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.
