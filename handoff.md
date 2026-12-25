@@ -145,6 +145,63 @@
   `docs/reference/sheet.jpg`.
 - Blockers: none. Footprint respected: only `Core/Rules/RequestRules.swift`,
   `UI/Requests/*.swift`, `Agent HuddleTests/RequestRulesTests.swift`, this file.
+## 2026-12-25 — shell lane — HotKey, Notifier, Sound, KeyMonitor, AttentionRules
+- What changed: `Core/Rules/AttentionRules.swift` (pure, tested): kept `needsAttention`/
+  `shouldPlaySound`/`shouldNotify` (unused call sites still only `HuddleStore.needsAttention`,
+  exact signature preserved); added `soundToPlay(newRequestCount:finishedAgentCount:soundOn:)` ->
+  `AttentionSound?` (one decision per poll regardless of how many events, `.needsYou` wins over
+  `.finished` when both happen in the same poll, nil when sound is off) — the mechanism for "one
+  sound when several arrive in one poll"; `notificationBody(for:)` (80-char
+  `maxNotificationBodyCharacters` truncation of a permission/unknown command, full text for a
+  question); `idsToWithdraw(delivered:stillOpenRequestIds:)` (empty in -> empty out, the
+  mechanism behind `removeAnswered`'s required no-op). `Agent HuddleTests/AttentionRulesTests.swift`:
+  20 new tests covering all of the above (rising-edge sound, off-means-silent, menu-bar-hidden
+  notify, one-sound-per-poll with priority, 80-char truncation incl. unknown kind, full question
+  text, empty-in/empty-out withdraw). `App/Shell/HotKey.swift`: real Carbon
+  `InstallEventHandler`/`RegisterEventHotKey`; new `isRegistered` (false, no crash, if another app
+  owns ⌃⌥A or any Carbon call fails — `handlerRef` is torn down again so a failed registration
+  leaves zero side effects). `App/Shell/KeyMonitor.swift`: `start` now idempotent (guards
+  `monitor == nil`, a second call while running is a no-op — was always installing a second
+  monitor before). `App/Shell/Sound.swift`: real `NSSound(named:)` playback, `playAttention()`
+  ("Funk") unchanged signature, new `playFinished()` ("Glass") per the board's cross-lane
+  contract; both silent via `isSilenced` (CI headless, snapshot dir, or an XCTest process — same
+  three-way check `Notifier` uses). `App/Shell/Notifier.swift`: real
+  `UNUserNotificationCenter` behind a new `NotificationCentering` protocol so
+  `UNUserNotificationCenter.current()` (traps unbundled) is only ever reached lazily through an
+  injectable `centerProvider` closure — the real app's convenience init gates it on the same
+  `isHeadless` check, a test constructs `Notifier` with the designated init and its own fake and
+  bypasses that gate entirely. `notify`/`notifyFinished` ask permission once (`askedPermission`
+  flag, never at launch), post title + `AttentionRules.notificationBody`, never a Allow/Deny
+  action (no category registered — v1 has none). Clicking any notification calls `openAgent` with
+  the posted `agentId` (its only non-default action). `removeAnswered` checks `!deliveredIds.isEmpty`
+  before doing anything else, so it is a true no-op (never reaches the center) when nothing was
+  ever posted. `App/Shell/PanelFocus.swift` unchanged — already a real, correct implementation
+  (`makeFirstResponder(nil)` keeps a text field from grabbing the cursor on open).
+- Current state: `bash Tools/test.sh` 88/88 (was 68, +20 `AttentionRulesTests`), `bash
+  Tools/test-server.sh` 3/3, both on this Linux box. `swiftc -parse` clean on every file in
+  `App/Shell/` (syntax only — AppKit/Carbon/UserNotifications symbols don't resolve on Linux,
+  real typechecking happens on Mac CI). No file outside this lane's footprint touched;
+  `AgentHuddleApp.swift`/`HuddleStore.swift` (core/PM-owned, frozen) left exactly as they were —
+  they still call `Sound.playAttention()` from `handleFinished` rather than the new
+  `playFinished()`, and nothing yet calls `AttentionRules.soundToPlay`/`notificationBody`/
+  `idsToWithdraw`; per the board's pinned contract ("core must NOT call either yet... the PM
+  wires both after the merge") that wiring is the PM's job post-merge, not this lane's.
+- Next steps: push, dispatch Mac CI, confirm Build+Test green with `Executed 88 tests`, report.
+- Blockers: none.
+
+## 2026-12-25 — shell lane — CI GREEN (run 51802974715, head e310584)
+- CI result: all steps succeeded — Project-file-is-generated check, Build, Test (`Executed 90
+  tests, with 0 failures` = base 70 (68 Linux-side `swift test` + 2 Mac-only
+  `SnapshotRunnerTests`) + this lane's 20 new `AttentionRulesTests`), Server plugin tests (3
+  passed), App opens, Snapshots, snapshot artifact uploaded, build log uploaded. No Linux
+  regression (`bash Tools/test.sh` 88/88, `bash Tools/test-server.sh` 3/3 on this box before
+  dispatch). Posted `done` to the run board.
+- Current state: shell lane's gates (test/server/build) all green on this exact SHA. Nothing
+  left to do for this lane.
+- Next steps: none for shell; the PM wires `Sound.playFinished()`/`AttentionRules.soundToPlay`/
+  `notificationBody`/`idsToWithdraw` into the frozen `AgentHuddleApp.swift` after merge (per the
+  board's pinned contract), and merges this branch.
+- Blockers: none.
 
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.

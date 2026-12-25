@@ -5,7 +5,134 @@ import HuddleCore
 #endif
 import XCTest
 
-/// Owned by the shell lane. Empty on purpose: the scaffold only wires up `AttentionRules`'s
-/// signatures and call sites (`App/Shell/*`); the shell lane fills this suite in.
+/// Owned by the shell lane. `AttentionRules` is the pure brain behind `App/Shell/*`: when to
+/// sound, when to notify instead of opening the panel, and what a notification may show.
 final class AttentionRulesTests: XCTestCase {
+    // MARK: Fixtures
+
+    private func makeRequest(id: String = "r1", agentId: String = "a1", kind: RequestKind = .permission, summary: String = "Bash: ls", question: String? = nil) -> HuddleRequest {
+        HuddleRequest(id: id, agentId: agentId, kind: kind, summary: summary, detail: nil,
+                      choices: ["once", "deny"], question: question, multiSelect: false, hasJobs: false,
+                      sessionId: "s", executionGeneration: 1, createdAt: 0)
+    }
+
+    private func makeAgent(id: String = "a1", requests: [HuddleRequest] = []) -> HuddleAgent {
+        HuddleAgent(id: id, groupId: "g", role: .developer, title: id, statusLine: "", state: requests.isEmpty ? .working : .needsPermission,
+                    progress: nil, steps: [], terminal: nil, slackUrl: nil, requests: requests, updatedAt: 0)
+    }
+
+    private func makeFeed(agents: [HuddleAgent]) -> HuddleFeed {
+        HuddleFeed(version: 1, generatedAt: 0, groups: [HuddleGroup(id: "g", title: "G", slackUrl: nil, agents: agents)])
+    }
+
+    // MARK: needsAttention
+
+    func testNeedsAttentionFalseWhenNoRequestsAnywhere() {
+        let feed = makeFeed(agents: [makeAgent(requests: [])])
+        XCTAssertFalse(AttentionRules.needsAttention(feed))
+    }
+
+    func testNeedsAttentionFalseForEmptyFeed() {
+        XCTAssertFalse(AttentionRules.needsAttention(HuddleFeed(version: 1, generatedAt: 0, groups: [])))
+    }
+
+    func testNeedsAttentionTrueWhenAnyAgentHasAnOpenRequest() {
+        let feed = makeFeed(agents: [makeAgent(id: "a1", requests: []), makeAgent(id: "a2", requests: [makeRequest()])])
+        XCTAssertTrue(AttentionRules.needsAttention(feed))
+    }
+
+    // MARK: shouldPlaySound (rising edge only — never twice for the same event)
+
+    func testShouldPlaySoundOnlyOnRisingEdge() {
+        XCTAssertTrue(AttentionRules.shouldPlaySound(previouslyNeeded: false, nowNeeds: true, soundOn: true))
+        XCTAssertFalse(AttentionRules.shouldPlaySound(previouslyNeeded: true, nowNeeds: true, soundOn: true), "still the same open request — no replay")
+        XCTAssertFalse(AttentionRules.shouldPlaySound(previouslyNeeded: false, nowNeeds: false, soundOn: true))
+        XCTAssertFalse(AttentionRules.shouldPlaySound(previouslyNeeded: true, nowNeeds: false, soundOn: true), "attention cleared, not newly needed")
+    }
+
+    func testShouldPlaySoundNeverWhenSoundOff() {
+        XCTAssertFalse(AttentionRules.shouldPlaySound(previouslyNeeded: false, nowNeeds: true, soundOn: false))
+    }
+
+    // MARK: shouldNotify (menu bar hidden only)
+
+    func testShouldNotifyOnlyWhenMenuBarHidden() {
+        XCTAssertTrue(AttentionRules.shouldNotify(menuBarVisible: false, nowNeeds: true))
+        XCTAssertFalse(AttentionRules.shouldNotify(menuBarVisible: true, nowNeeds: true))
+    }
+
+    func testShouldNotifyNeverWhenNothingIsNeeded() {
+        XCTAssertFalse(AttentionRules.shouldNotify(menuBarVisible: false, nowNeeds: false))
+    }
+
+    // MARK: soundToPlay (one sound per poll, needs-you wins, off means silent)
+
+    func testSoundToPlayNilWhenNothingHappened() {
+        XCTAssertNil(AttentionRules.soundToPlay(newRequestCount: 0, finishedAgentCount: 0, soundOn: true))
+    }
+
+    func testSoundToPlayNilWhenSoundIsOffEvenWithEvents() {
+        XCTAssertNil(AttentionRules.soundToPlay(newRequestCount: 3, finishedAgentCount: 2, soundOn: false))
+    }
+
+    func testSoundToPlayNeedsYouForOneOrSeveralNewRequestsInOnePoll() {
+        XCTAssertEqual(AttentionRules.soundToPlay(newRequestCount: 1, finishedAgentCount: 0, soundOn: true), .needsYou)
+        XCTAssertEqual(AttentionRules.soundToPlay(newRequestCount: 5, finishedAgentCount: 0, soundOn: true), .needsYou, "several in one poll — still one decision")
+    }
+
+    func testSoundToPlayFinishedWhenOnlyAgentsFinished() {
+        XCTAssertEqual(AttentionRules.soundToPlay(newRequestCount: 0, finishedAgentCount: 1, soundOn: true), .finished)
+        XCTAssertEqual(AttentionRules.soundToPlay(newRequestCount: 0, finishedAgentCount: 4, soundOn: true), .finished)
+    }
+
+    func testSoundToPlayNeedsYouWinsOverFinishedInTheSamePoll() {
+        XCTAssertEqual(AttentionRules.soundToPlay(newRequestCount: 1, finishedAgentCount: 1, soundOn: true), .needsYou)
+    }
+
+    // MARK: notificationBody (never the full command, questions shown in full)
+
+    func testNotificationBodyTruncatesLongPermissionCommandTo80Characters() {
+        let longCommand = "Bash: " + String(repeating: "x", count: 200)
+        let request = makeRequest(kind: .permission, summary: longCommand)
+        let body = AttentionRules.notificationBody(for: request)
+        XCTAssertEqual(body.count, AttentionRules.maxNotificationBodyCharacters)
+        XCTAssertEqual(body, String(longCommand.prefix(80)))
+    }
+
+    func testNotificationBodyLeavesShortPermissionCommandUntouched() {
+        let request = makeRequest(kind: .permission, summary: "Bash: ls -la")
+        XCTAssertEqual(AttentionRules.notificationBody(for: request), "Bash: ls -la")
+    }
+
+    func testNotificationBodyTruncatesUnknownKindTooSinceItCarriesACommandShapedSummary() {
+        let longCommand = String(repeating: "y", count: 150)
+        let request = makeRequest(kind: .unknown, summary: longCommand)
+        XCTAssertEqual(AttentionRules.notificationBody(for: request).count, 80)
+    }
+
+    func testNotificationBodyUsesTheFullQuestionTextNeverTruncated() {
+        let longQuestion = String(repeating: "Which option? ", count: 10)
+        let request = makeRequest(kind: .question, summary: "short", question: longQuestion)
+        XCTAssertEqual(AttentionRules.notificationBody(for: request), longQuestion)
+    }
+
+    func testNotificationBodyFallsBackToSummaryWhenQuestionTextIsNil() {
+        let request = makeRequest(kind: .question, summary: "fallback", question: nil)
+        XCTAssertEqual(AttentionRules.notificationBody(for: request), "fallback")
+    }
+
+    // MARK: idsToWithdraw (removeAnswered: no-op when nothing was posted)
+
+    func testIdsToWithdrawEmptyWhenNothingWasEverPosted() {
+        XCTAssertTrue(AttentionRules.idsToWithdraw(delivered: [], stillOpenRequestIds: ["r1"]).isEmpty)
+    }
+
+    func testIdsToWithdrawDropsOnlyTheOnesNoLongerOpen() {
+        let result = AttentionRules.idsToWithdraw(delivered: ["r1", "r2"], stillOpenRequestIds: ["r2"])
+        XCTAssertEqual(result, ["r1"])
+    }
+
+    func testIdsToWithdrawEmptyWhenEverythingStillOpen() {
+        XCTAssertTrue(AttentionRules.idsToWithdraw(delivered: ["r1"], stillOpenRequestIds: ["r1"]).isEmpty)
+    }
 }
