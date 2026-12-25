@@ -45,6 +45,11 @@ final class HuddleStore: ObservableObject {
     @Published var otherAnswers: [String: String] = [:]
     /// requestId -> visible answer-in-flight state (B.3): `sending`/`sent`/`alreadyAnswered`/`failed`.
     @Published var answerOutcomes: [String: AnswerOutcome] = [:]
+    /// Which permission cards' commands are currently expanded (r4 integration item 2): lifted
+    /// out of `PermissionCard`'s own `@State` (round-2 PM review) so Return and the Allow BUTTON
+    /// can never disagree about whether a command has actually been seen in full — both now read
+    /// this one set via `RequestRules.allowBlockedByUnseenCommand`.
+    @Published var expandedCommandIds: Set<String> = []
     /// One plain sentence while prompts can't be read right now (item 2/D12); nil once they can
     /// again. Shown alongside the feed, never in place of it — a prompt problem never hides the
     /// list the way a `.signedOut`/`.failed` link state does.
@@ -203,6 +208,7 @@ final class HuddleStore: ObservableObject {
         otherAnswers = [:]
         answerOutcomes = [:]
         focusedRequestIds = [:]
+        expandedCommandIds = []
         lastPrompts = [:]
         lastRawFeed = nil
         promptProblem = nil
@@ -342,6 +348,11 @@ final class HuddleStore: ObservableObject {
         let diff = FeedDiff.diff(old: feed, new: newFeed)
         feed = newFeed
         assignColors()
+        // Item 2: forget an expanded id once its request is gone for ANY reason (answered here,
+        // in Slack, or resolved any other way) — ids are never reused, so this only prevents the
+        // set from growing forever; it never un-blocks anything still actually open.
+        let stillOpenRequestIds = Set(newFeed.groups.flatMap(\.agents).flatMap(\.requests).map(\.id))
+        expandedCommandIds.formIntersection(stillOpenRequestIds)
         for request in diff.newRequests { onNewRequest(request) }
         for agentId in diff.finishedAgentIds {
             if let agent = agent(agentId) { onFinished(agent) }
@@ -494,6 +505,14 @@ final class HuddleStore: ObservableObject {
     func otherAnswer(for request: HuddleRequest) -> String { otherAnswers[request.id] ?? "" }
     func setOtherAnswer(_ text: String, for request: HuddleRequest) { otherAnswers[request.id] = text }
 
+    /// r4 integration item 2: the one place `expandedCommandIds` is ever written — `PermissionCard`
+    /// calls this instead of keeping its own `@State`, so a card's Allow button and the Return
+    /// key (`handleKey`'s `allow(_:)` call) can never see a different answer to "has he actually
+    /// expanded this command".
+    func setCommandExpanded(_ expanded: Bool, for request: HuddleRequest) {
+        if expanded { expandedCommandIds.insert(request.id) } else { expandedCommandIds.remove(request.id) }
+    }
+
     func toggleChoice(_ request: HuddleRequest, _ choice: String) {
         picks[request.id] = RequestRules.togglePick(picks[request.id] ?? [], multiSelect: request.multiSelect, choice: choice)
     }
@@ -506,9 +525,15 @@ final class HuddleStore: ObservableObject {
 
     /// Defect 2: does nothing unless `AllowDenyRules.canAllow` says this request can actually be
     /// allowed this way (binding board contract), and never while an outcome for it is already
-    /// `.sending` — the card's own button could otherwise fire this twice.
+    /// `.sending` — the card's own button could otherwise fire this twice. r4 integration item 2:
+    /// also never while `RequestRules.allowBlockedByUnseenCommand` says the command is still
+    /// long and collapsed — both the Return key (`handleKey`, below) and `PermissionCard`'s own
+    /// button go through this SAME guard via the SAME `expandedCommandIds` set, so they can never
+    /// disagree about whether he has actually seen the whole command yet.
     func allow(_ request: HuddleRequest) {
-        guard answerOutcomes[request.id] != .sending, AllowDenyRules.canAllow(request) else { return }
+        guard answerOutcomes[request.id] != .sending, AllowDenyRules.canAllow(request),
+              !RequestRules.allowBlockedByUnseenCommand(request.summary, expanded: expandedCommandIds.contains(request.id))
+        else { return }
         respond(request, answer: .choice("once"))
     }
 

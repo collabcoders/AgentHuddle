@@ -10,17 +10,16 @@ struct PermissionCard: View {
     @EnvironmentObject var store: HuddleStore
     let request: HuddleRequest
     let agent: HuddleAgent
-    /// Round-2 PM review (safety follow-up): lifted out of `CommandBlock` so this card can gate
-    /// Allow on it too — `HuddleStore`/wire mirrors this with its own per-request state at the
-    /// merge (board contract) so the Return key respects it as well. Kept as the single place
-    /// this state lives in `look`'s code (the PM moves it into `HuddleStore` at the merge, not
-    /// before). Resets correctly per request: `RequestCard.swift`'s `.id(request.id)` on the
-    /// `Group` that contains this card forces SwiftUI to treat each request as a brand-new view
-    /// identity, so `commandExpanded` can never carry over from a previous request when he
-    /// switches via the queue's arrow keys (`QueueBar`/`store.moveInQueue`) — confirmed by
-    /// inspection (standard SwiftUI `.id()` contract: changing it discards the whole subtree's
-    /// `@State` and rebuilds fresh), left as-is, no change needed here.
-    @State private var commandExpanded = false
+    /// r4 integration item 2: moved from this view's own `@State` into `HuddleStore
+    /// .expandedCommandIds`/`setCommandExpanded(_:for:)` (board/PM review follow-up), so the
+    /// Return key — which fires `HuddleStore.allow(_:)` directly, never through this view at all
+    /// — reads the exact same bit this card's own button does; a view-local `@State` could never
+    /// be seen by the key handler, which is how a long unseen command could be approved by
+    /// Return even while the button stayed correctly disabled.
+    private var commandExpanded: Bool { store.expandedCommandIds.contains(request.id) }
+    private var expandedBinding: Binding<Bool> {
+        Binding(get: { commandExpanded }, set: { store.setCommandExpanded($0, for: request) })
+    }
 
     var body: some View {
         let sending = store.answerOutcome(for: request) == .sending
@@ -29,7 +28,7 @@ struct PermissionCard: View {
             if let description = request.detail, !description.isEmpty {
                 DescriptionBlock(text: description)
             }
-            CommandBlock(text: request.summary, expanded: $commandExpanded)
+            CommandBlock(text: request.summary, expanded: expandedBinding)
             HStack(spacing: 6) {
                 if RequestRules.showsAllowButton(request) {
                     PillButton(title: "Allow", primary: true) { store.allow(request) }

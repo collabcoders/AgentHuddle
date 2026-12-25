@@ -635,6 +635,79 @@ final class HuddleStoreTests: XCTestCase {
     //      since `PromptRules.merging` leaves an agent absent from the `prompts` dictionary
     //      untouched — it never explicitly "clears" anything.
 
+    // MARK: item 2 — Return/Allow obey the unseen-command safety rule
+
+    private func longCommandRequest(id: String = "r1", agentId: String = "a1") -> HuddleRequest {
+        // `estimatedWrappedLineCount` needs > 10 lines at 40 chars/line — 60 short words wraps
+        // comfortably past that.
+        let longCommand = Array(repeating: "word", count: 120).joined(separator: " ")
+        return HuddleRequest(id: id, agentId: agentId, kind: .permission, summary: longCommand, detail: nil,
+                              choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
+                              sessionId: "s", executionGeneration: 1, createdAt: 0)
+    }
+
+    func testAllowAndReturnDoNothingOnALongUnseenCommandButWorkAfterExpanding() async {
+        let request = longCommandRequest()
+        let source = FakeFeedSource()
+        source.result = .success(feed(agents: [makeAgent(id: "a1", requests: [request])]))
+        let responder = FakeResponder()
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: responder, now: { 0 })
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        store.route = .list
+
+        // Button path: blocked while collapsed.
+        store.allow(request)
+        XCTAssertEqual(responder.calls.count, 0, "Allow must do nothing on a long, still-collapsed command")
+
+        // Key path: Return fires the same `allow`, same guard — also blocked.
+        XCTAssertTrue(store.handleKey("return"), "handleKey still reports it handled the key (just didn't send)")
+        XCTAssertEqual(responder.calls.count, 0, "Return must do nothing either, same unseen-command rule")
+
+        // Expanding unblocks both.
+        store.setCommandExpanded(true, for: request)
+        store.allow(request)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(responder.calls.count, 1, "unblocked once the command is expanded")
+    }
+
+    func testASecondLongRequestStartsBlockedEvenAfterAPreviousOneWasExpanded() async {
+        // `expandedCommandIds` is per-REQUEST id, never a blanket "he has seen a long command
+        // before" flag — a brand new long request must start collapsed/blocked every time.
+        let first = longCommandRequest(id: "r1", agentId: "a1")
+        let second = longCommandRequest(id: "r2", agentId: "a1")
+        let store = HuddleStore(settings: realSettings(), feedSource: nil, responder: nil, now: { 0 })
+        store.setCommandExpanded(true, for: first)
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(first.summary, expanded: store.expandedCommandIds.contains(first.id)))
+        XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(second.summary, expanded: store.expandedCommandIds.contains(second.id)))
+    }
+
+    func testExpandedCommandIdsAreForgottenOnceTheRequestGoesAway() async {
+        let request = longCommandRequest()
+        let source = FakeFeedSource()
+        source.result = .success(feed(agents: [makeAgent(id: "a1", requests: [request])]))
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: nil, now: { 0 })
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        store.setCommandExpanded(true, for: request)
+        XCTAssertTrue(store.expandedCommandIds.contains(request.id))
+
+        // The gateway stops listing it (answered elsewhere, e.g. Slack) — the next poll's feed
+        // no longer has it at all.
+        source.result = .success(feed(agents: [makeAgent(id: "a1")]))
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertFalse(store.expandedCommandIds.contains(request.id), "forgotten once its request is gone — never grows forever")
+    }
+
+    func testConfigureClearsExpandedCommandIds() {
+        let request = longCommandRequest()
+        let store = HuddleStore(settings: realSettings(), feedSource: nil, responder: nil, now: { 0 })
+        store.setCommandExpanded(true, for: request)
+        store.configure(feedSource: nil, responder: nil, promptWatcher: nil)
+        XCTAssertTrue(store.expandedCommandIds.isEmpty)
+    }
+
     // MARK: keys ignored while sending
 
     func testHandleKeyIgnoredForEveryKeyWhileAnAnswerIsSending() async {

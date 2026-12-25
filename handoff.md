@@ -11,6 +11,31 @@
 
 ## Log
 
+## 2026-12-25 21:00 — integration pass — item 2: Return key obeys the unseen-command rule
+- What changed (`briefs/r4-integrate.md` item 2, correction applied — `charactersPerLine`, not
+  `wrapThreshold`): `HuddleStore` gains `@Published var expandedCommandIds: Set<String>` +
+  `setCommandExpanded(_:for:)` — the ONE place that set is ever written. `allow(_:)`'s guard now
+  also requires `!RequestRules.allowBlockedByUnseenCommand(request.summary, expanded:
+  expandedCommandIds.contains(request.id))`, so both the Return key (`handleKey` calls `allow`
+  directly) and `PermissionCard`'s own Allow button go through the exact same check on the exact
+  same bit — they could never disagree before (the view kept its own private `@State`, invisible
+  to the key handler). `PermissionCard.swift`: replaced `@State private var commandExpanded` with
+  a computed property reading `store.expandedCommandIds` and a hand-built `Binding` that writes
+  through `store.setCommandExpanded`. Cleared in `configure()` (new connection); forgotten per id
+  once that id's request is gone for ANY reason (`applyMergedFeed` intersects the set against
+  still-open request ids after every feed) — ids are never reused, so this is purely "never grows
+  forever," not an un-blocking mechanism.
+- Current state: `swiftc -parse` clean on all three touched files. `bash Tools/test.sh` 260/260
+  (Linux, unaffected — new coverage is Mac-only `HuddleStoreTests` additions: Allow AND Return
+  both blocked on a long unseen command then both work after expanding; a second long request
+  starts blocked even after a previous one was expanded; the id is forgotten once its request
+  disappears from the feed; `configure` clears the whole set). `python3 Tools/gen_xcodeproj.py` +
+  `git diff --exit-code`: no drift (both touched files already registered, no new file).
+- Next steps: item 4 (quick — `LinkStateErrorRules` uses `FeedClientError.isSignedOut`), item 3
+  (settled-prompts test with the real `PromptRules.merging`), item 5 (one rebuild on an
+  origin-changing URL save), items 6-12.
+- Blockers: none.
+
 ## 2026-12-25 20:52 — integration pass — item 1: a sign-in error must not disappear
 - What changed (`briefs/r4-integrate.md` item 1): `HuddleStore.poll()`'s `isSigningIn`-ignored
   branch now also calls `self.stop()` before returning (keeping `linkState` exactly as it was).
