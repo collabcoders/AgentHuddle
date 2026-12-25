@@ -11,6 +11,21 @@
 
 ## Log
 
+## 2026-12-25 14:05 — scaffold dev
+- What changed: Core contract types (`Agent Huddle/Core/Contract/*.swift`): AgentRole, AgentState,
+  StepKind/StepState, HuddleStep, HuddleProgress, TerminalSnapshot, QuestionOption/HuddleQuestion,
+  HuddleRequest (+RequestKind), HuddleAgent, HuddleGroup/HuddleFeed, RequestAnswer, LinkState,
+  FeedSource/RequestResponder/TokenStore protocols. All Codable/Equatable/Sendable with explicit
+  public init, snake_case CodingKeys, unknown-enum-string fallback. `Tools/CorePackage` wired up
+  (symlinks to `Agent Huddle/Core` and `Agent HuddleTests`), module `HuddleCore`.
+  `Agent HuddleTests/ContractTests.swift`: 7 tests incl. a decode of the full feed-contract example
+  (embedded as a fixture string, to be mirrored in `docs/design/feed-contract.md`).
+- Current state: `bash`-equivalent `swift test --package-path Tools/CorePackage` green, 7/7, on
+  the Linux toolchain. No app/UI code, no generated Xcode project, no CI yet.
+- Next steps: Demo/DemoTeam.swift, then the Presentation/Rules/Auth/Feed/Answer lane stub files
+  + their empty test classes, then the App/UI layer, generated pbxproj, CI, docs, claims.json.
+- Blockers: none.
+
 ## 2026-12-25 13:29 — PM (Johnny5)
 - What changed: Johnny installed the Mac runner (`MacBook-Pro-agenthuddle`, GitHub API: online, label johnny-mac). RUN_LOCAL.md + MEMORY.md updated. The no-argument install worked with the Keychain token, so the previous entry's token-page route is not needed.
 - Current state: no app code, no CI run yet.
