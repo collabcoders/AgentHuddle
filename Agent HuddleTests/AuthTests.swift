@@ -113,6 +113,34 @@ final class AuthTests: XCTestCase {
         }
     }
 
+    // MARK: - sameOrigin (both platforms; round-3 item 2 — a changed origin must sign out first)
+
+    func testSameOriginExactMatch() {
+        XCTAssertTrue(PKCE.sameOrigin(URL(string: "https://dash.example.com")!, URL(string: "https://dash.example.com")!))
+    }
+
+    func testSameOriginIgnoresPathAndTrailingSlash() {
+        let a = URL(string: "https://dash.example.com")!
+        let b = URL(string: "https://dash.example.com/some/path/?x=1")!
+        XCTAssertTrue(PKCE.sameOrigin(a, b))
+    }
+
+    func testSameOriginRequiresSameHost() {
+        XCTAssertFalse(PKCE.sameOrigin(URL(string: "https://a.example.com")!, URL(string: "https://b.example.com")!))
+    }
+
+    func testSameOriginRequiresSameScheme() {
+        XCTAssertFalse(PKCE.sameOrigin(URL(string: "https://dash.example.com")!, URL(string: "http://dash.example.com")!))
+    }
+
+    func testSameOriginRequiresSamePort() {
+        XCTAssertFalse(PKCE.sameOrigin(URL(string: "https://dash.example.com:8443")!, URL(string: "https://dash.example.com")!))
+    }
+
+    func testSameOriginIsCaseInsensitiveOnSchemeAndHost() {
+        XCTAssertTrue(PKCE.sameOrigin(URL(string: "HTTPS://Dash.Example.com")!, URL(string: "https://dash.example.com")!))
+    }
+
     // MARK: - SettingsButtonRules (both platforms; round-2 PM correction, swarm board queen
     // 17:51:00 — LinkState.connecting is NOT "a sign-in is in flight" on its own)
 

@@ -60,6 +60,14 @@ struct SettingsScreen: View {
             let normalized = try PKCE.validatedBaseURL(urlDraft)
             urlDraft = normalized.absoluteString
             urlError = nil
+            // Round-3 item 2: the stored session isn't tied to a server — saving a DIFFERENT
+            // origin while signed in would otherwise send the old session's access token (and,
+            // on expiry, its refresh token) to the new host. Sign out FIRST, while the OLD url
+            // is still set (so the logout call targets the OLD server), then save the new one.
+            // Same origin with a different path or trailing slash keeps the session.
+            if let oldOrigin = try? PKCE.validatedBaseURL(store.dashboardURL), !PKCE.sameOrigin(oldOrigin, normalized) {
+                store.signOutAction()
+            }
             // `store.dashboardURL`'s setter already calls `connectionChanged()` (round-2 item 5,
             // board contract queen 15:23:23) — calling it again here would rebuild the feed/
             // session services twice for one save.

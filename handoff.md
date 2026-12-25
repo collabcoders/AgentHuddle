@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-25 20:22 — auth lane (round 3): item 2 — a changed origin signs out first
+- What changed: `PKCE.sameOrigin(_:_:)` (pure, Core/Auth) compares scheme+host+port only, case-
+  insensitive on scheme/host. `SettingsScreen.saveURL()` now calls it against the CURRENTLY saved
+  `store.dashboardURL` before overwriting it: a different origin calls `store.signOutAction()`
+  FIRST (while the old URL is still set, so the logout targets the OLD server), then saves the
+  new URL; same origin with a different path/trailing slash never triggers it. No
+  `connectionChanged()` double-call introduced — `signOutAction`/`dashboardURL`'s own setters
+  already call it once each.
+- Tests: 6 new `sameOrigin` cases (both platforms) — exact match, ignores path/trailing slash,
+  requires same host/scheme/port, case-insensitive on scheme/host.
+- Current state: `bash Tools/test.sh` → 200 passed, 0 failed (was 194, +6).
+- Next steps: `r3-auth.md` items 3-7.
+- Blockers: none.
+
 ## 2026-12-25 20:15 — auth lane (round 3): item 1 tests added, passing for the right reason
 - What changed: added the two tests `r3-auth.md` item 1 named plus a third verifying the PM's
   specific follow-up check ("the revoke goes to the server that issued the tokens"):

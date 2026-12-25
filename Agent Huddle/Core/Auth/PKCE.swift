@@ -87,6 +87,20 @@ public enum PKCE {
         return url
     }
 
+    /// Whether `a` and `b` are the same origin — scheme, host and port (round-3 item 2): the
+    /// stored session isn't tied to a server, so saving a DIFFERENT origin while signed in would
+    /// otherwise send the old session's access token (and, on expiry, its refresh token) to the
+    /// new host on the next poll/refresh. `UI/Settings/SettingsScreen.swift`'s `saveURL()` calls
+    /// this on two already-`validatedBaseURL`-normalized URLs (scheme+host+port only, no path/
+    /// query/fragment), so a different path or trailing slash on the SAME origin never looks
+    /// like a change — but works the same on any two URLs regardless (pure, no normalization of
+    /// its own).
+    public static func sameOrigin(_ a: URL, _ b: URL) -> Bool {
+        a.scheme?.lowercased() == b.scheme?.lowercased()
+            && a.host?.lowercased() == b.host?.lowercased()
+            && a.port == b.port
+    }
+
     // MARK: - base64url
 
     private static func base64URLEncode(_ bytes: [UInt8]) -> String {
