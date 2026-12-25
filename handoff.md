@@ -11,6 +11,21 @@
 
 ## Log
 
+## 2026-12-25 21:02 — integration pass — item 3: settled prompts, with the real PromptRules.merging
+- What changed (`briefs/r4-integrate.md` item 3): added the two deferred tests `wire`'s r3 brief
+  documented but couldn't write against the then-stub `PromptRules.merging` (now real, landed by
+  the `prompts` lane): `testSettledPromptCardIsGoneOnOnChangeEmptyWithoutWaitingForAPoll` (a prompt
+  shown via `onChange`, then `onChange([:])` with NO poll in between — the card is gone
+  immediately) and `testTheSamePromptOverSeveralRealPollsIsAnnouncedOnce` (the same prompt across
+  several real polls fires `onNewRequest` exactly once). Both pass as-is against the current
+  `HuddleStore`/real `PromptRules.merging` — the wire-lane fix (merging over `lastRawFeed`, never
+  `self.feed`) already made this correct; this item was "write the test now that the real function
+  exists," not a new code fix.
+- Current state: `swiftc -parse` clean. `bash Tools/test.sh` 260/260 (Linux — new tests are
+  Mac-only `HuddleStoreTests` additions).
+- Next steps: item 5 (one rebuild on an origin-changing URL save), items 6-12.
+- Blockers: none.
+
 ## 2026-12-25 21:01 — integration pass — item 4: use FeedClientError.isSignedOut
 - What changed (`briefs/r4-integrate.md` item 4): `LinkStateErrorRules.isSignedOut` now checks
   `feedError.isSignedOut` (the feed lane's own precise, per-case accessor, added after the merge)

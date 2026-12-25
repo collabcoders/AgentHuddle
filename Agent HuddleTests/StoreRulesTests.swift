@@ -635,6 +635,56 @@ final class HuddleStoreTests: XCTestCase {
     //      since `PromptRules.merging` leaves an agent absent from the `prompts` dictionary
     //      untouched — it never explicitly "clears" anything.
 
+    // MARK: r4 integration item 3 — settled prompts, with the real PromptRules.merging
+
+    func testSettledPromptCardIsGoneOnOnChangeEmptyWithoutWaitingForAPoll() async {
+        let request = longCommandRequest(id: "r1", agentId: "a1")
+        let source = FakeFeedSource()
+        source.result = .success(feed(agents: [makeAgent(id: "a1", sessionId: "s1")])) // real shape: requests always []
+        let watcher = FakePromptWatcher()
+        let store = HuddleStore(
+            settings: realSettings(), feedSource: source, responder: nil, promptWatcher: watcher, now: { 0 }
+        )
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+
+        var newRequestIds: [String] = []
+        store.onNewRequest = { newRequestIds.append($0.id) }
+        watcher.onChange(["s1": [request]])
+        XCTAssertEqual(store.feed.groups.first?.agents.first?.requests.map(\.id), ["r1"], "the real merge actually attached it")
+        XCTAssertEqual(newRequestIds, ["r1"])
+
+        // Settled (e.g. answered in Slack) — the watcher's next picture has nothing at all for
+        // ANY session — with no poll in between.
+        watcher.onChange([:])
+        XCTAssertTrue(store.feed.groups.first?.agents.first?.requests.isEmpty ?? false, "the card is gone the instant onChange says so, no poll needed")
+    }
+
+    func testTheSamePromptOverSeveralRealPollsIsAnnouncedOnce() async {
+        let request = longCommandRequest(id: "r1", agentId: "a1")
+        let source = FakeFeedSource()
+        source.result = .success(feed(agents: [makeAgent(id: "a1", sessionId: "s1")]))
+        let watcher = FakePromptWatcher()
+        let store = HuddleStore(
+            settings: realSettings(), feedSource: source, responder: nil, promptWatcher: watcher, now: { 0 }
+        )
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        watcher.onChange(["s1": [request]])
+
+        var newRequestIds: [String] = []
+        store.onNewRequest = { newRequestIds.append($0.id) }
+        // Several more real polls, same raw shape (requests always [] from the server), same
+        // `lastPrompts` re-merged each time — the real `PromptRules.merging` must keep placing
+        // the SAME request (same id), never announced again after the first time.
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(store.feed.groups.first?.agents.first?.requests.map(\.id), ["r1"], "still shown")
+        XCTAssertTrue(newRequestIds.isEmpty, "announced once, not once per poll")
+    }
+
     // MARK: item 2 — Return/Allow obey the unseen-command safety rule
 
     private func longCommandRequest(id: String = "r1", agentId: String = "a1") -> HuddleRequest {
