@@ -16,12 +16,14 @@ public protocol SignedOutError: Error {}
 /// Round-2 item 3 (wire brief): `is SignedOutError` alone never matched a feed error —
 /// `FeedClientError` (feed lane's own file) deliberately does NOT conform to `SignedOutError`
 /// (its doc comment: "this file does not know that protocol and must not reference it"), so its
-/// own `.signedOut` case needs to be recognised explicitly. Board contract: lane `auth` will add
-/// `FeedClientError.isSignedOut`; until that merge, this matches the `.signedOut` case directly.
+/// own `.signedOut` case needs to be recognised explicitly. r4 integration item 4: now uses the
+/// feed lane's own `FeedClientError.isSignedOut` (added after the merge) instead of matching the
+/// `.signedOut` case directly — the one precise, per-case way that file itself exposes, rather
+/// than this file assuming which case means "signed out".
 public enum LinkStateErrorRules {
     public static func isSignedOut(_ error: Error) -> Bool {
         if error is SignedOutError { return true }
-        if let feedError = error as? FeedClientError, feedError == .signedOut { return true }
+        if let feedError = error as? FeedClientError, feedError.isSignedOut { return true }
         return false
     }
 }

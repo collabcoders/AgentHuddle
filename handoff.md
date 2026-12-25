@@ -11,6 +11,19 @@
 
 ## Log
 
+## 2026-12-25 21:01 — integration pass — item 4: use FeedClientError.isSignedOut
+- What changed (`briefs/r4-integrate.md` item 4): `LinkStateErrorRules.isSignedOut` now checks
+  `feedError.isSignedOut` (the feed lane's own precise, per-case accessor, added after the merge)
+  instead of matching `feedError == .signedOut` directly — the board-contract stopgap from round
+  2/3 is no longer needed now that the real accessor exists.
+- Current state: existing `StoreRulesTests` coverage (`testIsSignedOutMatchesTheFeedClientsOwn
+  SignedOutCaseEvenThoughItDoesNotConform`, `testIsSignedOutFalseForEveryOtherFeedClientError`)
+  already exercises this behaviour and still passes unchanged (`feedError.isSignedOut` and
+  `feedError == .signedOut` agree on every current case) — no new test needed, both Linux-testable
+  files. `bash Tools/test.sh` 260/260.
+- Next steps: item 3 (settled-prompts test with the real `PromptRules.merging`), item 5, 6-12.
+- Blockers: none.
+
 ## 2026-12-25 21:00 — integration pass — item 2: Return key obeys the unseen-command rule
 - What changed (`briefs/r4-integrate.md` item 2, correction applied — `charactersPerLine`, not
   `wrapThreshold`): `HuddleStore` gains `@Published var expandedCommandIds: Set<String>` +
