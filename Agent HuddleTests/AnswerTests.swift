@@ -87,6 +87,19 @@ final class AnswerTests: XCTestCase {
         XCTAssertEqual(frame["method"] as? String, "session.resume")
         let params = frame["params"] as? [String: Any]
         XCTAssertEqual(params?["session_id"] as? String, "s1")
+        XCTAssertEqual(params?["omit_messages"] as? Bool, true, "never downloads the full transcript to send/watch an answer")
+    }
+
+    func testSessionDetachShapeNeverCarriesAnEndReason() throws {
+        let frame = AnswerFrames.sessionDetach(sessionId: "s1", subscriptionId: "sub-1", rpcId: 5)
+        XCTAssertEqual(frame["jsonrpc"] as? String, "2.0")
+        XCTAssertEqual(frame["id"] as? Int, 5)
+        XCTAssertEqual(frame["method"] as? String, "session.detach")
+        let params = try XCTUnwrap(frame["params"] as? [String: Any])
+        XCTAssertEqual(params["session_id"] as? String, "s1")
+        XCTAssertEqual(params["subscription_id"] as? String, "sub-1")
+        XCTAssertEqual(Set(params.keys), ["session_id", "subscription_id"],
+                       "no end_reason: that would close the session for every other viewer")
     }
 
     func testIsGatewayReadyRecognisesTheUnsolicitedReadyEvent() {

@@ -96,13 +96,36 @@ public enum AnswerFrames {
     /// `SUBSCRIPTION_REQUIRED` unless this connection's actor is already one of the session's live
     /// subscribers (`/opt/hermes/gateway/session_authority.py:1549-1557`,
     /// `/opt/hermes/gateway/session_contract.py:11`). `AnswerSocket` sends this once per connection,
-    /// waits for its reply, then sends the real answer frame on the same socket.
+    /// waits for its reply, then sends the real answer frame on the same socket; `PromptWatcher`
+    /// sends it once per watched session on its own long-lived socket. `omit_messages: true`
+    /// (`CanonicalResumeParams.omit_messages`, canonical_sessions.py:71) skips the full transcript
+    /// read neither caller wants (`gateway/session_controls.py:977-978`: "the client pages the
+    /// transcript itself ... a whole-lineage read here made every open of a long chat cost
+    /// seconds") — without it, every attach downloaded the session's entire message history.
     public static func sessionResume(sessionId: String, rpcId: Int) -> [String: Any] {
         [
             "jsonrpc": "2.0",
             "id": rpcId,
             "method": "session.resume",
-            "params": ["session_id": sessionId],
+            "params": ["session_id": sessionId, "omit_messages": true],
+        ]
+    }
+
+    /// `session.detach` — `PromptWatcher`'s only other outgoing method, sent when a session drops
+    /// out of the watched set. Params are exactly `{session_id, subscription_id}`
+    /// (`/opt/hermes/gateway/session_controls.py:1042`: anything else, including a free-floating
+    /// `session_id` without its matching `subscription_id`, is `invalid_params`). NEVER takes an
+    /// `end_reason` parameter — the gateway only treats a detach as this viewer CLOSING the
+    /// conversation for everyone when one is present (`session_controls.py:1046-1049`,
+    /// `session_authority.py:561-564`); omitting it (the only thing this app ever sends) is just
+    /// "a viewer leaving" (`session_authority.py:1046` doc comment), which is all a watcher giving
+    /// up a session it no longer needs to track should ever do.
+    public static func sessionDetach(sessionId: String, subscriptionId: String, rpcId: Int) -> [String: Any] {
+        [
+            "jsonrpc": "2.0",
+            "id": rpcId,
+            "method": "session.detach",
+            "params": ["session_id": sessionId, "subscription_id": subscriptionId],
         ]
     }
 

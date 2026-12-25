@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — step 1: session.resume omit_messages, session.detach frame
+- What changed: `Core/Answer/AnswerFrames.swift`: `sessionResume` now sends `omit_messages: true`
+  (brief item 5 — today's handshake downloaded the whole transcript on every attach,
+  `gateway/session_controls.py:977-978` read-only cited in the doc comment); new pure
+  `sessionDetach(sessionId:subscriptionId:rpcId:)` for `PromptWatcher`'s upcoming detach, params
+  exactly `{session_id, subscription_id}` and NEVER `end_reason` (`session_controls.py:1042-1049`:
+  an end_reason present is what turns a detach into closing the session for every other viewer).
+  `Agent HuddleTests/AnswerTests.swift`: extended the resume-shape test for `omit_messages`, added
+  `testSessionDetachShapeNeverCarriesAnEndReason`.
+- Current state: `bash Tools/test.sh` 184/184 (was 183). Next: `PromptRules`'s real
+  `merging`/prompt-decoding, then `PromptWatcher`'s real socket, then the rest of the `AnswerSocket`
+  fixes (maximumMessageSize, timeout-closes-first, notSignedIn sentence).
+- Next steps: implement `PromptRules` (prompt-dict -> `HuddleRequest`, `merging`), then
+  `PromptWatcher` (one socket, attach/detach, reconnect backoff), then the `AnswerSocket` fixes,
+  then `docs/design/answer-path.md`.
+- Blockers: none.
+
 ## 2026-12-25 15:35 — PM (Johnny5), after merging the nine lanes
 - What changed: run 20261225-144714-21a1 merged and pushed (`e8ca56f`). Its harness test gate stayed red only because `build` cannot run on Linux; the Mac build of the same commit is green (run 51805901085). Now pinned for the next run: `HuddleAgent.session_id`, stubs `PromptRules`/`PromptWatcher`, `SessionController.refreshedAccessToken()`, `FeedClient(refreshedTokenProvider:)`.
 - Current state: the demo team works. Live mode does not yet: answers use the unwired `AnswerSocket()`, the demo switch in Settings writes a key nobody reads, prompts never reach the app, and the feed's redaction misses JSON-style secrets. The feed plugin is NOT installed on the VPS and must not be until that is fixed.
