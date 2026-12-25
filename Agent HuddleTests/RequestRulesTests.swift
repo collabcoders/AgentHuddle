@@ -122,13 +122,13 @@ final class RequestRulesTests: XCTestCase {
 
     func testPermissionKeyHintsOmitKeysForAbsentButtons() {
         let both = permissionRequest(choices: ["once", "deny"], hasJobs: false)
-        XCTAssertEqual(RequestRules.permissionKeyHints(both, queueCount: 1), ["↩ Allow", "D Deny", "Esc Close"])
+        XCTAssertEqual(RequestRules.permissionKeyHints(both, queueCount: 1, allowBlocked: false), ["↩ Allow", "D Deny", "Esc Close"])
 
         let denyOnlyJobs = permissionRequest(choices: ["deny"], hasJobs: true)
-        XCTAssertEqual(RequestRules.permissionKeyHints(denyOnlyJobs, queueCount: 3), ["D Deny", "← → Switch", "Esc Close"])
+        XCTAssertEqual(RequestRules.permissionKeyHints(denyOnlyJobs, queueCount: 3, allowBlocked: false), ["D Deny", "← → Switch", "Esc Close"])
 
         let neither = permissionRequest(choices: [], hasJobs: true)
-        XCTAssertEqual(RequestRules.permissionKeyHints(neither, queueCount: 1), ["Esc Close"])
+        XCTAssertEqual(RequestRules.permissionKeyHints(neither, queueCount: 1, allowBlocked: false), ["Esc Close"])
     }
 
     func testQuestionKeyHintsOmitPickHintWithNoOptions() {
@@ -144,5 +144,44 @@ final class RequestRulesTests: XCTestCase {
         XCTAssertTrue(RequestRules.commandIsLong(String(repeating: "x", count: 111)))
         XCTAssertTrue(RequestRules.commandIsLong("one\ntwo\nthree\nfour"))
         XCTAssertFalse(RequestRules.commandIsLong("one\ntwo\nthree"))
+    }
+
+    // MARK: - allowBlockedByUnseenCommand / allowBlockedHintText (safety follow-up, PM review)
+    // "a long command is cut after 3 lines while Allow is active and Return approves it, so he
+    // could approve a part he has not seen" — Allow (and the Return key, HuddleStore's job at
+    // the merge) must stay inactive on a long, still-collapsed command until he presses "Show
+    // all"; Deny and "In Slack" are unaffected.
+
+    private func linesText(_ count: Int) -> String {
+        (1...count).map { "line \($0)" }.joined(separator: "\n")
+    }
+
+    func testAllowBlockedByUnseenCommandFalseForAShortCommand() {
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand("docker compose up -d postgres", expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommandTrueForALongCollapsedCommand() {
+        XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(linesText(12), expanded: false))
+    }
+
+    func testAllowBlockedByUnseenCommandFalseOnceExpanded() {
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(linesText(12), expanded: true))
+    }
+
+    func testAllowBlockedByUnseenCommandDefaultCollapsesAtTenLines() {
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(linesText(10), expanded: false), "exactly 10 lines must still fit the new default")
+        XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(linesText(11), expanded: false))
+    }
+
+    func testAllowBlockedHintTextOnlyWhenBlocked() {
+        XCTAssertEqual(RequestRules.allowBlockedHintText(linesText(12), expanded: false), "Show all to Allow")
+        XCTAssertNil(RequestRules.allowBlockedHintText(linesText(12), expanded: true))
+        XCTAssertNil(RequestRules.allowBlockedHintText("short command", expanded: false))
+    }
+
+    func testPermissionKeyHintsOmitsAllowHintWhileBlocked() {
+        let request = permissionRequest(choices: ["once", "deny"], hasJobs: false)
+        XCTAssertEqual(RequestRules.permissionKeyHints(request, queueCount: 1, allowBlocked: false), ["↩ Allow", "D Deny", "Esc Close"])
+        XCTAssertEqual(RequestRules.permissionKeyHints(request, queueCount: 1, allowBlocked: true), ["D Deny", "Esc Close"], "no Return hint while Allow is blocked")
     }
 }

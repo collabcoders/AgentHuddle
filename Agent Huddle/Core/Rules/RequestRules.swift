@@ -76,9 +76,12 @@ public enum RequestRules {
     }
 
     /// Key hints for a permission card: only the keys that actually do something on it.
-    public static func permissionKeyHints(_ request: HuddleRequest, queueCount: Int) -> [String] {
+    /// `allowBlocked` (PM review, follow-up): omit `↩ Allow` while
+    /// `allowBlockedByUnseenCommand` blocks it — Return genuinely does nothing yet, and a key
+    /// hint that implies otherwise would be misleading.
+    public static func permissionKeyHints(_ request: HuddleRequest, queueCount: Int, allowBlocked: Bool) -> [String] {
         var hints: [String] = []
-        if showsAllowButton(request) { hints.append("↩ Allow") }
+        if showsAllowButton(request), !allowBlocked { hints.append("↩ Allow") }
         if showsDenyButton(request) { hints.append("D Deny") }
         if queueCount > 1 { hints.append("← → Switch") }
         hints.append("Esc Close")
@@ -101,5 +104,26 @@ public enum RequestRules {
     /// truncated command always says so with `Show all` right there.
     public static func commandIsLong(_ text: String, collapsedLines: Int = 3, wrapThreshold: Int = 110) -> Bool {
         text.count > wrapThreshold || text.split(separator: "\n", omittingEmptySubsequences: false).count > collapsedLines
+    }
+
+    // MARK: - Allow safety: a long, still-collapsed command (PM review, follow-up)
+
+    /// "a long command is cut after 3 lines while Allow is active and Return approves it, so he
+    /// could approve a part he has not seen" — PM review. While a command is long (past
+    /// `collapsedLines`, now 10 by default — `CommandBlock`'s own default, raised from 3) AND
+    /// still collapsed, Allow must not fire: not the card's own button, and not the Return key
+    /// that fires the same action in `HuddleStore` (wire-owned; this file only exposes the pure
+    /// rule — the exact guard `HuddleStore.allow(_:)` needs is in the round-2 report/board
+    /// contract, since this file cannot edit that one). Deny and "In Slack" are untouched: he
+    /// never needs to have read the whole command to decline it or hand it to Slack.
+    public static func allowBlockedByUnseenCommand(_ text: String, expanded: Bool, collapsedLines: Int = 10, wrapThreshold: Int = 110) -> Bool {
+        !expanded && commandIsLong(text, collapsedLines: collapsedLines, wrapThreshold: wrapThreshold)
+    }
+
+    /// The short hint line a card shows while `allowBlockedByUnseenCommand` is true; nil
+    /// otherwise (the Allow button's own disabled state is the only other signal then).
+    public static func allowBlockedHintText(_ text: String, expanded: Bool, collapsedLines: Int = 10, wrapThreshold: Int = 110) -> String? {
+        allowBlockedByUnseenCommand(text, expanded: expanded, collapsedLines: collapsedLines, wrapThreshold: wrapThreshold)
+            ? "Show all to Allow" : nil
     }
 }

@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 18:10 — look lane, PM follow-up review: Allow-safety pure rule (RED→GREEN)
+- What changed: `Core/Rules/RequestRules.swift` adds `allowBlockedByUnseenCommand(_:expanded:collapsedLines:wrapThreshold:)`
+  and `allowBlockedHintText(...)` (PM review: "a long command is cut after 3 lines while Allow is
+  active and Return approves it, so he could approve a part he has not seen" — Allow must block
+  until "Show all" on a long, still-collapsed command). `permissionKeyHints` gained an
+  `allowBlocked` parameter (no other lane calls it) so the `↩ Allow` hint disappears while
+  blocked. `showsAllowButton`/`showsDenyButton` untouched (board contract). Tests written RED
+  first (confirmed compile failure), then green: `bash Tools/test.sh` 194 passed (was 188, +6).
+- Current state: pure rule done and tested. Not yet wired into `PermissionCard`/`CommandBlock`
+  (view side: lift `expanded` out of `CommandBlock` into `PermissionCard`, disable Allow +
+  show the hint) or the list-row bar/icon-column fixes (items 1/2 of this follow-up).
+- Next steps: wire the view side, bump `CommandBlock`'s default collapsed lines 3→10, add the
+  `rowIconColumnWidth` shared constant + bar trailing padding in `GroupRow`/`TeamScreen`, new
+  snapshot for an 11+ line command, post the `allowBlockedByUnseenCommand` signature + the exact
+  `HuddleStore.allow(_:)` guard as a board contract, run the full verify/CI/visual-check loop.
+- Blockers: none.
+
 ## 2026-12-25 18:05 — look lane, CI green + snapshot-vs-video verification (brief done)
 - What changed: no code this entry — verification only. `harness verify look` (test gate green,
   188 tests; `build`/`server` not runnable on this Linux host, documented known failure).
