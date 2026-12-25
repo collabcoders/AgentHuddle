@@ -56,30 +56,28 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// A permission or question prompt waiting on Johnny: posts the agent's title and what it
-    /// needs (`AttentionRules.notificationBody` — at most 80 characters of a command, never the
-    /// full thing). No Allow/Deny action on the notification in v1: he has to open the app and
-    /// see the whole command before acting, so no `UNNotificationCategory` is registered.
+    /// needs (`AttentionRules.notificationBody` — at most 80 characters of a command/question,
+    /// never the full thing). No Allow/Deny action on the notification in v1: he has to open the
+    /// app and see the whole command before acting, so no `UNNotificationCategory` is registered.
     func notify(_ request: HuddleRequest) {
         guard let center = centerProvider() else { return }
-        requestPermissionIfNeeded(center)
         let content = UNMutableNotificationContent()
         content.title = store.agent(request.agentId)?.title ?? "Agent Huddle"
         content.body = AttentionRules.notificationBody(for: request)
         content.userInfo = ["agentId": request.agentId]
-        center.add(UNNotificationRequest(identifier: request.id, content: content, trigger: nil), withCompletionHandler: nil)
+        post(UNNotificationRequest(identifier: request.id, content: content, trigger: nil), on: center)
         deliveredIds.insert(request.id)
     }
 
     /// The "an agent finished" notification (D11).
     func notifyFinished(_ agent: HuddleAgent) {
         guard let center = centerProvider() else { return }
-        requestPermissionIfNeeded(center)
         let content = UNMutableNotificationContent()
         content.title = agent.title
         content.body = "Finished"
         content.userInfo = ["agentId": agent.id]
         let identifier = "finished-\(agent.id)-\(agent.updatedAt)"
-        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil), withCompletionHandler: nil)
+        post(UNNotificationRequest(identifier: identifier, content: content, trigger: nil), on: center)
     }
 
     /// Withdraws notifications whose request is gone (answered elsewhere, e.g. in Slack). Called
@@ -95,10 +93,24 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         deliveredIds.subtract(gone)
     }
 
-    private func requestPermissionIfNeeded(_ center: NotificationCentering) {
-        guard !askedPermission else { return }
+    /// Item 7: the FIRST notification was posted immediately after calling
+    /// `requestAuthorization`, racing its async completion — `center.add` almost always lost
+    /// that race (the grant hadn't arrived yet) and the notification was silently dropped. Now
+    /// the very first `post` waits for the authorization completion before adding anything;
+    /// every later call already knows the answer (`askedPermission` is true by then) and posts
+    /// straight away, same as before.
+    private func post(_ notificationRequest: UNNotificationRequest, on center: NotificationCentering) {
+        guard !askedPermission else {
+            center.add(notificationRequest, withCompletionHandler: nil)
+            return
+        }
         askedPermission = true
-        center.requestAuthorization(options: [.alert]) { _, _ in }
+        center.requestAuthorization(options: [.alert]) { [weak self] _, _ in
+            Task { @MainActor in
+                guard self != nil else { return }
+                center.add(notificationRequest, withCompletionHandler: nil)
+            }
+        }
     }
 
     /// Clicking a notification opens that agent — the only action available (no Allow button).

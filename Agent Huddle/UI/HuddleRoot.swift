@@ -6,12 +6,18 @@ import SwiftUI
 struct HuddleRoot: View {
     @EnvironmentObject var store: HuddleStore
     @State private var contentHeight: CGFloat = 200
+    /// Item 9: whether the scroll view's own content is currently scrolled all the way to its
+    /// bottom — the fade below must never show once there, even though the content is still
+    /// taller than the viewport (that only tells us there WAS more to scroll, not that there
+    /// still is right now).
+    @State private var isScrolledToBottom = false
     var solidBackground = false
 
     var body: some View {
         VStack(spacing: 0) {
             header
             linkLine
+            promptProblemLine
             scroll { content }
         }
         .frame(width: 340)
@@ -62,6 +68,26 @@ struct HuddleRoot: View {
         }
     }
 
+    /// Item 2: one plain sentence while prompts can't be read right now (D12) — never hides the
+    /// list the way the link line's `.signedOut`/`.failed` states do; the feed below keeps
+    /// rendering whatever it last had. Hidden on Settings for the same reason the link line is.
+    @ViewBuilder
+    private var promptProblemLine: some View {
+        if store.route != .settings, let message = store.promptProblem {
+            HStack(spacing: 8) {
+                Text(message)
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.red.opacity(0.85))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.huddleInset)
+        }
+    }
+
     @ViewBuilder
     private var header: some View {
         switch store.route {
@@ -106,14 +132,27 @@ struct HuddleRoot: View {
                 .background(GeometryReader { geo in
                     Color.clear.preference(key: HeightKey.self, value: geo.size.height)
                 })
+                // Item 9: the content's own bottom edge, measured in the SCROLL VIEW's
+                // coordinate space — this moves up as Johnny scrolls down, so comparing it
+                // against the viewport height tells us whether we're actually at the bottom
+                // right now, not just whether the content was ever taller than the viewport.
+                .background(GeometryReader { geo in
+                    Color.clear.preference(key: ScrollBottomKey.self, value: geo.frame(in: .named("huddleScroll")).maxY)
+                })
         }
+        .coordinateSpace(name: "huddleScroll")
         .scrollIndicators(.never)
         .frame(height: min(contentHeight, 520))
         .onPreferenceChange(HeightKey.self) { contentHeight = $0 }
-        // Defect 17: the old panel just cut the last row off mid-text with no hint that there was
-        // more below. A short bottom fade (never intercepting scroll/click events) hints it.
+        .onPreferenceChange(ScrollBottomKey.self) { bottomEdge in
+            isScrolledToBottom = bottomEdge <= min(contentHeight, 520) + 1
+        }
+        // Defect 17/item 9: the old panel just cut the last row off mid-text with no hint that
+        // there was more below, and once fixed with a fade, that fade kept showing even once
+        // Johnny had scrolled all the way down (it only ever checked total content height, never
+        // actual scroll position) — show it only while there is still more below right now.
         .overlay(alignment: .bottom) {
-            if OverflowRules.showsFade(contentHeight: contentHeight, maxHeight: 520) {
+            if OverflowRules.showsFade(contentHeight: contentHeight, maxHeight: 520) && !isScrolledToBottom {
                 LinearGradient(
                     colors: [Color.huddleBackground.opacity(0), Color.huddleBackground.opacity(0.9)],
                     startPoint: .top, endPoint: .bottom
@@ -128,6 +167,14 @@ struct HuddleRoot: View {
 private struct HeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+/// Item 9: the content's bottom-edge Y in the scroll view's own coordinate space; only the
+/// latest measurement matters (unlike `HeightKey`, never a max — the whole point is tracking
+/// where the bottom edge is RIGHT NOW as Johnny scrolls).
+private struct ScrollBottomKey: PreferenceKey {
+    static var defaultValue: CGFloat = .greatestFiniteMagnitude
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Sound / compact / settings / close icons shown in every header. Shared and PM-owned.

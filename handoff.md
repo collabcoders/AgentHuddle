@@ -11,6 +11,48 @@
 
 ## Log
 
+## 2026-12-25 15:40 — wire lane — step 2: real services, prompts wiring, remaining defects (1,2,4,5,6,7,9)
+- What changed (`briefs/r2-wire-full.md`): `App/AgentHuddleApp.swift`'s `buildServices()` now
+  returns `(FeedSource?, RequestResponder?, PromptWatching?)` and builds the REAL
+  `AnswerSocket(baseURL:tokenProvider:)` (item 1 — was the never-sending no-arg stub),
+  `FeedClient(refreshedTokenProvider: sessionController.refreshedAccessToken, tokenProvider:
+  sessionController.validAccessToken)`, and one `PromptWatcher(baseURL:tokenProvider:)` per
+  connection (item 2). `App/HuddleStore.swift`: new `PromptWatching` protocol +
+  `extension PromptWatcher: PromptWatching {}` (a structural seam onto the prompts lane's frozen
+  concrete class, same trick as `SessionControllerError: SignedOutError`, so a fake can stand in
+  for tests without touching that lane's file); `configure`/`init` take a `promptWatcher` param;
+  `attachPromptWatcher` stops the old one and wires `onChange` (re-merges `PromptRules.merging`
+  over the CURRENTLY DISPLAYED feed through the same `applyMergedFeed` pipeline a poll uses, so a
+  prompt shows at once and — because the next poll's merge diffs against that same already-merged
+  `feed` — never fires `onNewRequest` twice) and `onProblem` (new `@Published promptProblem`,
+  item 2's one visible line that never hides the list). `applyNewFeed`/`applyMergedFeed` split:
+  the poll path merges prompts BEFORE `FeedDiff` and calls `promptWatcher.watch(sessionIds:
+  PromptRules.sessionIds(in:))` after every feed (item 2); the shared tail (defect-4 filtering,
+  diff, per-item callbacks) now also fires a new `onPollEvents(newRequestCount:finishedAgentCount:)`
+  exactly once per call (item 6 — a sound decision must happen once per poll, not once per event).
+  `poll()`'s catch now calls `LinkStateErrorRules.isSignedOut` (step 1's new pure function,
+  item 3) and skips the `.signedOut` overwrite while `linkState == .connecting` (item 4: a poll
+  racing a sign-in attempt must not stomp `.connecting`). `respond`'s `.alreadyResolved` branch
+  now calls a new `applyAlreadyAnsweredOutcome` — shown 2s then removed like a sent answer, its id
+  remembered the same way (item 5: it used to sit on the card forever, uncleared).
+  `App/Shell/Notifier.swift`: first notification waited for the real `requestAuthorization`
+  grant before posting (step 1 shipped the 80-char/ellipsis half of item 7; this is the race
+  half). `UI/HuddleRoot.swift`: removed the per-event `Sound.playAttention()` calls from
+  `AppDelegate.showAttention`/`handleFinished`, replaced with one `store.onPollEvents` closure
+  using `AttentionRules.soundToPlay` + `Sound.playAttention()`/`playFinished()` (item 6 — a
+  finished agent used to incorrectly replay the "needs you" sound via `handleFinished`, never
+  `playFinished()`); added `promptProblemLine` (item 2's visible line) and scroll-position-aware
+  fade (`ScrollBottomKey` preference, item 9 — the fade used to show even once Johnny had
+  scrolled all the way to the bottom, since it only ever checked total content height).
+- Current state: `bash Tools/test.sh` 189/189 (unchanged this commit — these are App/UI files,
+  Mac-only, not part of the Linux `HuddleCore` package; `swiftc -parse` clean on all four touched
+  files: `HuddleStore.swift`, `AgentHuddleApp.swift`, `HuddleRoot.swift`, `Notifier.swift`).
+  `bash Tools/test-server.sh` unaffected (3/3, not re-run this commit — no server file touched).
+  Item 10 (Mac-only `HuddleStore` tests with fakes) is next, then CI.
+- Next steps: add Mac-only `HuddleStoreTests` (fakes for `FeedSource`/`RequestResponder`/
+  `PromptWatching`) to `StoreRulesTests.swift`, re-run Linux gates, push, dispatch Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 15:33 — wire lane — step 1: AllowDenyRules/LinkStateErrorRules/notification truncation
 - What changed (items 3, 7, 8 of `briefs/r2-wire-full.md`): `Core/Store/AnswerOutcome.swift`'s
   `AllowDenyRules.canAllow`/`canDeny` now delegate to `RequestRules.showsAllowButton`/

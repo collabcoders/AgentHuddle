@@ -16,6 +16,20 @@ enum HuddleRoute: Equatable {
 /// persistence, back navigation, request queueing, free text, list/team-level keys, stable
 /// per-agent colours, and an injected jump opener — all delegating to the pure `Core/Store/*`
 /// helpers so the decisions are unit-tested without AppKit/SwiftUI.
+/// Structural seam onto the prompts lane's concrete `PromptWatcher` (final class, `App/Answer/
+/// PromptWatcher.swift`, frozen contract — board 15:23:18) so `HuddleStore` can be tested with a
+/// fake instead of a real socket (wire item 10), the same way `SessionControllerError:
+/// SignedOutError` lets `AgentHuddleApp.swift` bridge another lane's type without editing that
+/// lane's own file.
+protocol PromptWatching: AnyObject {
+    var onChange: ([String: [HuddleRequest]]) -> Void { get set }
+    var onProblem: (String?) -> Void { get set }
+    func watch(sessionIds: Set<String>)
+    func stop()
+}
+
+extension PromptWatcher: PromptWatching {}
+
 @MainActor
 final class HuddleStore: ObservableObject {
     @Published var feed: HuddleFeed
@@ -31,6 +45,10 @@ final class HuddleStore: ObservableObject {
     @Published var otherAnswers: [String: String] = [:]
     /// requestId -> visible answer-in-flight state (B.3): `sending`/`sent`/`alreadyAnswered`/`failed`.
     @Published var answerOutcomes: [String: AnswerOutcome] = [:]
+    /// One plain sentence while prompts can't be read right now (item 2/D12); nil once they can
+    /// again. Shown alongside the feed, never in place of it — a prompt problem never hides the
+    /// list the way a `.signedOut`/`.failed` link state does.
+    @Published var promptProblem: String?
     @Published private var focusedRequestIds: [String: String] = [:]
     private var colorIndex: [String: Int] = [:]
 
@@ -40,6 +58,12 @@ final class HuddleStore: ObservableObject {
     var onNewRequest: (HuddleRequest) -> Void = { _ in }
     /// Called once per agent that went `.working` -> `.done`/`.failed` (B.2).
     var onFinished: (HuddleAgent) -> Void = { _ in }
+    /// Called once per poll (never once per event, item 6) with that poll's own new-request and
+    /// finished-agent counts — even when both are 0. The app delegate is the only thing that
+    /// should ever decide a sound from these counts (`AttentionRules.soundToPlay`); `onNewRequest`/
+    /// `onFinished` above are for per-item UI effects (opening the panel, a notification), never
+    /// sound, so several items in one poll never play more than one sound.
+    var onPollEvents: (_ newRequestCount: Int, _ finishedAgentCount: Int) -> Void = { _, _ in }
     /// Set by the app delegate from its `SessionController` (item C's seam); `UI/Settings`
     /// calls these, never `Core/Auth`/`App/Auth` directly.
     var signInAction: () async -> Void = {}
@@ -53,6 +77,13 @@ final class HuddleStore: ObservableObject {
     private let settings: AppSettings
     private var feedSource: FeedSource?
     private var responder: RequestResponder?
+    /// One watcher per connection (item 2): reads open prompts straight from the gateway for the
+    /// feed's own Slack sessions. Nil in demo mode / signed out, same as `feedSource`/`responder`.
+    private var promptWatcher: PromptWatching?
+    /// The complete "session id -> its open prompts" picture `promptWatcher.onChange` last gave,
+    /// laid over every feed (`PromptRules.merging`) so a prompt keeps showing across polls
+    /// without waiting for the watcher to fire again.
+    private var lastPrompts: [String: [HuddleRequest]] = [:]
     private let jumpOpener: (URL) -> Void
     private let now: () -> Double
     private var panelOpen = false
@@ -70,6 +101,7 @@ final class HuddleStore: ObservableObject {
         settings: AppSettings = AppSettings(),
         feedSource: FeedSource? = nil,
         responder: RequestResponder? = nil,
+        promptWatcher: PromptWatching? = nil,
         jumpOpener: @escaping (URL) -> Void = { _ in },
         now: @escaping () -> Double = { Date().timeIntervalSince1970 }
     ) {
@@ -84,6 +116,7 @@ final class HuddleStore: ObservableObject {
         feed = HuddleFeed(version: 1, generatedAt: now(), groups: [])
         linkState = .connecting
         resetFeedForCurrentConnection()
+        attachPromptWatcher(promptWatcher)
     }
 
     /// Item A/item 8's demo-vs-real decision, shared by `init` and `configure` so saving a URL
@@ -134,7 +167,10 @@ final class HuddleStore: ObservableObject {
     /// signing in/out needed an app restart to take effect. The app delegate calls this (via
     /// `connectionChanged`) with freshly-built services; swaps them into THIS store (never a new
     /// one — `HuddleRoot`'s `@EnvironmentObject` would go stale) and resets per-connection state.
-    func configure(feedSource: FeedSource?, responder: RequestResponder?) {
+    /// Item 2: also stops the previous prompt watcher and attaches the new one (nil in demo mode
+    /// or signed out, same as `feedSource`/`responder`) here, the one place every connection
+    /// change passes through.
+    func configure(feedSource: FeedSource?, responder: RequestResponder?, promptWatcher: PromptWatching?) {
         stop()
         self.feedSource = feedSource
         self.responder = responder
@@ -144,8 +180,32 @@ final class HuddleStore: ObservableObject {
         otherAnswers = [:]
         answerOutcomes = [:]
         focusedRequestIds = [:]
+        lastPrompts = [:]
+        promptProblem = nil
         resetFeedForCurrentConnection()
+        attachPromptWatcher(promptWatcher)
         if feedSource != nil { start() }
+    }
+
+    /// Stops whatever watcher was running before (a no-op the first time, `init`, or when there
+    /// was none) and wires the new one's callbacks. Item 2: `onChange` re-merges its complete
+    /// "session id -> open prompts" picture over the CURRENTLY DISPLAYED feed (not a fresh server
+    /// poll) through the same `applyMergedFeed` pipeline a poll uses, so a prompt shows the
+    /// instant it arrives — and, because that pipeline diffs against `feed` (which already
+    /// reflects the last merge, from either this callback or the last poll), the very next poll
+    /// merging the same `lastPrompts` again can never re-fire `onNewRequest` for it.
+    private func attachPromptWatcher(_ watcher: PromptWatching?) {
+        promptWatcher?.stop()
+        promptWatcher = watcher
+        guard let watcher else { return }
+        watcher.onChange = { [weak self] prompts in
+            guard let self else { return }
+            self.lastPrompts = prompts
+            self.applyMergedFeed(PromptRules.merging(self.feed, prompts: prompts))
+        }
+        watcher.onProblem = { [weak self] message in
+            self?.promptProblem = message
+        }
     }
 
     private func scheduleNextPoll() {
@@ -192,12 +252,16 @@ final class HuddleStore: ObservableObject {
                 if Task.isCancelled { return }
                 await MainActor.run {
                     self.pollTask = nil
-                    // Defect 6: a "not signed in" error (feed lane's own case, or
-                    // `SessionControllerError.notSignedIn` via the app delegate's conformance)
-                    // means `.signedOut`, never `.failed`; every other error shows
-                    // `error.localizedDescription`, never `String(describing:)` (a raw enum name).
-                    if error is SignedOutError {
-                        self.linkState = .signedOut
+                    // Defect 6/item 3: "not signed in" (either lane's own error type, via
+                    // `LinkStateErrorRules.isSignedOut`) means `.signedOut`, never `.failed`;
+                    // every other error shows `error.localizedDescription`, never
+                    // `String(describing:)` (a raw enum name).
+                    if LinkStateErrorRules.isSignedOut(error) {
+                        // Item 4: a poll racing a sign-in attempt (no session yet, e.g. the
+                        // panel open while Johnny is mid-authorize) must never stomp `.connecting`
+                        // back to `.signedOut` — `SessionController.onStateChange` is the sole
+                        // authority over that state while sign-in is actually in flight.
+                        if self.linkState != .connecting { self.linkState = .signedOut }
                     } else {
                         self.linkState = .failed(message: error.localizedDescription)
                     }
@@ -206,19 +270,35 @@ final class HuddleStore: ObservableObject {
         }
     }
 
+    /// A server poll's own feed: merges in the last prompts picture (item 2) before ever
+    /// diffing, so a prompt the watcher already found keeps showing without waiting on the
+    /// gateway's (non-existent) copy of it, then tells the watcher which sessions to keep
+    /// watching — the feed is the only place that knows the current PM roster.
     private func applyNewFeed(_ rawFeed: HuddleFeed) {
+        linkState = .live
+        let merged = PromptRules.merging(rawFeed, prompts: lastPrompts)
+        applyMergedFeed(merged)
+        promptWatcher?.watch(sessionIds: PromptRules.sessionIds(in: merged))
+    }
+
+    /// The shared tail of both a server poll and a live prompt push (item 2): defect-4 filtering,
+    /// `FeedDiff` against whatever is CURRENTLY displayed, then the per-item callbacks and the
+    /// once-per-call `onPollEvents` (item 6) — called exactly once whether triggered by a poll or
+    /// by `promptWatcher.onChange`, so a request surfaced early by a prompt push is never also
+    /// re-announced (sound, popover, notification) by the next ordinary poll.
+    private func applyMergedFeed(_ mergedFeed: HuddleFeed) {
         // Defect 4: forget ids the feed no longer lists, then hide any it still (stale-ly) does
         // before diffing — otherwise a request Johnny just answered can reappear as "new".
-        answeredRequestIds = AnsweredRequestFilter.pruning(answeredRequestIds, stillListedIn: rawFeed)
-        let newFeed = AnsweredRequestFilter.removingAnswered(rawFeed, answeredIds: answeredRequestIds)
+        answeredRequestIds = AnsweredRequestFilter.pruning(answeredRequestIds, stillListedIn: mergedFeed)
+        let newFeed = AnsweredRequestFilter.removingAnswered(mergedFeed, answeredIds: answeredRequestIds)
         let diff = FeedDiff.diff(old: feed, new: newFeed)
         feed = newFeed
-        linkState = .live
         assignColors()
         for request in diff.newRequests { onNewRequest(request) }
         for agentId in diff.finishedAgentIds {
             if let agent = agent(agentId) { onFinished(agent) }
         }
+        onPollEvents(diff.newRequests.count, diff.finishedAgentIds.count)
     }
 
     // MARK: - Derived state
@@ -413,7 +493,7 @@ final class HuddleStore: ObservableObject {
                 await MainActor.run {
                     switch receipt {
                     case .resolved: self.applyAnsweredOutcome(request, answer: answer)
-                    case .alreadyResolved: self.answerOutcomes[request.id] = .alreadyAnswered
+                    case .alreadyResolved: self.applyAlreadyAnsweredOutcome(request)
                     }
                 }
             } catch {
@@ -429,9 +509,27 @@ final class HuddleStore: ObservableObject {
         removeRequestFromFeed(request)
         picks[request.id] = nil
         otherAnswers[request.id] = nil
+        clearOutcomeAfterTwoSeconds(request.id)
+    }
+
+    /// Item 5: `.alreadyResolved` (someone else — Slack, another client — answered it first) used
+    /// to leave `.alreadyAnswered` on the card forever; nothing ever cleared it or removed the
+    /// card, so it sat there after the request was already gone everywhere else. Now it behaves
+    /// exactly like a card Johnny himself just sent: shown for 2s, then removed like a sent one,
+    /// and its id is remembered the same way so a lagging poll can't bring it back as "new".
+    private func applyAlreadyAnsweredOutcome(_ request: HuddleRequest) {
+        answerOutcomes[request.id] = .alreadyAnswered
+        answeredRequestIds.insert(request.id)
+        removeRequestFromFeed(request)
+        picks[request.id] = nil
+        otherAnswers[request.id] = nil
+        clearOutcomeAfterTwoSeconds(request.id)
+    }
+
+    private func clearOutcomeAfterTwoSeconds(_ requestId: String) {
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            await MainActor.run { self?.answerOutcomes[request.id] = nil }
+            await MainActor.run { self?.answerOutcomes[requestId] = nil }
         }
     }
 
