@@ -247,6 +247,10 @@ final class FakePromptConnection: PromptConnection, @unchecked Sendable {
         case refused(reason: String = "invalid_params")
         /// Never replies: `session.resume` was sent but nothing answers it — the resume timeout.
         case never
+        /// Round-4 item 2: the `send()` call for this session's resume THROWS outright (the frame
+        /// never reaches the server) — distinct from `.refused` (a real reply came back) and
+        /// `.never` (sent fine, no reply ever arrives).
+        case sendFails
     }
 
     enum PingBehavior {
@@ -282,23 +286,32 @@ final class FakePromptConnection: PromptConnection, @unchecked Sendable {
     }
 
     func send(_ frame: [String: Any]) async throws {
+        var shouldFail = false
         lock.lock()
-        defer { lock.unlock() }
-        sentFrames.append(frame)
-        guard frame["method"] as? String == "session.resume", let id = frame["id"] as? Int,
-              let params = frame["params"] as? [String: Any], let sessionId = params["session_id"] as? String,
-              let behavior = resumeBehaviors[sessionId] else { return }
-        switch behavior {
-        case .ok(let liveSessionId, let subscriptionId, let prompts):
-            pendingItems.append(.frame([
-                "jsonrpc": "2.0", "id": id,
-                "result": ["session_id": liveSessionId ?? sessionId, "subscription_id": subscriptionId, "prompts": prompts],
-            ]))
-        case .refused(let reason):
-            pendingItems.append(.frame(["jsonrpc": "2.0", "id": id, "error": ["code": -1, "message": reason]]))
-        case .never:
-            break
+        if frame["method"] as? String == "session.resume",
+           let params = frame["params"] as? [String: Any], let sessionId = params["session_id"] as? String,
+           case .sendFails? = resumeBehaviors[sessionId] {
+            shouldFail = true
+        } else {
+            sentFrames.append(frame)
+            if frame["method"] as? String == "session.resume", let id = frame["id"] as? Int,
+               let params = frame["params"] as? [String: Any], let sessionId = params["session_id"] as? String,
+               let behavior = resumeBehaviors[sessionId] {
+                switch behavior {
+                case .ok(let liveSessionId, let subscriptionId, let prompts):
+                    pendingItems.append(.frame([
+                        "jsonrpc": "2.0", "id": id,
+                        "result": ["session_id": liveSessionId ?? sessionId, "subscription_id": subscriptionId, "prompts": prompts],
+                    ]))
+                case .refused(let reason):
+                    pendingItems.append(.frame(["jsonrpc": "2.0", "id": id, "error": ["code": -1, "message": reason]]))
+                case .never, .sendFails:
+                    break
+                }
+            }
         }
+        lock.unlock()
+        if shouldFail { throw URLError(.networkConnectionLost) }
     }
 
     func receive() async throws -> [String: Any] {
@@ -322,6 +335,12 @@ final class FakePromptConnection: PromptConnection, @unchecked Sendable {
     }
 
     func ping() async throws {
+        lock.lock(); let isDropped = dropped; lock.unlock()
+        // Round-4 item 1 test support: once a connection has been dropped (`simulateServerDrop`),
+        // ANY subsequent ping also fails — reproducing "the ping on the dead connection fails"
+        // regardless of the configured `pingBehavior`, the same way a real dead socket would
+        // fail every operation, not just `receive()`.
+        if isDropped { throw URLError(.networkConnectionLost) }
         switch pingBehavior {
         case .succeeds: return
         case .fails: throw URLError(.networkConnectionLost)

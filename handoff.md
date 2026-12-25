@@ -11,6 +11,19 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 step 2: test fakes for items 1, 2, 6
+- What changed: `Agent HuddleTests/PromptTests.swift` — `FakePromptConnection.ResumeBehavior`
+  gained `.sendFails` (the `send()` call for a session's resume THROWS outright, distinct from
+  `.refused`'s real error reply and `.never`'s silent timeout — round-4 item 2's three-way
+  distinction needs all three). `ping()` now also fails once the connection has been
+  `simulateServerDrop()`-ped, regardless of the configured `PingBehavior` — reproduces "the ping on
+  the dead connection fails" for round-4 item 1's double-handling test. Test bodies for items 1-6
+  not written yet (next step).
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: write the item 1-6 test bodies, then `test.sh`, `docs/design/answer-path.md`,
+  `harness verify prompts`, Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 4 step 1: PromptWatcher fixes for all 6 items (impl)
 - What changed: `App/Answer/PromptWatcher.swift` — PM review `r4-prompts.md`, implementation only
   (tests next step):
