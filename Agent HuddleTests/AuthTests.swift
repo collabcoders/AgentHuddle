@@ -726,6 +726,107 @@ final class SessionControllerTests: XCTestCase {
         newListener.release()
         _ = await secondTask.value
     }
+
+    // MARK: - Round-3 item 1: a refresh racing signOut()/a newer sign-in must act on the
+    // session it started with, never a newer (or already-cleared) one.
+
+    func testOldRefreshSucceedingAfterSignOutDoesNotSignBackIn() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5)) // near expiry — validAccessToken() refreshes
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        let newTokens = StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        )
+        transport.refreshResult = .success(newTokens)
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        controller.onStateChange = { states.append($0) }
+
+        let refreshTask = Task { try? await controller.validAccessToken() } // hangs in transport.refresh
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        controller.signOut()
+        XCTAssertNil(store.saved)
+        XCTAssertEqual(states.last, .signedOut)
+
+        // The held-open refresh's network call now "completes" regardless (cancellation is
+        // cooperative/best-effort — it can't un-send an HTTP request already past a certain
+        // point) — it started with the OLD (now-cleared) session, so it must save nothing,
+        // report nothing, and revoke the new tokens it got back instead of leaving them live on
+        // the server with nothing local to show for them.
+        transport.releaseRefresh()
+        _ = await refreshTask.value
+        XCTAssertNil(store.saved) // still nothing saved — did NOT sign back in
+        XCTAssertEqual(states.last, .signedOut) // unchanged — never reported `.live`
+        XCTAssertEqual(transport.logoutCalls.count, 1)
+        XCTAssertEqual(transport.logoutCalls.last?.session.accessToken, "at-2")
+    }
+
+    func testOldRefreshEndingInSessionExpiredDoesNotClearANewerSession() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5, refreshToken: "rt-old")) // near expiry
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        transport.refreshResult = .failure(SessionTransportError.sessionExpired)
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        controller.onStateChange = { states.append($0) }
+
+        let refreshTask = Task { try? await controller.validAccessToken() } // hangs in transport.refresh
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        // A newer sign-in/refresh completes while the old one is still held open (simulated
+        // directly — `testStaleAttemptSucceedingLateDoesNotOverrideANewerLiveOne` already covers
+        // the `signIn()` side of this same race).
+        let newerSession = StoredSession(
+            accessToken: "at-new", refreshToken: "rt-new", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        )
+        store.save(newerSession)
+        states = []
+
+        // The OLD refresh now ends in `sessionExpired` — it must NOT clear the newer session a
+        // sign-in/refresh just saved, and must not report anything over whatever that newer one
+        // already decided.
+        transport.releaseRefresh()
+        _ = await refreshTask.value
+        XCTAssertEqual(store.saved, newerSession) // untouched
+        XCTAssertTrue(states.isEmpty) // no `.signedOut` reported over the newer session
+    }
+
+    func testOrphanedRefreshTokensAreRevokedAgainstTheServerThatIssuedThem() async throws {
+        // The refresh is sent to the OLD dashboard URL; `settings.dashboardURL` then changes
+        // (Johnny typing a new one, or item 2's own flow) before the held-open call resumes —
+        // the best-effort revoke must still target the server that actually issued these tokens,
+        // never whatever `settings.dashboardURL` reads by the time it fires.
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5))
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://old-dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+
+        let refreshTask = Task { try? await controller.validAccessToken() } // sent to old-dash.example
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        controller.signOut()
+        settings.dashboardURL = "https://new-dash.example"
+
+        transport.releaseRefresh()
+        _ = await refreshTask.value
+        XCTAssertEqual(transport.logoutCalls.last?.baseURL.host, "old-dash.example")
+    }
 }
 
 /// `XCTAssertThrowsError` has no `async` overload pre-Xcode 16; this keeps the suite portable.

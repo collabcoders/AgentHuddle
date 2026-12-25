@@ -11,6 +11,26 @@
 
 ## Log
 
+## 2026-12-25 20:15 — auth lane (round 3): item 1 tests added, passing for the right reason
+- What changed: added the two tests `r3-auth.md` item 1 named plus a third verifying the PM's
+  specific follow-up check ("the revoke goes to the server that issued the tokens"):
+  `testOldRefreshSucceedingAfterSignOutDoesNotSignBackIn`,
+  `testOldRefreshEndingInSessionExpiredDoesNotClearANewerSession`,
+  `testOrphanedRefreshTokensAreRevokedAgainstTheServerThatIssuedThem`. `FakeSessionTransport`'s
+  `holdRefreshUntilReleased` (committed earlier, pre-budget-stop) uses a plain
+  `withCheckedContinuation`, deliberately NOT `Task.sleep`-based — `SessionController.signOut()`
+  cancelling `refreshTask` must NOT interrupt the hold, since the real-world race is "the network
+  call already completed/is completing regardless of Swift Task cancellation" (cancellation is
+  cooperative; it can't un-send an HTTP request already past a certain point). The third test
+  confirms the orphan-revoke's `baseURL` is the one captured BEFORE the `await transport.refresh`
+  call (the server that ACTUALLY issued the orphaned tokens), not `settings.dashboardURL`
+  re-read later (which may have changed, e.g. to a new URL Johnny just typed) — this was already
+  correct in the committed code (the capture point), this test just proves it.
+- Current state: Linux `swiftc -parse` passes; `bash Tools/test.sh` → 194 passed, 0 failed
+  (unchanged — none of this touches Linux-visible code).
+- Next steps: `r3-auth.md` items 2-7.
+- Blockers: none.
+
 ## 2026-12-25 20:08 — PM (Johnny5), saving lane auth after the daily budget stop
 - What changed: work in progress committed as found, UNVERIFIED: r3-auth item 1 only (refresh that ends after a sign-out): SessionController guard plus a held-refresh fake; its two tests are NOT written yet, items 2-7 not started.
 - Current state: not mergeable.
