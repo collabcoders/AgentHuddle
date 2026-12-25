@@ -11,6 +11,27 @@
 
 ## Log
 
+## 2026-12-25 17:48 — look lane, round-2 brief items 1/5/6/7/9 + tests
+- What changed: `App/SnapshotRunner.swift` adds the `permission-sent` snapshot (frame 9: mutates
+  the store between the two existing layout passes so `onChange(initial:true)`'s fix is actually
+  exercised, not just assumed). `Core/Demo/DemoTeam.swift`: Polish · Watch Videos' checklist is
+  now frame 7's six steps verbatim (was five, mismatched) and its terminal command now agrees
+  with the running step (`01-hook.mp4`, was `03-huddle.mp4`); the permission demo moved to Idea
+  Scout (frame 8) with a command that fits it; the question demo uses the video's verbatim HOOK
+  text; the four video-row PM ids are tuned so avatars land on blue/pink/orange/purple; PM title
+  is `"PM"` (was the project title, duplicating the team header). `Agent HuddleTests/DemoTeamTests.swift`
+  updated/added 7 tests for all of the above (5 net new). `bash Tools/test.sh`: 188 passed, 0
+  failed (183 baseline + 5 new).
+- Current state: round-2 look brief items 1-9, 11 addressed in code (items 2/3/4/8 landed in the
+  prior `a2ab3aa` commit: GroupRow/TeamScreen row layout + icon stacking, Components.swift
+  ProgressRow restack (checked against frame 6 again — matches: label line above a full-width
+  bar), PillButton/KeyHints contrast). Not yet run: `harness verify look`, Mac CI, or the
+  snapshot-vs-video visual compare.
+- Next steps: run `harness verify look`, push for Mac CI, download the fresh PNG snapshots and
+  compare each against its video frame with vision_analyze, fix whatever still differs, then
+  `swarm post … done`.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane look after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: Components, GroupRow, TeamScreen, QuestionCard edited, untested; DemoTeam and SnapshotRunner not started.
 - Current state: not mergeable.

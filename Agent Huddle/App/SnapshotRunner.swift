@@ -11,10 +11,11 @@ import SwiftUI
 /// the `Task` below.
 @MainActor
 enum SnapshotRunner {
-    /// Round-2 item F.2: four screens added to the original nine.
+    /// Round-2 item F.2: four screens added to the original nine. Round-2 brief item 1:
+    /// `permission-sent` (frame 9) added to prove the `onChange(initial:)` fix actually works.
     static let screenNames = [
         "list", "team", "detail", "permission", "question", "queue", "long", "empty", "settings",
-        "permission-detail", "team-request", "settings-connected", "link-failed",
+        "permission-detail", "team-request", "settings-connected", "link-failed", "permission-sent",
     ]
 
     static func run(outputDir: String) {
@@ -41,6 +42,13 @@ enum SnapshotRunner {
         let width: CGFloat = 340
         host.view.frame = NSRect(x: 0, y: 0, width: width, height: 1)
         host.view.layoutSubtreeIfNeeded()
+        // Round-2 brief item 1 (frame 9): mount the row with its request OPEN first (this first
+        // layout pass is also what makes `onChange(of:initial:true)` fire with the request still
+        // present), THEN answer+remove it — reproducing the actual defect ("Allowed ✓ does not
+        // show for a request that was open when the row appeared") instead of a scene that was
+        // never really open in this view instance's lifetime. The SECOND layout pass below
+        // picks up the mutation.
+        if name == "permission-sent" { settlePermissionSent(store) }
         var height = host.view.fittingSize.height
         if !height.isFinite || height < 60 || height > 2000 { height = 560 }
         host.view.frame = NSRect(x: 0, y: 0, width: width, height: height)
@@ -106,6 +114,9 @@ enum SnapshotRunner {
         case "permission-detail":
             store.feed = DemoTeam.feed(now: now, variant: "permission")
             if let agent = requestingAgent(in: store.feed) { store.route = .agent(agentId: agent.id) }
+        case "permission-sent":
+            store.feed = DemoTeam.feed(now: now, variant: "permission")
+            store.route = .list
         case "team-request":
             store.feed = DemoTeam.feed(now: now, variant: "question")
             if let agent = requestingAgent(in: store.feed) { store.route = .team(groupId: agent.groupId) }
@@ -128,5 +139,16 @@ enum SnapshotRunner {
 
     private static func requestingAgent(in feed: HuddleFeed) -> HuddleAgent? {
         feed.groups.flatMap(\.agents).first { !$0.requests.isEmpty }
+    }
+
+    /// Round-2 brief item 1 (frame 9): answers the one open request in `store.feed` ("Allowed
+    /// ✓") and removes it, exactly as `HuddleStore.allow(_:)`'s real `applyAnsweredOutcome` does
+    /// (`answerOutcomes[id] = .sent(...)` then drop it from the feed) — reusing the same Core
+    /// rule (`AnsweredRequestFilter`) rather than re-deriving the "agent reverts to working"
+    /// logic here.
+    private static func settlePermissionSent(_ store: HuddleStore) {
+        guard let agent = requestingAgent(in: store.feed), let request = agent.requests.first else { return }
+        store.answerOutcomes[request.id] = .sent(label: AnswerResultText.sentLabel(kind: .permission, answer: .choice("once")))
+        store.feed = AnsweredRequestFilter.removingAnswered(store.feed, answeredIds: [request.id])
     }
 }
