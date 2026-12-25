@@ -694,6 +694,10 @@ final class PromptWatcherTests: XCTestCase {
         subject.stop()
     }
 
+    /// Round-3 item 7: "if a re-attach is refused, drop that session's prompts." `onChange`'s own
+    /// documented contract ("a session no longer listed here was never attached, or has none open
+    /// right now") makes an ABSENT key equivalent to an empty one — `markAttachFailed` removes the
+    /// dictionary entry rather than setting `[]`, so this checks for either.
     func testReAttachThatIsRefusedDropsThatSessionsStalePrompts() async throws {
         let first = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
         let second = FakePromptConnection(resumeBehaviors: ["s1": .refused()])
@@ -705,7 +709,7 @@ final class PromptWatcherTests: XCTestCase {
         try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
         first.simulateServerDrop()
         try await waitFor { transport.connectCount == 2 }
-        try await waitFor { latest["s1"] == [] }
+        try await waitFor { (latest["s1"] ?? []).isEmpty }
         subject.stop()
     }
 

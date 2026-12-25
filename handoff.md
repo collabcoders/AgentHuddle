@@ -11,6 +11,22 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 6: fix test flake from Mac CI round 1 (run 51842021689)
+- What changed: `Agent HuddleTests/PromptTests.swift` —
+  `testReAttachThatIsRefusedDropsThatSessionsStalePrompts` timed out on CI: `markAttachFailed`
+  REMOVES the `promptsByAskedSessionId` dictionary entry (not set to `[]`) when a session's prompts
+  are dropped, which is already `onChange`'s own documented contract ("a session no longer listed
+  here was never attached, or has none open right now" — an absent key and an empty array mean
+  the same thing). The test's `latest["s1"] == []` compared `nil` against `[]` and could never
+  become true; fixed to `(latest["s1"] ?? []).isEmpty`. No production code changed — this was a
+  test bug, not an implementation bug.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206. First Mac CI round
+  (`db44ee1`, run 51842021689) came back with the real `PromptWatcher` rewrite COMPILING
+  successfully — 257 tests executed, only this one flake.
+- Next steps: push, re-dispatch Mac CI, wait for green on this SHA, arithmetic check (236 base +
+  net new), then `swarm post ... done`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 5: answer-path.md corrected for items 11 & 12
 - What changed: `docs/design/answer-path.md` — the `approval.respond`/`clarify.respond` JSON
   examples and handshake steps corrected: `session_id` is the id the MATCHING `session.resume`
