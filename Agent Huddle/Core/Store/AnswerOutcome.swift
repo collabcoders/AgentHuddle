@@ -22,17 +22,20 @@ public enum AnswerResultText {
 /// the request's own shape actually supports it — the old `allow`/`deny` sent an answer
 /// unconditionally. `HuddleStore` enforces this before ever calling `respond`; the requests
 /// lane's card uses the same rule to decide which buttons to even show.
+///
+/// Wire item 8: this used to be its own copy of the requests lane's `RequestRules
+/// .showsAllowButton`/`showsDenyButton` — two independent copies of the same decision — and
+/// `canDeny`'s copy was missing the `kind == .permission` check `showsDenyButton` has, so the
+/// `D` key could deny a QUESTION whose `choices` happened to include the literal string
+/// `"deny"`. Delegating to `RequestRules` (requests lane owns those signatures, frozen) means
+/// there is exactly one rule for both the keyboard and the card's buttons.
 public enum AllowDenyRules {
-    /// Allow needs `.permission`, no `hasJobs` (a batched schedule card this app can't build the
-    /// `include` answer for), and `"once"` among the prompt's own `choices`.
     public static func canAllow(_ request: HuddleRequest) -> Bool {
-        request.kind == .permission && !request.hasJobs && request.choices.contains("once")
+        RequestRules.showsAllowButton(request)
     }
 
-    /// Deny just needs `"deny"` among the prompt's own `choices` (always true for a real
-    /// permission prompt, but never assumed).
     public static func canDeny(_ request: HuddleRequest) -> Bool {
-        request.choices.contains("deny")
+        RequestRules.showsDenyButton(request)
     }
 }
 

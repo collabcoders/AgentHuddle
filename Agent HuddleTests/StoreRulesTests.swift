@@ -205,6 +205,17 @@ final class StoreRulesTests: XCTestCase {
         XCTAssertFalse(AllowDenyRules.canDeny(makePermissionRequest(choices: ["once"])))
     }
 
+    func testCanDenyNeverMatchesAQuestionEvenIfItsOwnChoicesIncludeTheLiteralDenyString() {
+        // Item 8: `canDeny` used to be its own copy of `RequestRules.showsDenyButton` and was
+        // missing the `kind == .permission` check that function has — the `D` key could
+        // therefore "deny" a QUESTION whose `choices` happened to include "deny". Delegating to
+        // `RequestRules` closes this.
+        let question = HuddleRequest(id: "q", agentId: "a", kind: .question, summary: "?", detail: nil,
+                                      choices: ["deny", "other"], question: "?", multiSelect: false, hasJobs: false,
+                                      sessionId: nil, executionGeneration: nil, createdAt: 0)
+        XCTAssertFalse(AllowDenyRules.canDeny(question))
+    }
+
     // MARK: AnsweredRequestFilter (defect 4: an answered card must not come back)
 
     func testRemovingAnsweredStripsOnlyMatchingRequestsAndFoldsStateBack() {
@@ -252,5 +263,27 @@ final class StoreRulesTests: XCTestCase {
         XCTAssertEqual(assigned["pmB"], 1)
         XCTAssertEqual(assigned["devA"], 2)
         XCTAssertEqual(assigned["devB"], 3)
+    }
+
+    // MARK: LinkStateErrorRules (wire item 3: a signed-out error from either lane's own type)
+
+    private struct DummySignedOutError: SignedOutError {}
+    private struct SomeOtherError: Error {}
+
+    func testIsSignedOutMatchesAnythingConformingToTheProtocol() {
+        XCTAssertTrue(LinkStateErrorRules.isSignedOut(DummySignedOutError()))
+    }
+
+    func testIsSignedOutMatchesTheFeedClientsOwnSignedOutCaseEvenThoughItDoesNotConform() {
+        XCTAssertTrue(LinkStateErrorRules.isSignedOut(FeedClientError.signedOut))
+    }
+
+    func testIsSignedOutFalseForEveryOtherFeedClientError() {
+        XCTAssertFalse(LinkStateErrorRules.isSignedOut(FeedClientError.notInstalled))
+        XCTAssertFalse(LinkStateErrorRules.isSignedOut(FeedClientError.serverError))
+    }
+
+    func testIsSignedOutFalseForAnUnrelatedError() {
+        XCTAssertFalse(LinkStateErrorRules.isSignedOut(SomeOtherError()))
     }
 }

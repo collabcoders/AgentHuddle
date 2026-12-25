@@ -89,14 +89,14 @@ final class AttentionRulesTests: XCTestCase {
         XCTAssertEqual(AttentionRules.soundToPlay(newRequestCount: 1, finishedAgentCount: 1, soundOn: true), .needsYou)
     }
 
-    // MARK: notificationBody (never the full command, questions shown in full)
+    // MARK: notificationBody (never the full command; a question is capped too, item 7)
 
-    func testNotificationBodyTruncatesLongPermissionCommandTo80Characters() {
+    func testNotificationBodyTruncatesLongPermissionCommandTo80CharactersEndingInEllipsis() {
         let longCommand = "Bash: " + String(repeating: "x", count: 200)
         let request = makeRequest(kind: .permission, summary: longCommand)
         let body = AttentionRules.notificationBody(for: request)
         XCTAssertEqual(body.count, AttentionRules.maxNotificationBodyCharacters)
-        XCTAssertEqual(body, String(longCommand.prefix(80)))
+        XCTAssertEqual(body, String(longCommand.prefix(79)) + "…")
     }
 
     func testNotificationBodyLeavesShortPermissionCommandUntouched() {
@@ -110,10 +110,19 @@ final class AttentionRulesTests: XCTestCase {
         XCTAssertEqual(AttentionRules.notificationBody(for: request).count, 80)
     }
 
-    func testNotificationBodyUsesTheFullQuestionTextNeverTruncated() {
+    func testNotificationBodyTruncatesALongQuestionTooEndingInEllipsis() {
+        // Item 7: a question used to show in full, unbounded — it must be capped the same as a
+        // command so a notification can never carry more than 80 characters of anything.
         let longQuestion = String(repeating: "Which option? ", count: 10)
         let request = makeRequest(kind: .question, summary: "short", question: longQuestion)
-        XCTAssertEqual(AttentionRules.notificationBody(for: request), longQuestion)
+        let body = AttentionRules.notificationBody(for: request)
+        XCTAssertEqual(body.count, 80)
+        XCTAssertTrue(body.hasSuffix("…"))
+    }
+
+    func testNotificationBodyLeavesAShortQuestionUntouched() {
+        let request = makeRequest(kind: .question, summary: "short", question: "Pick one?")
+        XCTAssertEqual(AttentionRules.notificationBody(for: request), "Pick one?")
     }
 
     func testNotificationBodyFallsBackToSummaryWhenQuestionTextIsNil() {

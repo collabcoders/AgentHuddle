@@ -11,6 +11,33 @@
 
 ## Log
 
+## 2026-12-25 15:33 — wire lane — step 1: AllowDenyRules/LinkStateErrorRules/notification truncation
+- What changed (items 3, 7, 8 of `briefs/r2-wire-full.md`): `Core/Store/AnswerOutcome.swift`'s
+  `AllowDenyRules.canAllow`/`canDeny` now delegate to `RequestRules.showsAllowButton`/
+  `showsDenyButton` (requests lane's frozen signatures) instead of keeping their own copy —
+  `canDeny`'s copy was missing the `kind == .permission` check, so the `D` key could deny a
+  QUESTION whose `choices` happened to include the literal string `"deny"` (item 8).
+  `Core/Store/PollingRules.swift`: new `LinkStateErrorRules.isSignedOut(_:)` — `is
+  SignedOutError` alone never matched a feed error (`FeedClientError` deliberately doesn't
+  conform, per that file's own doc comment), so this matches `FeedClientError.signedOut`
+  directly too (board contract: until lane `auth` lands `FeedClientError.isSignedOut`). Not yet
+  wired into `HuddleStore.poll()` — next commit. `Core/Rules/AttentionRules.swift`:
+  `notificationBody` now caps a QUESTION's text at 80 characters too (it used to show in full,
+  unbounded) and cut text always ends with "…" (item 7) — renamed `truncatedCommand` to
+  `truncated` since it now applies to both branches (no other file called the old name).
+  `App/Shell/Notifier.swift`'s "ask after grant" half of item 7 is still open — next commit.
+  Tests: `AttentionRulesTests.swift` rewritten for the new truncation (ellipsis, question also
+  capped); `StoreRulesTests.swift` +5 (`canDeny` vs. a question, 4 `LinkStateErrorRules` cases).
+- Current state: `bash Tools/test.sh` 189/189 (was 184 pre-this-commit — the repo's Linux-visible
+  baseline in this freshly-cut worktree; Mac-only sections add more on CI). `bash
+  Tools/test-server.sh` not yet re-run this commit (untouched by these files). Remaining brief
+  items (1 real services, 2 prompts wiring, 4 connecting-not-signed-out guard, 5 already-answered
+  2s hold, 6 one-sound-per-poll, 7's Notifier half, 9 fade-at-scroll-bottom, 10 Mac HuddleStore
+  tests) are next, in `HuddleStore.swift`/`AgentHuddleApp.swift`/`Notifier.swift`/`HuddleRoot.swift`.
+- Next steps: wire real services + prompts into `HuddleStore`/`AgentHuddleApp`, fix `Notifier`'s
+  grant race, fix the scroll-aware fade, add Mac-only `HuddleStore` tests, then CI.
+- Blockers: none.
+
 ## 2026-12-25 15:35 — PM (Johnny5), after merging the nine lanes
 - What changed: run 20261225-144714-21a1 merged and pushed (`e8ca56f`). Its harness test gate stayed red only because `build` cannot run on Linux; the Mac build of the same commit is green (run 51805901085). Now pinned for the next run: `HuddleAgent.session_id`, stubs `PromptRules`/`PromptWatcher`, `SessionController.refreshedAccessToken()`, `FeedClient(refreshedTokenProvider:)`.
 - Current state: the demo team works. Live mode does not yet: answers use the unwired `AnswerSocket()`, the demo switch in Settings writes a key nobody reads, prompts never reach the app, and the feed's redaction misses JSON-style secrets. The feed plugin is NOT installed on the VPS and must not be until that is fixed.
