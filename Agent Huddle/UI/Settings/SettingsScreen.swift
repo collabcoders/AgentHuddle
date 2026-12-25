@@ -64,9 +64,13 @@ struct SettingsScreen: View {
             // origin while signed in would otherwise send the old session's access token (and,
             // on expiry, its refresh token) to the new host. Sign out FIRST, while the OLD url
             // is still set (so the logout call targets the OLD server), then save the new one.
-            // Same origin with a different path or trailing slash keeps the session.
+            // Same origin with a different path or trailing slash keeps the session. r4
+            // integration item 5: `signOutWithoutRebuild` (never `signOutAction`) — the
+            // `dashboardURL` setter right below already triggers the ONE rebuild that matters,
+            // for the NEW origin; `signOutAction` would ALSO rebuild for the origin about to be
+            // abandoned, wastefully running services (and a poll) for it for no reason.
             if let oldOrigin = try? PKCE.validatedBaseURL(store.dashboardURL), !PKCE.sameOrigin(oldOrigin, normalized) {
-                store.signOutAction()
+                store.signOutWithoutRebuild()
             }
             // `store.dashboardURL`'s setter already calls `connectionChanged()` (round-2 item 5,
             // board contract queen 15:23:23) — calling it again here would rebuild the feed/

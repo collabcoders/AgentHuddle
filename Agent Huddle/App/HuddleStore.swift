@@ -73,6 +73,12 @@ final class HuddleStore: ObservableObject {
     /// calls these, never `Core/Auth`/`App/Auth` directly.
     var signInAction: () async -> Void = {}
     var signOutAction: () -> Void = {}
+    /// r4 integration item 5: signs out WITHOUT the `connectionChanged()` rebuild `signOutAction`
+    /// always does. `SettingsScreen.saveURL()`'s origin-change branch needs to sign out for the
+    /// OLD origin before changing `dashboardURL`, but `dashboardURL`'s own setter (below) already
+    /// triggers exactly one rebuild for the NEW origin right after — calling `signOutAction()`
+    /// there too rebuilt services TWICE (once, wastefully, for the origin about to be abandoned).
+    var signOutWithoutRebuild: () -> Void = {}
     /// Settings calls this after it saved a new dashboard URL or switched demo data on or off; the
     /// app delegate rebuilds the feed, answer and session services from `AppSettings`. Also
     /// invoked by `dashboardURL`'s own setter below (round-2 defect 8) so saving a URL no longer

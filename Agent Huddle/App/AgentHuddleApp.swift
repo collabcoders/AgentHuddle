@@ -84,6 +84,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             sessionController.signOut()
             self?.store.connectionChanged()
         }
+        // r4 integration item 5: the same `sessionController.signOut()`, but deliberately WITHOUT
+        // the `connectionChanged()` rebuild — `SettingsScreen.saveURL()`'s origin-change branch
+        // needs this one, since `store.dashboardURL`'s own setter (right after it, same call)
+        // already triggers the one rebuild that matters (for the NEW origin).
+        store.signOutWithoutRebuild = { [sessionController] in
+            sessionController.signOut()
+        }
         // Defect 8: rebuilds the feed/answer services from the now-current `AppSettings` and
         // swaps them into the SAME store — no restart needed after saving a URL or signing
         // in/out. `HuddleStore.dashboardURL`'s own setter already calls this too.

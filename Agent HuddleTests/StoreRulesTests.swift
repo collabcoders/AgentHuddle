@@ -557,6 +557,34 @@ final class HuddleStoreTests: XCTestCase {
         XCTAssertEqual(store.linkState, .failed(message: "bad state"), "a failed sign-in's sentence must survive, never replaced by \"Not signed in\" seconds later")
     }
 
+    // MARK: r4 integration item 5 — saving another origin while signed in rebuilds once
+
+    func testSignOutWithoutRebuildNeverTriggersConnectionChanged() {
+        let store = HuddleStore(settings: realSettings(), feedSource: nil, responder: nil, now: { 0 })
+        var rebuildCount = 0
+        store.connectionChanged = { rebuildCount += 1 }
+        var signedOut = false
+        store.signOutWithoutRebuild = { signedOut = true }
+        store.signOutWithoutRebuild()
+        XCTAssertTrue(signedOut)
+        XCTAssertEqual(rebuildCount, 0)
+    }
+
+    func testSavingADifferentOriginRebuildsServicesExactlyOnceForTheNewURL() {
+        // Mirrors `SettingsScreen.saveURL()`'s origin-change sequence: `signOutWithoutRebuild()`
+        // THEN the `dashboardURL` setter — must trigger `connectionChanged` exactly once, for
+        // the new URL, never twice (once, wastefully, for the origin being abandoned).
+        let store = HuddleStore(settings: realSettings(), feedSource: nil, responder: nil, now: { 0 })
+        var rebuildCount = 0
+        var signOutCalls = 0
+        store.connectionChanged = { rebuildCount += 1 }
+        store.signOutWithoutRebuild = { signOutCalls += 1 }
+        store.signOutWithoutRebuild()
+        store.dashboardURL = "https://new-dash.example"
+        XCTAssertEqual(signOutCalls, 1)
+        XCTAssertEqual(rebuildCount, 1, "exactly one rebuild — for the new URL, never the abandoned one too")
+    }
+
     // MARK: demo switch both ways
 
     func testDemoSwitchBothWaysRebuildsTheFeedViaConfigure() {

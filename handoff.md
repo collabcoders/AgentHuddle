@@ -11,6 +11,26 @@
 
 ## Log
 
+## 2026-12-25 21:03 — integration pass — item 5: saving another origin rebuilds once
+- What changed (`briefs/r4-integrate.md` item 5): new `HuddleStore.signOutWithoutRebuild: () ->
+  Void = {}` — the same `sessionController.signOut()` as `signOutAction`, deliberately WITHOUT the
+  `connectionChanged()` rebuild. `AppDelegate` wires it to `sessionController.signOut()` alone.
+  `SettingsScreen.saveURL()`'s origin-change branch now calls `store.signOutWithoutRebuild()`
+  instead of `store.signOutAction()` before saving the new URL — `store.dashboardURL`'s own
+  setter (which runs right after, same call) already triggers the one rebuild that matters, for
+  the NEW origin; calling `signOutAction()` there too rebuilt services (and started a poll) TWICE
+  — once, wastefully, for the origin about to be abandoned. Signing out still happens before the
+  URL changes (unchanged — the logout call still targets the OLD server), and the state still
+  ends on signed out once the new origin's own poll finds no session there either (r3's fix).
+- Current state: `swiftc -parse` clean on all three touched files. `bash Tools/test.sh` 260/260
+  (Linux, unaffected — new coverage is 2 Mac-only `HuddleStoreTests`:
+  `signOutWithoutRebuild` never triggers `connectionChanged`; the real origin-change SEQUENCE
+  (`signOutWithoutRebuild()` then the `dashboardURL` setter) triggers `connectionChanged` exactly
+  once).
+- Next steps: items 7-9 (`SessionController.refresh` safety — baseURL captured before the Task,
+  generation-numbered slot clearing, origin-checked token handout), item 6, 10, 11, 12.
+- Blockers: none.
+
 ## 2026-12-25 21:02 — integration pass — item 3: settled prompts, with the real PromptRules.merging
 - What changed (`briefs/r4-integrate.md` item 3): added the two deferred tests `wire`'s r3 brief
   documented but couldn't write against the then-stub `PromptRules.merging` (now real, landed by
