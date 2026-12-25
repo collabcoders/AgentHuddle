@@ -31,7 +31,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let centerProvider: () -> NotificationCentering?
     /// Ids of notifications this instance has posted and not yet withdrawn (`AttentionRules.idsToWithdraw`).
     private var deliveredIds = Set<String>()
-    private var askedPermission = false
+    /// Round-3 item 5: a plain `askedPermission` bool conflated "the question was ASKED" with
+    /// "the question was ANSWERED" — it flipped true the instant the first `post` called
+    /// `requestAuthorization`, so a second request arriving while the OS dialog was still on
+    /// screen took the "already asked" branch and posted immediately, before the grant (or
+    /// refusal) actually arrived, racing (and usually losing to) the real permission state.
+    private enum PermissionState { case unknown, asking, granted, denied }
+    private var permissionState: PermissionState = .unknown
+    /// Notifications queued while `permissionState == .asking`; flushed (all posted) once
+    /// granted, dropped entirely (none posted) once denied. `removeAnswered` also prunes this —
+    /// a request answered while its notification was still queued must never be posted once the
+    /// grant finally arrives.
+    private var pendingNotifications: [UNNotificationRequest] = []
 
     private static var isHeadless: Bool {
         let env = ProcessInfo.processInfo.environment
@@ -91,24 +102,38 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard !gone.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: Array(gone))
         deliveredIds.subtract(gone)
+        // Item 5: a request answered while its notification was still queued (permission not yet
+        // resolved) must never be posted once the grant finally arrives.
+        pendingNotifications.removeAll { gone.contains($0.identifier) }
     }
 
-    /// Item 7: the FIRST notification was posted immediately after calling
-    /// `requestAuthorization`, racing its async completion — `center.add` almost always lost
-    /// that race (the grant hadn't arrived yet) and the notification was silently dropped. Now
-    /// the very first `post` waits for the authorization completion before adding anything;
-    /// every later call already knows the answer (`askedPermission` is true by then) and posts
-    /// straight away, same as before.
+    /// Item 7's race fix (the very first notification must wait for the real grant) plus item 5
+    /// (a SECOND notification arriving while that first grant is still pending must queue, not
+    /// post immediately and lose the race itself): `.unknown` asks and queues; `.asking` just
+    /// queues (the first call's `requestAuthorization` completion flushes everything queued);
+    /// `.granted` posts straight away; `.denied` never posts again, ever, this session.
     private func post(_ notificationRequest: UNNotificationRequest, on center: NotificationCentering) {
-        guard !askedPermission else {
+        switch permissionState {
+        case .granted:
             center.add(notificationRequest, withCompletionHandler: nil)
-            return
-        }
-        askedPermission = true
-        center.requestAuthorization(options: [.alert]) { [weak self] _, _ in
-            Task { @MainActor in
-                guard self != nil else { return }
-                center.add(notificationRequest, withCompletionHandler: nil)
+        case .denied:
+            break
+        case .asking:
+            pendingNotifications.append(notificationRequest)
+        case .unknown:
+            permissionState = .asking
+            pendingNotifications.append(notificationRequest)
+            center.requestAuthorization(options: [.alert]) { [weak self] granted, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.permissionState = granted ? .granted : .denied
+                    let queued = self.pendingNotifications
+                    self.pendingNotifications = []
+                    guard granted else { return }
+                    for queuedRequest in queued {
+                        center.add(queuedRequest, withCompletionHandler: nil)
+                    }
+                }
             }
         }
     }

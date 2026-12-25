@@ -11,6 +11,37 @@
 
 ## Log
 
+## 2026-12-25 18:03 — wire lane — r3 step 4: item 5 (Notifier queues) + item 7 (confirmed)
+- What changed (`briefs/r3-wire.md` item 5): `App/Shell/Notifier.swift`'s `askedPermission: Bool`
+  replaced with `PermissionState { unknown, asking, granted, denied }` + `pendingNotifications:
+  [UNNotificationRequest]`. The bug: `askedPermission` flipped true the instant the FIRST `post`
+  called `requestAuthorization` — a SECOND request arriving while that OS dialog was still open
+  saw "already asked" and posted immediately via `center.add`, racing (and normally losing to) the
+  still-pending real grant, so it was silently dropped. Now `.unknown`/`.asking` both queue;
+  `.granted` posts straight away; `.denied` never posts again this session; the first call's
+  `requestAuthorization` completion flips the state and flushes the WHOLE queue (posts all if
+  granted, none if refused). `removeAnswered` also prunes `pendingNotifications` for any id it
+  withdraws — a request answered while its notification was still queued must never post once the
+  grant finally arrives. New Mac-only `NotifierTests` (appended to `AttentionRulesTests.swift`,
+  same `#if canImport(HuddleCore)` split as `HuddleStoreTests`): a `FakeNotificationCenter` holds
+  the authorization completion instead of calling it, so a test controls exactly when the "grant"
+  arrives — no real `UNUserNotificationCenter`, no sound, no system prompt, every `HuddleStore` on
+  `AppSettings.throwawaySuite()` (never `.standard`). 3 tests: second notification queues then
+  both post on grant; nothing ever posts once refused (including a third notification after the
+  refusal); `removeAnswered` drops a queued one before its grant arrives.
+  Item 7: confirmed — `App/AgentHuddleApp.swift:141`, `store.start()`, called unconditionally in
+  `applicationDidFinishLaunching` (after the `HUDDLE_SNAPSHOT_DIR`/`HUDDLE_CI_HEADLESS` early
+  returns) right after `updateButton()`; `HuddleStore.start()` itself no-ops unless `feedSource !=
+  nil`, so with a saved URL (a real `feedSource` from `buildServices()`) this line genuinely
+  begins polling at launch. No code change needed for item 7.
+- Current state: `swiftc -parse` clean on `Notifier.swift`/`AttentionRulesTests.swift`. `bash
+  Tools/test.sh` 191/191 (unchanged — the 3 new tests are Mac-only). `python3
+  Tools/gen_xcodeproj.py` + `git diff --exit-code` on the pbxproj: no drift (no new files this
+  step). All 7 `r3-wire.md` items now done.
+- Next steps: `harness verify wire`, push, dispatch Mac CI, confirm green with the test-count
+  arithmetic, post `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 18:01 — wire lane — r3 step 3: item 2 — merge over the last RAW feed, not self.feed
 - What changed (`briefs/r3-wire.md` item 2): new `lastRawFeed: HuddleFeed?` — the server's raw
   feed from the most recent successful poll, never anything already merged with prompts.
