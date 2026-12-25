@@ -34,12 +34,31 @@ struct HuddleRoot: View {
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
                 if let buttonLabel = LinkLineText.buttonLabel(for: store.linkState) {
-                    PillButton(title: buttonLabel) { store.openSettings() }
+                    PillButton(title: buttonLabel) { linkLineButtonTapped() }
                 }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color.huddleInset)
+        }
+    }
+
+    /// Defect 7: the one button on the link line always opened Settings, even for "Retry" (which
+    /// must call `refreshNow()` so a stale/failed feed actually retries). "Sign in" calls
+    /// `signInAction` directly, except with no dashboard URL saved yet — then there's nothing to
+    /// sign into, so it opens Settings instead (matching the brief's exact wording).
+    private func linkLineButtonTapped() {
+        switch store.linkState {
+        case .signedOut:
+            if store.dashboardURL.isEmpty {
+                store.openSettings()
+            } else {
+                Task { await store.signInAction() }
+            }
+        case .stale, .failed:
+            store.refreshNow()
+        case .demo, .connecting, .live:
+            break
         }
     }
 
@@ -91,6 +110,18 @@ struct HuddleRoot: View {
         .scrollIndicators(.never)
         .frame(height: min(contentHeight, 520))
         .onPreferenceChange(HeightKey.self) { contentHeight = $0 }
+        // Defect 17: the old panel just cut the last row off mid-text with no hint that there was
+        // more below. A short bottom fade (never intercepting scroll/click events) hints it.
+        .overlay(alignment: .bottom) {
+            if OverflowRules.showsFade(contentHeight: contentHeight, maxHeight: 520) {
+                LinearGradient(
+                    colors: [Color.huddleBackground.opacity(0), Color.huddleBackground.opacity(0.9)],
+                    startPoint: .top, endPoint: .bottom
+                )
+                .frame(height: 22)
+                .allowsHitTesting(false)
+            }
+        }
     }
 }
 

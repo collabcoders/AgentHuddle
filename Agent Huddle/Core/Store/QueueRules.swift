@@ -25,3 +25,16 @@ public enum QueueRules {
         return queue[next].id
     }
 }
+
+/// Which agents keyboard shortcuts may act on, scoped to what's actually on screen (round-2
+/// defect 1): on `.team(groupId)` the old code searched every visible group's agents and could
+/// act on a request Johnny can't even see; it must search ONLY that team's own (visible)
+/// agents. On `.list` every visible group is in play (its first requesting row is the one shown
+/// expanded inline).
+public enum ActiveRequestRules {
+    /// The first agent in `agents` with an open request — "the first expanded row" (list) or
+    /// "this team's own asking agent" (team), never a request from somewhere else.
+    public static func firstRequesting(in agents: [HuddleAgent]) -> HuddleAgent? {
+        agents.first { !$0.requests.isEmpty }
+    }
+}

@@ -153,4 +153,104 @@ final class StoreRulesTests: XCTestCase {
         XCTAssertEqual(StatusText.subtitle(for: makeAgent(id: "a4", state: .failed)), "failed")
         XCTAssertEqual(StatusText.subtitle(for: makeAgent(id: "a5", state: .idle)), "idle")
     }
+
+    // MARK: FeedDiff never traps on duplicate ids (defect 12)
+
+    func testFeedDiffNeverTrapsOnDuplicateAgentIds() {
+        let duplicateA = makeAgent(id: "dup", state: .working, updatedAt: 0)
+        let duplicateB = makeAgent(id: "dup", state: .done, updatedAt: 1)
+        let oldFeed = HuddleFeed(version: 1, generatedAt: 0, groups: [
+            HuddleGroup(id: "g1", title: "G1", slackUrl: nil, agents: [duplicateA]),
+            HuddleGroup(id: "g2", title: "G2", slackUrl: nil, agents: [duplicateB]),
+        ])
+        let newAgent = makeAgent(id: "dup", state: .done, updatedAt: 2)
+        let newFeed = HuddleFeed(version: 1, generatedAt: 1, groups: [HuddleGroup(id: "g1", title: "G1", slackUrl: nil, agents: [newAgent])])
+        // Must not crash (the old `Dictionary(uniqueKeysWithValues:)` traps on a repeated key).
+        _ = FeedDiff.diff(old: oldFeed, new: newFeed)
+    }
+
+    // MARK: ActiveRequestRules (defect 1: keys act only on what's on screen)
+
+    func testFirstRequestingPicksFirstAgentWithAnOpenRequest() {
+        let withRequest = makeAgent(id: "a2", state: .needsPermission, requests: [makeRequest(id: "r1", agentId: "a2")])
+        let agents = [makeAgent(id: "a1", state: .working), withRequest, makeAgent(id: "a3", state: .working)]
+        XCTAssertEqual(ActiveRequestRules.firstRequesting(in: agents)?.id, "a2")
+    }
+
+    func testFirstRequestingIsNilWhenNoAgentHasARequest() {
+        let agents = [makeAgent(id: "a1", state: .working), makeAgent(id: "a2", state: .idle)]
+        XCTAssertNil(ActiveRequestRules.firstRequesting(in: agents))
+    }
+
+    // MARK: AllowDenyRules (defect 2: binding board contract)
+
+    private func makePermissionRequest(choices: [String], hasJobs: Bool = false) -> HuddleRequest {
+        HuddleRequest(id: "r", agentId: "a", kind: .permission, summary: "Bash: x", detail: nil,
+                      choices: choices, question: nil, multiSelect: false, hasJobs: hasJobs,
+                      sessionId: "s", executionGeneration: 1, createdAt: 0)
+    }
+
+    func testCanAllowRequiresPermissionNoJobsAndOnceChoice() {
+        XCTAssertTrue(AllowDenyRules.canAllow(makePermissionRequest(choices: ["once", "deny"])))
+        XCTAssertFalse(AllowDenyRules.canAllow(makePermissionRequest(choices: ["once", "deny"], hasJobs: true)))
+        XCTAssertFalse(AllowDenyRules.canAllow(makePermissionRequest(choices: ["deny"])))
+        let question = HuddleRequest(id: "q", agentId: "a", kind: .question, summary: "?", detail: nil,
+                                      choices: ["once"], question: "?", multiSelect: false, hasJobs: false,
+                                      sessionId: nil, executionGeneration: nil, createdAt: 0)
+        XCTAssertFalse(AllowDenyRules.canAllow(question))
+    }
+
+    func testCanDenyRequiresDenyChoice() {
+        XCTAssertTrue(AllowDenyRules.canDeny(makePermissionRequest(choices: ["once", "deny"])))
+        XCTAssertFalse(AllowDenyRules.canDeny(makePermissionRequest(choices: ["once"])))
+    }
+
+    // MARK: AnsweredRequestFilter (defect 4: an answered card must not come back)
+
+    func testRemovingAnsweredStripsOnlyMatchingRequestsAndFoldsStateBack() {
+        let request = makeRequest(id: "r1", agentId: "a1")
+        let agent = makeAgent(id: "a1", state: .needsPermission, requests: [request])
+        let feed = HuddleFeed(version: 1, generatedAt: 0, groups: [HuddleGroup(id: "g", title: "G", slackUrl: nil, agents: [agent])])
+        let filtered = AnsweredRequestFilter.removingAnswered(feed, answeredIds: ["r1"])
+        let filteredAgent = filtered.groups[0].agents[0]
+        XCTAssertTrue(filteredAgent.requests.isEmpty)
+        XCTAssertEqual(filteredAgent.state, .working)
+    }
+
+    func testRemovingAnsweredLeavesUnrelatedRequestsAlone() {
+        let request = makeRequest(id: "r1", agentId: "a1")
+        let agent = makeAgent(id: "a1", state: .needsPermission, requests: [request])
+        let feed = HuddleFeed(version: 1, generatedAt: 0, groups: [HuddleGroup(id: "g", title: "G", slackUrl: nil, agents: [agent])])
+        let filtered = AnsweredRequestFilter.removingAnswered(feed, answeredIds: ["someone-else"])
+        XCTAssertEqual(filtered, feed)
+    }
+
+    func testPruningForgetsIdsTheFeedNoLongerLists() {
+        let request = makeRequest(id: "still-there", agentId: "a1")
+        let agent = makeAgent(id: "a1", state: .needsPermission, requests: [request])
+        let feed = HuddleFeed(version: 1, generatedAt: 0, groups: [HuddleGroup(id: "g", title: "G", slackUrl: nil, agents: [agent])])
+        let pruned = AnsweredRequestFilter.pruning(["still-there", "long-gone"], stillListedIn: feed)
+        XCTAssertEqual(pruned, ["still-there"])
+    }
+
+    // MARK: OverflowRules (defect 17: hint there's more to scroll)
+
+    func testShowsFadeOnlyWhenContentTallerThanPanel() {
+        XCTAssertFalse(OverflowRules.showsFade(contentHeight: 300, maxHeight: 520))
+        XCTAssertFalse(OverflowRules.showsFade(contentHeight: 520, maxHeight: 520))
+        XCTAssertTrue(OverflowRules.showsFade(contentHeight: 521, maxHeight: 520))
+    }
+
+    // MARK: ColorAssignment order sensitivity (defect 15: PMs get the first palette slots)
+
+    func testColorAssignmentPmFirstOrderGivesPmsTheFirstSlots() {
+        // Full hash collision makes assignment purely order-driven, isolating the effect of
+        // `HuddleStore.assignColors` now listing every PM id before any member id.
+        let pmFirstOrder = ["pmA", "pmB", "devA", "devB"]
+        let assigned = ColorAssignment.assign(visibleIds: pmFirstOrder, existing: [:], hash: { _ in 0 }, paletteSize: 4)
+        XCTAssertEqual(assigned["pmA"], 0)
+        XCTAssertEqual(assigned["pmB"], 1)
+        XCTAssertEqual(assigned["devA"], 2)
+        XCTAssertEqual(assigned["devB"], 3)
+    }
 }

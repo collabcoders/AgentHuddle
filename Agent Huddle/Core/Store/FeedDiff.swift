@@ -24,7 +24,9 @@ public enum FeedDiff {
 
         var finished: [String] = []
         if let old {
-            let oldStates = Dictionary(uniqueKeysWithValues: old.groups.flatMap(\.agents).map { ($0.id, $0.state) })
+            // Round-2 defect 12: a repeated agent id in feed data must never crash the app —
+            // `uniqueKeysWithValues:` traps on a duplicate key. Keep the first occurrence instead.
+            let oldStates = Dictionary(old.groups.flatMap(\.agents).map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
             for agent in newAgents where oldStates[agent.id] == .working && (agent.state == .done || agent.state == .failed) {
                 finished.append(agent.id)
             }
