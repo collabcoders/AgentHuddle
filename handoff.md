@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-25 — scaffold round 2 fix — SnapshotRunnerTests `@MainActor` isolation
+- What changed: CI run 51800696520 (head e83d487) failed Build: 3 errors, `call to main
+  actor-isolated static method 'isBlank' in a synchronous nonisolated context`
+  (`SnapshotRunnerTests.swift:15,16,20`). `SnapshotRunner` is `@MainActor` but its XCTest callers
+  are plain (non-actor) test methods. Fix: marked `isBlank`/`colorsApproximatelyEqual`
+  `nonisolated` — they're pure pixel math on an already-in-hand `NSBitmapImageRep`/`NSColor`, no
+  `HuddleStore`/AppKit-main-thread state, so isolation was never needed.
+- Current state: Linux gate unaffected (68/68, this file's body never compiles on Linux). This
+  is round-2 CI round 2 (round-1's own first CI round, `scaffold-round2.md`'s PM review, needed
+  one fix too — same actor-isolation class of bug, now a documented gotcha in MEMORY.md).
+- Next steps: push, dispatch, wait, confirm green + matching test count, download snapshots,
+  write the A-G report.
+- Blockers: none.
+
 ## 2026-12-25 — scaffold round 2 — items A, B, C, E, F, G (App/UI layer + docs + claims)
 - What changed: `App/AppSettings.swift` (NEW, item A): `UserDefaults`-backed, injectable suite;
   `demoMode` defaults TRUE until a dashboard URL is saved, so `Tools/run-app.sh`'s normal launch

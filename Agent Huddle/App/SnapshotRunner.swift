@@ -63,7 +63,9 @@ enum SnapshotRunner {
     /// "Blank" means decoded pixels are all one colour, not an empty file (round-2 item F.3) —
     /// samples a grid of pixels across the bitmap rather than reading every one. Internal (not
     /// private) so `SnapshotRunnerTests` can exercise it directly against a solid bitmap.
-    static func isBlank(_ rep: NSBitmapImageRep) -> Bool {
+    /// `nonisolated`: pure pixel math on a value already in hand, no `HuddleStore`/AppKit-main-
+    /// thread state — it must stay callable from a plain (non-main-actor) XCTest method.
+    nonisolated static func isBlank(_ rep: NSBitmapImageRep) -> Bool {
         guard rep.pixelsWide > 0, rep.pixelsHigh > 0, let first = rep.colorAt(x: 0, y: 0) else { return true }
         let stepX = max(1, rep.pixelsWide / 24)
         let stepY = max(1, rep.pixelsHigh / 24)
@@ -76,7 +78,7 @@ enum SnapshotRunner {
         return true
     }
 
-    static func colorsApproximatelyEqual(_ a: NSColor, _ b: NSColor) -> Bool {
+    nonisolated static func colorsApproximatelyEqual(_ a: NSColor, _ b: NSColor) -> Bool {
         guard let a = a.usingColorSpace(.deviceRGB), let b = b.usingColorSpace(.deviceRGB) else { return false }
         return abs(a.redComponent - b.redComponent) < 0.02
             && abs(a.greenComponent - b.greenComponent) < 0.02
