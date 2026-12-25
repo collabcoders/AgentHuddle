@@ -172,6 +172,9 @@ is the PM's own instruction, and a class this open-ended cannot be solved by pat
   that opens a sensitive key with no value yet also hides the line after it. `build_terminal`/
   `build_steps` use ONLY this mechanism for command/output/argument content now — `redact()`'s
   pattern list plays no role there at all, with or without Hermes.
+  **Superseded in round 4 below for the decision of WHAT TO SHOW** (this per-line rule still runs
+  underneath as a second, independent check): a denylist of dangerous shapes has the same losing
+  race a pattern-masking allowlist does, just mirrored, and round 4's own 2nd attack proved it.
 - **`redact()` itself** (free text only — goal/title, status line, progress label, group/session
   titles) was extended with the shapes `attack.py` actually found missing: sshpass, mysql family
   glued `-p` (fixed a real bug where the bare `-p` matched the SECOND `-p` inside `--password`
@@ -207,5 +210,89 @@ is the PM's own instruction, and a class this open-ended cannot be solved by pat
 - **Group order (item 7).** Groups return with any `working` group first, then by newest
   activity, ties broken by id — a stable order that does not visibly reshuffle between polls of
   the same real state.
+
+## Round 4: PM's 2nd attack found 25-29/67 new shapes — allowlist, not denylist, for terminal/steps
+
+The PM's own 2nd attack (`attack2.py`, 67 more fake-secret shapes, different from `attack.py`'s)
+found 25-29 of them still coming through round 3's `hide_tool_text` for `terminal.command`,
+`terminal.output` and step arguments. Round 3's own text above (just above this section) claims
+that mechanism solves "the class, not the list" for tool-call content — **that claim is also
+corrected here**: a DENYLIST of dangerous shapes has the exact same losing-race problem a
+pattern-masking ALLOWLIST does, just mirrored — it needs a rule for every shape that LOOKS
+dangerous, and the next shape (`sqlcmd -P`, `redis-cli -a`, `zip -P`, `7z -p`, `ldapsearch -w`, a
+`.pgpass` line, a bare one-time code, …) always finds a gap. The rule for `terminal`/`steps` is
+turned around in this round: **show a command only when it is KNOWN HARMLESS**, not when it fails
+to look dangerous.
+
+- **Commands (`feed_core.command_is_harmless` / `build_command_display`).** A raw command is
+  parsed with `shlex` (`punctuation_chars=True`) into segments split at `&&`, `||`, `;`, `|` and a
+  newline (real or a literal two-character `\n` — a log tail can hold either). The command is
+  shown as-is only when EVERY segment:
+  - starts with a program on the allowlist below, with the right subcommand where one is listed;
+  - carries no `$(`, backtick, `<`, `>` or `<<` ANYWHERE in its own raw text (checked before
+    tokenizing — `shlex`'s own punctuation handling splits `(`/`)` into separate tokens, which
+    would otherwise lose the adjacency to a `$` the moment tokens are rejoined);
+  - is not an environment assignment (`FOO=bar ...`);
+  - carries no short `-p -P -a -w -N -u -U` flag, glued or not (except for `git`, `mkdir`, `ls`,
+    which routinely take one of these harmlessly — `mkdir -p`, `git log -p`, `git push -u`).
+  A command that fails this falls back to showing ONLY the first segment's own program name, with
+  `" [details hidden]"` — and only when: that name is itself a plain word (`[A-Za-z0-9._-]+`), it
+  does not ALSO trip the present per-line rule on its own, AND the whole command had more than
+  that one bare token. The last condition exists because a single-token "command" (no spaces at
+  all) IS the payload, not a "name" with hidden arguments after it — this was the one gap the
+  "command" surface still had after the allowlist alone: a bare dropbox/Slack/Square/Mapbox/
+  SSH-key/JWT-shaped token with no other text would otherwise have been shown whole as its own
+  "program name". A command that passes the allowlist still runs through the present per-line
+  rule underneath (`hide_tool_text`) — defense in depth, not a replacement.
+  **Allowlist** (to add a program: add its name — and, if it should be restricted to a fixed set
+  of subcommands, that set — to `_ALLOWED_SUBCOMMANDS`/`_BARE_ALLOWED_PROGRAMS` in
+  `feed_core.py`; add it to the SECOND, output list too only if its own output structurally never
+  holds a file's contents): `git` (`status add commit push pull fetch log branch checkout switch
+  merge rebase worktree rev-parse diff show`), `ls`, `pwd`, `mkdir`, `swift`, `swiftc`,
+  `xcodebuild`, `dotnet` (`build test restore publish`), `npm`/`pnpm`/`yarn` (`run test ci
+  install`), `npx` (`hyperframes tsc ng vitest eslint prettier`), `node`/`python3` with a script
+  FILE argument (never `-c`/`-e`), `bash` with a script under `Tools/`, `pytest`, `harness`,
+  `ffmpeg`, `ffprobe`, and a bare `cd <path>`.
+- **Output (`feed_core.output_is_allowed` / `build_output_display`).** Shown only after a SHOWN
+  command whose own program is on a SECOND, smaller allowlist — the same list minus `git diff`/
+  `show`/`log` (each can print a file's own contents) and minus `node`/`python3`/`cd` entirely (an
+  ad-hoc script's stdout is unpredictable; `cd` has no output worth showing). Otherwise the whole
+  output collapses to one line, `"[output hidden]"`. A result line whose own JSON did not parse —
+  the log writer cut it mid-field — never shows output either way, whatever the command. Output
+  that IS shown still passes the present per-line rule underneath, same as a shown command.
+- **Steps (`feed_core._step_label`).** Per kind: a `terminal` step reuses the command rule above
+  verbatim. A `read`/`edit` step shows the file's own BASE NAME only — extracted from the
+  argument, shown only when it looks like a real filename (has a `name.ext` shape) and the name
+  itself passes the present per-line rule; never any other part of the argument. A `search` step
+  uses the same base-name rule, but only looks for one AFTER the first comma in the argument — the
+  first part is the search PATTERN and is never shown, matched or not. A `web` step shows the
+  URL's HOST only, never its path or query. Every other kind (`agent`/`other`) shows its verb and
+  nothing else, ever.
+- **Free text (`feed_core.redact`, item 4).** `redact()` gained an optional `replacement`
+  parameter (default `"[redacted]"`) and a first check, ahead of its usual per-pattern masking:
+  when the text holds an opaque run, a known vendor prefix, or a password-taking tool WITH
+  ARGUMENTS (a bare mention of the tool with nothing after it is an ordinary sentence and is left
+  alone), the WHOLE text is replaced by `replacement` rather than partially masked — production
+  callers pass their own role/state word (a PM title becomes `"PM"`, a status/progress label
+  becomes `"working"`, a task title becomes its own role). A sentence with none of these three
+  shapes (`"token refresh tests"`) is untouched by this check and still goes through the existing
+  patterns exactly as before.
+- **Counts (item 5).** `stats` (an optional dict threaded through `build_feed`/`build_terminal`,
+  never part of the feed contract) now also carries `commands_total`/`commands_shown` and
+  `output_blocks_total`/`output_blocks_shown` — one count per whole command/output block, not per
+  line, alongside the existing `steps_total`/`steps_hidden`.
+
+**What is explicitly still left** (the brief's own ask, item 6): a build or test tool from the
+allowlist above that itself prints a secret in its own normal, structured output — in a form none
+of the per-line rules (sensitive word, opaque run, vendor prefix, password-tool mention) happens
+to catch — is shown. Two concrete examples found by `attack2.py` and left UNFIXED on purpose (both
+outside the brief's own Done line, and fixing them the obvious way — one new per-line pattern per
+tool name — is exactly the losing race item 1 was turned around to avoid): a command already on
+the OUTPUT allowlist (e.g. `swift build`) whose own stdout happens to contain a password-CLI-style
+fragment that the current per-line rule does not recognize as sensitive; and a free-text sentence
+naming a password-taking tool the current `_PASSWORD_TOOL_RE` does not enumerate (there are far
+more such CLIs in the world than any fixed list will ever cover). Both degrade safely in the
+direction of SHOWING real content, not of hiding it — they are a real, acknowledged gap in the
+per-line safety net, not a false "0 leaks" claim about the allowlist gate itself.
 
 

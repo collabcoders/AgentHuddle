@@ -68,6 +68,20 @@
 - Next steps: item 6 (README), then the full Done checklist (harness verify, CI, board).
 - Blockers: none.
 
+## 2026-12-25 22:05 — server lane round 4 item 6: README documents the allowlists
+- What changed: added a "Round 4" README section: the allowlists themselves (and how to add a
+  program to either one), the per-kind step rules, the free-text whole-wipe rule, and the counts.
+  Corrected round 3's own "ONLY this mechanism" claim in place (a denylist has the same losing
+  race a masking allowlist does — round 4's own 2nd attack proved it) rather than leaving it to
+  silently contradict round 4. Stated plainly what is left, per the brief's own instruction: a
+  build/test tool on the output allowlist whose own stdout holds a secret shape the present
+  per-line rule does not recognize, and a free-text sentence naming a password tool outside
+  `_PASSWORD_TOOL_RE`'s fixed list — both acknowledged gaps in the per-line safety net, not a
+  false claim about the allowlist gate.
+- Current state: `bash Tools/test-server.sh` 132/132 green, docs match the code.
+- Next steps: `harness verify server`, CI on the final SHA, `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 21:05 — server lane round 3 items 3-7: fail-closed, working_since, titles, order
 - What changed:
   - **Item 3**: `_reduced_free_text(state, percent)` — without the real Hermes redactor, a task's
