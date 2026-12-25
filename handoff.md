@@ -11,6 +11,24 @@
 
 ## Log
 
+## 2026-12-25 15:20 — scaffold dev
+- What changed: `Tools/test.sh` (green on Linux: `SUMMARY: 17 passed, 0 failed`), `Tools/run-app.sh`,
+  `Tools/ci_comment.py`, `.vscode/{launch,tasks,settings}.json`, `THIRD_PARTY_NOTICES.md` (full
+  MIT text + copyright line from `oss-ref/LICENSE`, upstream repo + commit `00d7efb`).
+  `Server/huddle/dashboard/{manifest.json,plugin_api.py}` (stub `GET /feed` returns an empty,
+  contract-valid `HuddleFeed` JSON — snake_case, `version` 1, real `generated_at`).
+  `Server/huddle/tests/test_plugin_api.py` (mounts the router in a bare FastAPI app, per the
+  xcode-project-from-linux skill's rule that a 401 from the real gateway proves nothing about a
+  route). `Tools/test-server.sh` (auto-creates `Tools/.server-venv` with fastapi/httpx/pytest if
+  the system python lacks them, prints `SUMMARY: N passed, M failed`) — green: 3/3.
+- Current state: `bash Tools/test.sh` 17/17 green, `bash Tools/test-server.sh` 3/3 green, both on
+  this Linux box. Xcode project generated and `pbxcheck.py`-clean (previous entry); nothing built
+  on a Mac yet.
+- Next steps: `.harness.json`, `.github/workflows/ci.yml`, `docs/design/feed-contract.md` +
+  `docs/design/answer-path.md`, `claims.json`, RUN_LOCAL.md/MEMORY.md updates, `harness doctor
+  --save`, then push and dispatch the first Mac CI run.
+- Blockers: none.
+
 ## 2026-12-25 15:05 — scaffold dev
 - What changed: `Tools/gen_xcodeproj.py` (copied + constants changed: app `Agent Huddle`, tests
   `Agent HuddleTests`, module `Agent_Huddle`, bundle id `com.collabcoders.AgentHuddle`, team

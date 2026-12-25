@@ -1,0 +1,8 @@
+{
+  "name": "huddle",
+  "label": "Agent Huddle",
+  "description": "Read-only team feed for the Agent Huddle Mac app",
+  "icon": "Bot",
+  "version": "0.1.0",
+  "api": "plugin_api.py"
+}

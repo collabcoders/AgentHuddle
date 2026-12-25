@@ -28,3 +28,5 @@ Package.resolved
 __pycache__/
 *.pyc
 .venv/
+Tools/.server-venv/
+.pytest_cache/
