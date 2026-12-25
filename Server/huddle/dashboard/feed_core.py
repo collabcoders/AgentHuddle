@@ -177,12 +177,31 @@ _BARE_KV_SECRET = re.compile(
 # "scheme://user:pass@host" credentials in a URL — likewise applied always, not only as fallback.
 _URL_CREDENTIALS = re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/:@]+):([^\s/:@]+)@")
 
+# A JSON (or escaped-JSON-in-JSON — logs hold JSON inside JSON) key:value pair whose key contains
+# key/token/secret/password/pwd/credential, e.g. {"password": "..."} or \"api_key\": \"...\" —
+# one of the brief's explicit hard-gate cases. Applied ALWAYS and FIRST, independent of whether
+# the real Hermes redactor is importable at all: this is too basic/universal a shape to leave to a
+# single dependency, even though Hermes' own JSON-field pass (when available) also covers it.
+_JSON_KV_SECRET = re.compile(
+    r'(\\?"[A-Za-z0-9_-]*(?:key|token|secret|password|passwd|pwd|credential)[A-Za-z0-9_-]*\\?"'
+    r'\s*:\s*)\\?"([^"\\]*(?:\\.[^"\\]*)*)\\?"',
+    re.I,
+)
+
 
 def _mask_bare_kv_secret(m: "re.Match[str]") -> str:
     value = m.group(2)
     if value in ("***", '"***"', "'***'") or "[redacted" in value:
         return m.group(0)  # already redacted by an earlier pass; leave it alone
     return f"{m.group(1)}=[redacted]"
+
+
+def _mask_json_kv_secret(m: "re.Match[str]") -> str:
+    if "[redacted" in m.group(2) or m.group(2) == "***":
+        return m.group(0)
+    prefix = m.group(1)
+    quote = '\\"' if prefix.rstrip().endswith('\\"') else '"'
+    return f"{prefix}{quote}[redacted]{quote}"
 
 
 def redact(text: Optional[str]) -> str:
@@ -192,6 +211,7 @@ def redact(text: Optional[str]) -> str:
         return ""
     out = _drop_unterminated_private_key_blocks(text)
     out = _CURL_BASIC_AUTH.sub(_mask_curl_basic_auth, out)
+    out = _JSON_KV_SECRET.sub(_mask_json_kv_secret, out)
     out = _PRIVATE_KEY_BLOCK.sub("[redacted-private-key]", out)
     for pat in _SECRET_PATTERNS:
         out = pat.sub("[redacted]", out)

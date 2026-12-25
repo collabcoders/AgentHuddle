@@ -16,6 +16,17 @@ PLUGIN_DIR = str(Path(__file__).resolve().parents[1] / "dashboard")
 sys.path.insert(0, PLUGIN_DIR)
 
 import feed_core  # noqa: E402
+import pytest  # noqa: E402
+
+
+@pytest.fixture
+def force_redactor(monkeypatch):
+    """Forces `feed_core.redactor_available()` True with a pass-through stand-in, regardless of
+    whether /opt/hermes exists on THIS host (it does not on a Mac CI runner — this plugin's real
+    deployment target is the VPS, where it always does). Structural tests (step labels, terminal
+    shape) test wiring, not Hermes' own redaction content, so a stand-in is the right double here;
+    `_SECRET_PATTERNS`/`_JSON_KV_SECRET`/etc. still run unconditionally underneath it."""
+    monkeypatch.setattr(feed_core, "_HERMES_REDACT", lambda text, force=False: text)
 
 
 # --------------------------------------------------------------------------------- redaction
@@ -157,9 +168,15 @@ def test_redact_non_string_input_never_raises():
 
 
 def test_redactor_available_reflects_real_import():
-    """The real Hermes redactor must actually be loaded on this box (never a given off it — the
-    hard gate's primary defense), proven by actually importing it, not by assumption."""
-    assert feed_core.redactor_available() is True
+    """The real Hermes redactor loads whenever /opt/hermes exists on this host (the VPS this
+    plugin actually runs on always has it) — proven by actually importing it, not assumed. A
+    CI/dev machine without /opt/hermes at all (this plugin's test suite is portable) correctly
+    reports unavailable instead; `test_redact_fails_closed_without_the_real_redactor` below covers
+    that path explicitly."""
+    if os.path.isdir("/opt/hermes"):
+        assert feed_core.redactor_available() is True
+    else:
+        assert feed_core.redactor_available() is False
 
 
 def test_redact_fails_closed_without_the_real_redactor(monkeypatch):
@@ -287,7 +304,7 @@ def test_parse_log_lines_skips_header_and_matches_rows():
     assert all(len(ts) == 8 for ts, _, _ in lines)
 
 
-def test_build_steps_kind_and_label_and_cap():
+def test_build_steps_kind_and_label_and_cap(force_redactor):
     lines = feed_core._parse_log_lines(SAMPLE_LOG)
     steps = feed_core.build_steps(lines)
     kinds = [s["kind"] for s in steps]
@@ -309,7 +326,7 @@ def test_build_steps_last_step_state_matches_agent_state():
     assert all(s["state"] == "done" for s in done_steps[:-1])
 
 
-def test_build_steps_caps_at_twelve():
+def test_build_steps_caps_at_twelve(force_redactor):
     lines = []
     for i in range(20):
         lines.append((f"00:00:{i:02d}", "tool", f"-> read_file(file{i}.txt)"))
@@ -318,7 +335,7 @@ def test_build_steps_caps_at_twelve():
     assert steps[-1]["label"] == "Read file19.txt"
 
 
-def test_build_terminal_pairs_command_and_output():
+def test_build_terminal_pairs_command_and_output(force_redactor):
     lines = feed_core._parse_log_lines(SAMPLE_LOG)
     term = feed_core.build_terminal(lines)
     assert term == {"command": "git status --short", "output": "clean tree"}
@@ -329,7 +346,7 @@ def test_build_terminal_none_when_no_terminal_call():
     assert feed_core.build_terminal(lines) is None
 
 
-def test_build_terminal_redacts_and_caps_output():
+def test_build_terminal_redacts_and_caps_output(force_redactor):
     secret_body = "b" * 40
     long_secret_output = "x" * 10 + " ghp_" + secret_body + " " + "y" * 3000
     lines = [

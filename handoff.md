@@ -110,6 +110,28 @@
 - Next steps: `harness verify server` again, then CI.
 - Blockers: none.
 
+## 2026-12-25 19:25 — server lane round 2, CI found a real portability gap, now closed
+- What changed: Mac CI (run 51825925485) failed `Server plugin tests` — the Mac runner has no
+  `/opt/hermes` at all (this plugin's real deployment target is the VPS, which always does), so
+  `redactor_available()` correctly reported False there (fail-closed working as designed), but
+  five tests had assumed Hermes is always importable and broke: (1) `test_redact_json_secret_...`
+  genuinely needed a fix, not just the test — this module's own patterns had no JSON-quoted-key
+  coverage at all (`"password": "..."`/escaped-JSON-in-JSON), relying entirely on Hermes for one
+  of the brief's own explicit hard-gate cases; added `_JSON_KV_SECRET`, applied ALWAYS and FIRST,
+  independent of Hermes. (2) Four structural tests (`build_steps`/`build_terminal` label/shape
+  assertions) don't test Hermes' own redaction content, so they now use a new `force_redactor`
+  fixture (a pass-through stand-in for `_HERMES_REDACT`) to stay host-independent; this module's
+  own always-on patterns still run underneath it. (3)
+  `test_redactor_available_reflects_real_import` is now conditional on `/opt/hermes` actually
+  existing on the current host, asserting True on the VPS and False elsewhere, instead of assuming
+  one host everywhere.
+- Current state: `bash Tools/test-server.sh` 66/66 green BOTH with Hermes importable (normal, this
+  box) and with it deliberately blocked (simulating the Mac runner) — verified both paths directly,
+  not assumed. `bash Tools/test.sh` (Swift core, under `flock`) 183/183. `harness verify server`:
+  only the expected `build` NOT RUN (platform darwin required, this host is linux).
+- Next steps: re-dispatch Mac CI on the new SHA and wait for green.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.
