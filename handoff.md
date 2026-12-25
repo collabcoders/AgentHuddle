@@ -55,6 +55,20 @@
 - Next steps: push, dispatch Mac CI, confirm Build+Test green with `Executed 88 tests`, report.
 - Blockers: none.
 
+## 2026-12-25 — shell lane — CI GREEN (run 51802974715, head e310584)
+- CI result: all steps succeeded — Project-file-is-generated check, Build, Test (`Executed 90
+  tests, with 0 failures` = base 70 (68 Linux-side `swift test` + 2 Mac-only
+  `SnapshotRunnerTests`) + this lane's 20 new `AttentionRulesTests`), Server plugin tests (3
+  passed), App opens, Snapshots, snapshot artifact uploaded, build log uploaded. No Linux
+  regression (`bash Tools/test.sh` 88/88, `bash Tools/test-server.sh` 3/3 on this box before
+  dispatch). Posted `done` to the run board.
+- Current state: shell lane's gates (test/server/build) all green on this exact SHA. Nothing
+  left to do for this lane.
+- Next steps: none for shell; the PM wires `Sound.playFinished()`/`AttentionRules.soundToPlay`/
+  `notificationBody`/`idsToWithdraw` into the frozen `AgentHuddleApp.swift` after merge (per the
+  board's pinned contract), and merges this branch.
+- Blockers: none.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.
