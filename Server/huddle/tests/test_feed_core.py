@@ -463,6 +463,226 @@ def test_build_steps_keeps_only_the_verb_when_argument_flagged():
     assert steps[-1]["label"] == "Read"
 
 
+# ---------------------------------------------------- round 4: allowlist, not denylist (items 1-4)
+#
+# The user's own correction after the first pass: "a log line needs the form `-> terminal(...)`,
+# and a test must first prove that a harmless line is shown, or its zero means nothing." Every
+# "0 leaks" assertion below is paired with its own positive control proving the SAME function
+# still shows real, harmless content — otherwise hiding everything unconditionally would also
+# score "0 leaks" and the assertion would be meaningless.
+
+def test_build_terminal_shows_a_harmless_command_and_output_control():
+    """The positive control the brief's own Done line also runs via attack2.py's six \"good\"
+    commands — proven here too, against a REAL ``-> terminal(...)`` log line, not a bare string."""
+    lines = _agent_lines_for_command("git status --short") + [
+        ("00:00:01", "result", json.dumps({"output": "clean tree", "exit_code": 0}))]
+    term = feed_core.build_terminal(lines)
+    assert term == {"command": "git status --short", "output": "clean tree"}
+
+
+def test_build_steps_shows_a_harmless_terminal_step_control():
+    steps = feed_core.build_steps(_agent_lines_for_command("git status --short"))
+    assert steps[-1]["label"] == "Run git status --short"
+
+
+def test_build_steps_shows_a_harmless_read_step_basename_control():
+    steps = feed_core.build_steps([("00:00:00", "tool", "-> read_file(src/HuddleStore.swift)")])
+    assert steps[-1]["label"] == "Read HuddleStore.swift"
+
+
+def test_build_steps_shows_a_harmless_web_step_host_control():
+    steps = feed_core.build_steps([("00:00:00", "tool", "-> web_extract(https://example.com/a?x=1)")])
+    assert steps[-1]["label"] == "Web example.com"
+
+
+_GOOD_COMMANDS = ("git status --short", "git push -q origin main", "swift build -c release",
+                   "bash Tools/test.sh", "npx hyperframes render . -o 01-hook.mp4",
+                   "cd /opt/data/projects/a && git status")
+_BAD_COMMANDS = ("cat f", "grep -rn x .", "env", "curl https://x", "some-tool run",
+                  "git status && cat f", "swift build; cat f", "swift build | tee f",
+                  'bash -c "cat f"', "git status\\ncat f", "git status\ncat f",
+                  "ls $(cat f)", "ls `cat f`", "FOO=1 cat f", "bash -c 'rm -rf /'",
+                  "node -e \"require('fs').readFileSync('f')\"", "mkdir -p x; cat f")
+
+
+def test_command_is_harmless_every_good_command_is_true():
+    for cmd in _GOOD_COMMANDS:
+        assert feed_core.command_is_harmless(cmd), f"should be harmless: {cmd!r}"
+
+
+def test_command_is_harmless_every_bad_command_is_false():
+    for cmd in _BAD_COMMANDS:
+        assert not feed_core.command_is_harmless(cmd), f"should NOT be harmless: {cmd!r}"
+
+
+def test_command_is_harmless_git_mkdir_ls_are_exempt_from_the_short_flag_refusal():
+    """\"except for git, mkdir and ls\" — brief item 1's own carve-out (mkdir -p / git log -p /
+    git push -u are all routine)."""
+    assert feed_core.command_is_harmless("mkdir -p a/b/c")
+    assert feed_core.command_is_harmless("git log -p")
+    assert feed_core.command_is_harmless("git push -u origin main")
+    assert feed_core.command_is_harmless("ls -a")
+
+
+def test_command_is_harmless_refuses_short_flag_for_other_programs():
+    assert not feed_core.command_is_harmless("npm -u run install")
+    assert not feed_core.command_is_harmless("npm run install -psomething")
+
+
+def test_command_is_harmless_node_python_need_a_script_file_never_dash_c():
+    assert feed_core.command_is_harmless("node Tools/build.js")
+    assert feed_core.command_is_harmless("python3 Tools/build.py")
+    assert not feed_core.command_is_harmless("node -e \"1\"")
+    assert not feed_core.command_is_harmless("python3 -c \"import os\"")
+
+
+def test_command_is_harmless_bash_needs_a_tools_script():
+    assert feed_core.command_is_harmless("bash Tools/test.sh")
+    assert not feed_core.command_is_harmless("bash /tmp/x.sh")
+    assert not feed_core.command_is_harmless("bash -c echo hi")
+
+
+def test_command_segments_none_on_unparseable_or_empty():
+    assert feed_core._command_segments("") is None
+    assert feed_core._command_segments("   ") is None
+    assert feed_core._command_segments("echo 'unterminated") is None   # the log writer cut it
+
+
+def test_output_is_allowed_second_list_excludes_git_diff_show_log():
+    assert feed_core.output_is_allowed("git status")
+    assert not feed_core.output_is_allowed("git diff")
+    assert not feed_core.output_is_allowed("git show HEAD")
+    assert not feed_core.output_is_allowed("git log")
+
+
+def test_output_is_allowed_excludes_node_python_and_cd():
+    assert not feed_core.output_is_allowed("node Tools/x.js")
+    assert not feed_core.output_is_allowed("python3 Tools/x.py")
+
+
+def test_build_terminal_cut_result_json_never_shows_output():
+    """Brief items 1/2: \"when the log writer cut the command, treat it as not parsed\" — proven
+    here for a cut RESULT line (same principle): a harmless command, truncated result JSON."""
+    whole = json.dumps({"output": "clean tree plus extra tail text", "exit_code": 0})
+    lines = _agent_lines_for_command("git status --short")[:1] + [("00:00:01", "result", whole[:-10])]
+    term = feed_core.build_terminal(lines)
+    assert term["output"] == feed_core.OUTPUT_HIDDEN
+
+
+# -------------------------------------------------------------------------- round 4 item 3: steps
+
+def test_step_label_search_never_shows_the_pattern_only_a_trailing_file():
+    steps = feed_core.build_steps(
+        [("00:00:00", "tool", "-> search_files(" + _r(10, "secretpattern") + ", src/App.swift)")])
+    label = steps[-1]["label"]
+    assert "App.swift" in label
+    assert not _leaks_any_window(_r(10, "secretpattern"), label)
+
+
+def test_step_label_search_with_no_trailing_file_shows_only_verb():
+    steps = feed_core.build_steps(
+        [("00:00:00", "tool", "-> search_files(" + _r(10, "barepattern") + ")")])
+    assert steps[-1]["label"] == "Search"
+
+
+def test_step_label_edit_shows_basename_only_not_full_path():
+    steps = feed_core.build_steps(
+        [("00:00:00", "tool", "-> patch(/opt/data/projects/secretproj/src/Widget.swift)")])
+    assert steps[-1]["label"] == "Edit Widget.swift"
+    assert "secretproj" not in steps[-1]["label"]
+
+
+def test_step_label_agent_kind_never_shows_an_argument():
+    steps = feed_core.build_steps(
+        [("00:00:00", "tool", "-> delegate_task(" + _r(10, "delegarg") + ")")])
+    assert steps[-1]["label"] == "Delegate"
+
+
+def test_step_label_terminal_kind_uses_the_command_allowlist():
+    steps = feed_core.build_steps(_agent_lines_for_command("cat " + _r(10, "catsecret")))
+    assert steps[-1]["label"] in ("Run", "Run cat [details hidden]")
+    assert not _leaks_any_window(_r(10, "catsecret"), steps[-1]["label"])
+
+
+# ---------------------------------------------------------------- round 4 item 4: free text wipe
+
+def test_redact_wipes_whole_text_for_opaque_run():
+    secret = _r(32, "opaquefreetext")
+    out = feed_core.redact(f"using {secret} for the build", replacement="working")
+    assert out == "working"
+    assert not _leaks_any_window(secret, out)
+
+
+def test_redact_wipes_whole_text_for_vendor_prefix():
+    secret = "ghp_" + _r(36, "vendorfreetext")
+    out = feed_core.redact(f"token is {secret}", replacement="PM")
+    assert out == "PM"
+
+
+def test_redact_wipes_whole_text_for_password_tool_with_arguments():
+    out = feed_core.redact("sshpass -p " + _r(10, "pwtoolargs") + " ssh host", replacement="done")
+    assert out == "done"
+
+
+def test_redact_bare_password_tool_mention_with_no_arguments_is_not_wiped():
+    """\"with arguments\" — a bare tool NAME with nothing after it is an ordinary sentence, not an
+    invocation, and must NOT be wiped."""
+    out = feed_core.redact("we should look at mysql")
+    assert out == "we should look at mysql"
+
+
+def test_redact_ordinary_sentence_stays():
+    assert feed_core.redact("token refresh tests") == "token refresh tests"
+
+
+def test_redact_default_replacement_is_redacted_bracket():
+    secret = _r(30, "defaultreplacement")
+    assert feed_core.redact(f"blob {secret} end") == "[redacted]"
+
+
+# --------------------------------------------- round 4: fresh fixtures (own concatenation, PM's
+# attack2.py asserts its own controls and is never imported/edited here)
+
+def _item4_new_tool_fixtures():
+    """A SAMPLE of the password-taking CLIs PM's 2nd attack added beyond round 3's own list —
+    built fresh here by concatenation, not imported from attack2.py."""
+    f = {}
+    f["sqlcmd"] = ("sqlcmd -S h -U sa -P " + _r(10, "sqlcmdfx") + " -Q \"select 1\"", _r(10, "sqlcmdfx"))
+    f["redis-cli"] = ("redis-cli -h h -a " + _r(10, "rediscli") + " ping", _r(10, "rediscli"))
+    f["zip -P"] = ("zip -P " + _r(10, "zipfx") + " a.zip b", _r(10, "zipfx"))
+    f["ssh-keygen -N"] = ("ssh-keygen -t ed25519 -N " + _r(10, "sshkeygenfx") + " -f k", _r(10, "sshkeygenfx"))
+    f["az login -p"] = ("az login -u bob -p " + _r(10, "azloginfx"), _r(10, "azloginfx"))
+    f["dropbox-shaped"] = ("sl." + _r(50, "dropboxfx"), _r(50, "dropboxfx"))
+    f["slack-xoxc-shaped"] = ("xoxc-" + _r(40, "xoxcfx"), _r(40, "xoxcfx"))
+    return f
+
+
+def test_build_terminal_new_fixtures_not_leaked_as_command():
+    for name, (raw, secret) in _item4_new_tool_fixtures().items():
+        term = feed_core.build_terminal(_agent_lines_for_command(raw))
+        result = term["command"] if term else ""
+        assert not _leaks_any_window(secret, result), f"leaked as command: {name}"
+
+
+def test_build_terminal_new_fixtures_not_leaked_as_output_of_an_unsafe_command():
+    for name, (raw, secret) in _item4_new_tool_fixtures().items():
+        lines = [("00:00:00", "tool", "-> terminal(cat f)"),
+                 ("00:00:01", "result", json.dumps({"output": raw, "exit_code": 0}))]
+        term = feed_core.build_terminal(lines)
+        result = term["output"] if term else ""
+        assert not _leaks_any_window(secret, result), f"leaked as output: {name}"
+        assert result == feed_core.OUTPUT_HIDDEN   # "cat" is never an allowed-output command
+
+
+def test_build_steps_new_fixtures_not_leaked_as_argument():
+    for name, (raw, secret) in _item4_new_tool_fixtures().items():
+        if ")" in raw:
+            continue   # not a valid bare argument for a tool-call line
+        steps = feed_core.build_steps([("00:00:00", "tool", f"-> terminal({raw})")])
+        label = steps[-1]["label"] if steps else ""
+        assert not _leaks_any_window(secret, label), f"leaked as step argument: {name}"
+
+
 # ------------------------------------------------------------------------------------- origin
 
 def test_parse_origin_slack_group():
@@ -1286,6 +1506,16 @@ def test_build_feed_real_opt_data():
     print(f"real /opt/data: terminal lines "
           f"{stats.get('terminal_lines_hidden', 0)} hidden of {stats.get('terminal_lines_total', 0)} total; "
           f"steps {stats.get('steps_hidden', 0)} hidden of {stats.get('steps_total', 0)} total")
+    cmd_total = stats.get("commands_total", 0)
+    cmd_shown = stats.get("commands_shown", 0)
+    out_total = stats.get("output_blocks_total", 0)
+    out_shown = stats.get("output_blocks_shown", 0)
+    steps_total = stats.get("steps_total", 0)
+    steps_shown = steps_total - stats.get("steps_hidden", 0)
+    print(f"real /opt/data (brief item 5 counts): commands {cmd_shown} shown / "
+          f"{cmd_total - cmd_shown} hidden of {cmd_total}; output blocks {out_shown} shown / "
+          f"{out_total - out_shown} hidden of {out_total}; steps {steps_shown} shown / "
+          f"{steps_total - steps_shown} hidden of {steps_total}")
 
     body = json.dumps(feed, sort_keys=True)
     if feed_core.redactor_available():

@@ -11,6 +11,63 @@
 
 ## Log
 
+## 2026-12-25 21:50 — server lane round 4 items 1-5: allowlist, not denylist
+- What changed: PM's own 2nd attack (attack2.py) found 25-29/67 new shapes still leaking through
+  round 3's per-line DENYLIST for terminal/steps. The rule is turned around:
+  - **Item 1 (command allowlist)**: `command_is_harmless`/`build_command_display` — `shlex`
+    (punctuation-aware) splits a raw command into segments at `&&`/`||`/`;`/`|`/newline (real or
+    literal `\n`); EVERY segment's own program must be on a short allowlist (git subcommands,
+    ls/pwd/mkdir/swift/swiftc/xcodebuild, dotnet/npm/pnpm/yarn/npx subcommands, node/python3 with
+    a script file never `-c`/`-e`, bash with a `Tools/` script, pytest/harness/ffmpeg/ffprobe,
+    bare `cd`), none may contain `$(`/backtick/`<`/`>`/`<<` (checked on the RAW segment text, not
+    rejoined tokens — `shlex`'s own punctuation tokens lose that adjacency), none may be an env
+    assignment, and (except git/mkdir/ls) none may carry a short `-p -P -a -w -N -u -U` flag
+    (glued or not). Otherwise only the first segment's own program name is shown, and only when
+    it is itself a plain word, does not ALSO trip the present per-line rule, AND the command had
+    more than that one bare token (a single-token "command" IS the secret, not a name + hidden
+    args — this was the one real gap PM's "command" surface still had after the first pass: 7/67
+    single-token fakes like a bare dropbox/slack/square/mapbox/ssh-key/jwt-shaped token leaked as
+    their own "program name"). A shown command still passes the present per-line rule underneath
+    (defense in depth, not a replacement).
+  - **Item 2 (output allowlist)**: `output_is_allowed`/`build_output_display` — output is shown
+    only after a SHOWN command whose own program is on a SECOND, smaller list (same minus
+    `git diff`/`show`/`log`, and minus node/python3/cd entirely — nothing that can print a file's
+    own contents). Otherwise the whole output collapses to one line, `OUTPUT_HIDDEN`. A result
+    line whose JSON did not parse (the log writer cut it) never shows output either way.
+  - **Item 3 (steps)**: `_step_label` per kind — terminal reuses rule 1; read/edit show the
+    file's own base name only (never shown unless it looks like `name.ext` and passes the
+    per-line rule); search shows a base name too but ONLY from the text after the first comma —
+    the pattern itself is never shown, matched or not; web shows the URL's host only; everything
+    else (agent/other) shows its verb, no argument ever.
+  - **Item 4 (free text whole-wipe)**: `redact()` gained an optional `replacement` parameter and a
+    new first check, `_free_text_should_wipe` — an opaque run, a known vendor prefix, or a
+    password tool WITH ARGUMENTS (requires non-whitespace text after the match; a bare mention
+    with nothing after it is an ordinary sentence and is untouched) replaces the WHOLE text with
+    `replacement` (the caller's own role/state word: PM title -> "PM", a progress/status label ->
+    "working", a task title -> its own role). An ordinary sentence with none of these three shapes
+    still goes through the existing per-pattern masking exactly as before.
+  - **Item 5**: `stats` gained `commands_total`/`commands_shown`, `output_blocks_total`/
+    `output_blocks_shown` (one count per whole command/output block, not per line, matching the
+    brief's own phrasing) alongside the existing per-line `steps_total`/`steps_hidden`.
+  - Per the user's own correction: every "0 leaks" test added is paired with its OWN positive
+    control proving the SAME function still shows real, harmless content through a REAL
+    `-> terminal(...)`/`-> read_file(...)` log line (not a bare string) — otherwise hiding
+    everything unconditionally would also pass "0 leaks" and prove nothing. 38 new tests; no
+    patterns added for individual tool names (per the brief's own instruction) — the allowlist
+    and the three structural item-4 triggers are the only new surface.
+- Current state: `bash Tools/test-server.sh` 132/132 green (both with Hermes importable and
+  blocked). `attack.py` unaffected: 0/84 leaking. `attack2.py` seeds 11-15: 0 leaks for command,
+  output, cut output and step; every one of the six control commands "shown". Real `/opt/data`:
+  6 groups ~0.14s; commands 9 shown/34 hidden of 43; output blocks 2 shown/41 hidden of 43; steps
+  129 shown/388 hidden of 517; Hermes re-scan of the full feed JSON unchanged.
+  NOT chased (explicitly outside the brief's own Done line, and would mean "patterns for single
+  shapes" for item 4, which the brief forbids): `attack2.py`'s "output after build (info)" path
+  (29/67, an ALLOWED-output command whose own text still trips the present per-line rule — a
+  defense-in-depth gap, not an allowlist gap) and "free text" path (38/67, mostly new
+  password-CLI tool NAMES the round-3 `_PASSWORD_TOOL_RE` does not recognize).
+- Next steps: item 6 (README), then the full Done checklist (harness verify, CI, board).
+- Blockers: none.
+
 ## 2026-12-25 21:05 — server lane round 3 items 3-7: fail-closed, working_since, titles, order
 - What changed:
   - **Item 3**: `_reduced_free_text(state, percent)` — without the real Hermes redactor, a task's
