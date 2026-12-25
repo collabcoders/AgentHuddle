@@ -17,6 +17,23 @@
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
 
+## 2026-12-25 — lane `prompts` — step 6: answer-path.md — what attaching itself does (brief item 2)
+- What changed: `docs/design/answer-path.md` — new "PromptWatcher: the one socket that reads open
+  prompts" section, traced end to end with exact file:line: `session.resume`'s compression
+  resolution (`session_controls.py:911-954`), the LOCAL-only policy refresh that never fires for a
+  Slack session (`:968-979`), `omit_messages` -> `history=False` at its real call site (`:982`,
+  `:990`), `SessionAuthority.attach`'s own side effects (`session_authority.py:452` —
+  `session:read` re-check, join as subscriber, cancel a pending close, `reask_on_attach` ->
+  `session_deferred_pick.py:42` — only re-presents an ALREADY-PENDING guarded pick, never creates
+  one), the reply fields used (`:1019`, `:1024`), the shared event-frame shape
+  (`session_events.py:162`), `session.detach`'s exact param set (`:1042`) and why omitting
+  `end_reason` matters (`session_authority.py:561-564`), reconnect/refusal/id-mapping behaviour,
+  and a "who builds what" + unproven section matching the rest of the document's conventions.
+- Current state: `bash Tools/test.sh` 203/203 (doc-only change, no code touched).
+- Next steps: `harness verify prompts`, then dispatch Mac CI and wait for it; `swarm post ... done`
+  once green.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — step 5: PromptWatcherTests (brief item 7, Mac-only)
 - What changed: `Agent HuddleTests/PromptTests.swift` — added a second `#if canImport(HuddleCore)
   / #else` block (same pattern as `AnswerTests.swift`'s `AnswerSocketTests`): `FakePromptConnection`

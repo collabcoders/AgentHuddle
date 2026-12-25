@@ -225,3 +225,110 @@ read from `/opt/hermes` source, not observed on the wire. Specifically unproven:
 Fallback (also unproven end-to-end, link-probe.md item 2): if the wire answer is rejected, post
 the answer into the agent's Slack thread instead (`slack_url` on the `HuddleAgent`/`HuddleGroup`)
 — "Type in Slack" / "In Slack" already exist in the UI as that same escape hatch.
+
+## PromptWatcher: the one socket that reads open prompts
+
+Lane `prompts` item 1-2: a SEPARATE, long-lived `/api/ws` connection from `AnswerSocket`'s
+(its own `PromptConnection`/`PromptTransport` seam, `App/Answer/PromptWatcher.swift`) — one
+socket for every Slack PM session the feed names (`HuddleAgent.sessionId`), never the gateway
+itself, read-only static analysis as above.
+
+### What `session.resume` (the attach) actually does — `/opt/hermes/gateway/session_controls.py:911`
+
+Traced end to end for `{session_id, omit_messages: true}`, the only params `PromptWatcher` ever
+sends:
+
+1. **Compression resolution** (`session_controls.py:911-954`): a plain, non-`local-`-prefixed
+   session id (every Slack PM session) takes the `elif row:` branch (`:948-954`) — *"a messaging
+   compression continuation attaches to its lineage root, the session its lane's turns stream to;
+   the reply names that root"* (`messaging_owner_ref`, `:954`). This is the "may name another
+   session id than asked" the brief warns about; nothing here is specific to this app, it is the
+   same resolution ANY client's `session.resume` gets.
+2. **Capability check only** (`:968` reads `.source`, `:977-979`
+   `if 'session:control' in self.actor.capabilities and ... Platform.LOCAL`): a LOCAL session's
+   launch policy is re-read on attach (`refresh_resumed_policy`) — gated to `Platform.LOCAL`,
+   so it NEVER fires for a Slack-started session, which is all this watcher ever attaches to
+   (swarm decision 2026-12-25 15:23:26: "attach only to Slack sessions"). No mutation of any kind
+   for the sessions this app watches.
+3. **`omit_messages: true` -> `history=False`** (`:982`, `:990`:
+   `self.authority.attach(self.actor, ref, history=not omit, ...)`) — skips the transcript/lineage
+   read entirely (`session_authority.py:452-490`'s `prepare_history` call is skipped when
+   `history` is false): this is the fix brief item 5/1 asked for, confirmed at its exact call site.
+4. **`SessionAuthority.attach`** (`session_authority.py:452`): re-checks `session:read`
+   (`authorize`, `:457`/`:470`/`:479` — read-only capability, already granted to any identity
+   with a matching `user_id`+`instance_id`, same as `AnswerSocket`'s own grant, above), joins this
+   connection as a subscriber (`_join_viewer`, `:482`), cancels any pending close for the session
+   now that a viewer is back (`cancel_persisted_close`, `:487`), and calls
+   `reask_on_attach` (`:488-489` -> `gateway/session_deferred_pick.py:42-50`): a no-op UNLESS a
+   *different, pre-existing* guarded destructive pick is stuck `awaiting_confirm` — then it
+   re-presents that ALREADY-PENDING pick to the newly attached viewer too, it does not create one.
+   Nothing here submits input, interrupts a turn, or steers anything.
+5. **Reply fields `resume()` returns** (`session_controls.py:1019` dict literal): `session_id`
+   (the possibly-resolved id from step 1), `subscription_id` — the exact key this connection's
+   later `session.detach` must use (`:1042`, below) — and `prompts: list(snapshot.prompts)`
+   (`:1024`, the open-prompt dicts `PromptRules.resumeOutcome`/`request(from:...)` decode).
+6. A background, off-path task (`_spawn_notice`, `session_controls.py:956-963`): a low-disk
+   auto-prune NOTICE, unrelated to any prompt or turn state; fired on every attach from every
+   client, not specific to this app.
+
+Net: attaching reads open prompts and the resolved session id/subscription id, re-checks two
+already-granted read capabilities, and (only for a LOCAL session, which this watcher never is)
+refreshes a cached policy — no submit, interrupt, steer, control or device hello, matching brief
+item 2.
+
+### Events on the same socket, after attach
+
+The gateway's event frame shape is the SAME for every event type (`session_events.py:162-189`,
+`SessionEvents.publish`): `{jsonrpc: "2.0", method: "event", params: {..., type: <event_type>,
+session_id: <LIVE/resolved id>, payload: <the prompt dict>, replay_epoch, seq}}`. `PromptWatcher`
+acts only on `approval.request`/`clarify.request` (open) and `approval.settled`/`clarify.settled`
+(answered, whether by this app, Hermes Desktop, or Slack itself — `gateway
+/session_pending_controls.py:147-149` publishes `.settled` for every viewer once ANY of them
+answers); `params.session_id` is always the LIVE/resolved id, so `PromptWatcher` reverses the
+`attachments` map it built from each session's own resume reply to find which ASKED session id
+the event belongs to (`PromptWatcher.askedSessionId(forLive:)`).
+
+### `session.detach` — giving a dropped session back
+
+`session_controls.py:1042`: `set(params) - {'end_reason', 'reset_to_session_id'} !=
+{'session_id', 'subscription_id'}` is `invalid_params` — detach needs EXACTLY the `session_id` +
+`subscription_id` pair the matching resume's reply handed back (not the asked id, when they
+differ), which is exactly what `PromptWatcher`'s `attachments` entry (`PromptRules.ResumeOutcome`)
+was kept for. Omitting `end_reason` (the only thing this app ever sends,
+`AnswerFrames.sessionDetach`) keeps it "a viewer leaving"
+(`session_authority.py:544-575`'s `detach`, the `if end_reason:` branch at `:561-564` is what
+would instead close the session for every other viewer, including Slack's own relay) — never
+taken here.
+
+### Reconnect, refusals, and the id mapping
+
+A dropped socket (`PromptConnection.receive()` throwing) clears every `attachments` entry (the
+server drops every subscription when the physical socket closes — nothing to detach, there is no
+connection left to send on) and schedules a fresh `connect()` after a growing pause (2s, 4s, 8s,
+16s, 32s, capped at 60s), re-attaching to everything still in `watchedSessionIds`. Each session's
+`session.resume` is its own independent in-flight RPC (`awaitReply` keyed by that frame's own id,
+multiplexed over the one shared `receive()` loop): a refusal or timeout for one session is silently
+dropped (brief item 1 — "a refusal for one session must not stop the others"), never surfaced via
+`onProblem`, never retried until the next `watch(sessionIds:)` call or the next reconnect.
+`onProblem` itself (D12: one plain sentence, never a raw error or token — brief item 6) special-
+cases `SessionControllerError.notSignedIn` the same way `AnswerSocketError` does; every other
+connect/read failure gets one fixed sentence, never `error.localizedDescription`.
+
+### Who builds what (prompts lane)
+
+- `Core/Answer/PromptRules.swift` (tested, `PromptTests.swift`): pure prompt-dict ->
+  `HuddleRequest` decoding (`request(from:sessionId:receivedAt:)`), the real `merging(_:prompts:)`,
+  and `resumeOutcome(result:askedSessionId:receivedAt:)` for `PromptWatcher`'s own bookkeeping.
+- `App/Answer/PromptWatcher.swift` (tested, Mac-only like `AnswerSocketTests` — App-layer, not
+  part of the Linux-compiled `HuddleCore` package): the one socket described above, behind an
+  injected `PromptConnection`/`PromptTransport` seam (its own `URLSessionWebSocketTask`
+  implementation, `maximumMessageSize` raised to 16 MB in production, same reasoning as
+  `AnswerSocket`'s).
+
+### Unproven (same caveat as the rest of this document)
+
+Everything above is read from `/opt/hermes` source with exact file:line citations, never
+exercised against a running gateway (forbidden by the brief). Specifically: whether a Slack PM
+session's `session_id` as the feed reports it is, in practice, ALWAYS already the lineage root (so
+the compression-resolution branch in step 1 above rarely or never actually fires for this app's
+traffic) is asserted from the code path, not observed on the wire.
