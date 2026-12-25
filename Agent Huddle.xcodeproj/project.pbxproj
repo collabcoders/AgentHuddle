@@ -1,0 +1,773 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		B1E7F822C5B0D8611A90EAE5 /* AgentHuddleApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1E7F822C5B0D8611A90EAE5 /* AgentHuddleApp.swift */; };
+		B1D1ACAD97D0F406299A3B12 /* HuddleStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D1ACAD97D0F406299A3B12 /* HuddleStore.swift */; };
+		B1EC4202D397BBB7B659A411 /* SnapshotRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1EC4202D397BBB7B659A411 /* SnapshotRunner.swift */; };
+		B18FAB8ECCCA359198E0B5EB /* AnswerSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18FAB8ECCCA359198E0B5EB /* AnswerSocket.swift */; };
+		B185E36A46F457633FC5DAD4 /* BrowserOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = F185E36A46F457633FC5DAD4 /* BrowserOpener.swift */; };
+		B183E44B8E7364FEFE03B190 /* KeychainTokenStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = F183E44B8E7364FEFE03B190 /* KeychainTokenStore.swift */; };
+		B10A9EA6DEA0E752443D53AD /* LoopbackListener.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10A9EA6DEA0E752443D53AD /* LoopbackListener.swift */; };
+		B160960668B4E333064405CF /* HotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = F160960668B4E333064405CF /* HotKey.swift */; };
+		B18C1722E404D06D1042FE0E /* KeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18C1722E404D06D1042FE0E /* KeyMonitor.swift */; };
+		B1439175CEF57DE5267E71DD /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1439175CEF57DE5267E71DD /* Notifier.swift */; };
+		B1506506DF18E67FDDD9F4BD /* PanelFocus.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1506506DF18E67FDDD9F4BD /* PanelFocus.swift */; };
+		B19691C5F8A27719F1C362AA /* Sound.swift in Sources */ = {isa = PBXBuildFile; fileRef = F19691C5F8A27719F1C362AA /* Sound.swift */; };
+		B164444AEE96A6D74F7F8A10 /* AnswerFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = F164444AEE96A6D74F7F8A10 /* AnswerFrames.swift */; };
+		B1B53E102A5558F5BEE55CCB /* PKCE.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B53E102A5558F5BEE55CCB /* PKCE.swift */; };
+		B10C8AF90372B08B66E5A7A3 /* AgentRole.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10C8AF90372B08B66E5A7A3 /* AgentRole.swift */; };
+		B1D0289A75BEB289D1719424 /* AgentState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D0289A75BEB289D1719424 /* AgentState.swift */; };
+		B10C370707AAE46EB7AD9FD2 /* HuddleAgent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10C370707AAE46EB7AD9FD2 /* HuddleAgent.swift */; };
+		B16B0A1946C44390005E2356 /* HuddleGroup.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16B0A1946C44390005E2356 /* HuddleGroup.swift */; };
+		B1B256477ACEE271A1C30D6F /* HuddleProgress.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B256477ACEE271A1C30D6F /* HuddleProgress.swift */; };
+		B1CB2BAC66A99939ABED2594 /* HuddleRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1CB2BAC66A99939ABED2594 /* HuddleRequest.swift */; };
+		B14B1FCAE790308DB0C3EA65 /* HuddleStep.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14B1FCAE790308DB0C3EA65 /* HuddleStep.swift */; };
+		B1574D1F918BA116B17893A5 /* LinkState.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1574D1F918BA116B17893A5 /* LinkState.swift */; };
+		B1624FEEF7941148AA99BFBD /* Protocols.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1624FEEF7941148AA99BFBD /* Protocols.swift */; };
+		B11B4F0735CE1FFFA0A40700 /* QuestionOption.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11B4F0735CE1FFFA0A40700 /* QuestionOption.swift */; };
+		B1F3144D4BCA644C38B132A2 /* RequestAnswer.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F3144D4BCA644C38B132A2 /* RequestAnswer.swift */; };
+		B132E4E72C8F60960C7A3EB8 /* StepKind.swift in Sources */ = {isa = PBXBuildFile; fileRef = F132E4E72C8F60960C7A3EB8 /* StepKind.swift */; };
+		B1AA32839C7A653F010748E5 /* TerminalSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AA32839C7A653F010748E5 /* TerminalSnapshot.swift */; };
+		B13FFC6AF6C0A3A8E9F3C456 /* DemoTeam.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13FFC6AF6C0A3A8E9F3C456 /* DemoTeam.swift */; };
+		B1FE47190BD8FED8EFAFE7CC /* FeedClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FE47190BD8FED8EFAFE7CC /* FeedClient.swift */; };
+		B123CB9964BB12D4EB41B248 /* DetailText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F123CB9964BB12D4EB41B248 /* DetailText.swift */; };
+		B10F0345629A9F33EC66C10A /* RowText.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10F0345629A9F33EC66C10A /* RowText.swift */; };
+		B1F8D2674FAECC4825CB0AB1 /* AttentionRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F8D2674FAECC4825CB0AB1 /* AttentionRules.swift */; };
+		B12864B3E82A9C14AE7D7C9F /* GroupingRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12864B3E82A9C14AE7D7C9F /* GroupingRules.swift */; };
+		B187865E3EFE4AF39083FA69 /* RequestRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F187865E3EFE4AF39083FA69 /* RequestRules.swift */; };
+		B1FD5B963D27A8247F0CEF7F /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FD5B963D27A8247F0CEF7F /* Components.swift */; };
+		B10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift */; };
+		B1FCA14870CBF8FEEB7A15F6 /* Checklist.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FCA14870CBF8FEEB7A15F6 /* Checklist.swift */; };
+		B1C6640999BEA3093AE1AD3E /* DetailHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C6640999BEA3093AE1AD3E /* DetailHeader.swift */; };
+		B1B706BA68F0217FA86EEB5E /* TerminalPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B706BA68F0217FA86EEB5E /* TerminalPanel.swift */; };
+		B165F68ACED221B4716FE5C6 /* DoneEarlierRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F165F68ACED221B4716FE5C6 /* DoneEarlierRow.swift */; };
+		B1537188841C6B3842609E3A /* GroupListScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1537188841C6B3842609E3A /* GroupListScreen.swift */; };
+		B13B9F54C3CD35C8B41150AF /* GroupRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13B9F54C3CD35C8B41150AF /* GroupRow.swift */; };
+		B1873EABE9557AA43452CBC8 /* ListHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1873EABE9557AA43452CBC8 /* ListHeader.swift */; };
+		B166D27DAD562A4FEF8D6D5D /* TeamScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F166D27DAD562A4FEF8D6D5D /* TeamScreen.swift */; };
+		B1A9FAD87CA8F2C93C7DA858 /* PermissionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A9FAD87CA8F2C93C7DA858 /* PermissionCard.swift */; };
+		B14B2E110F1CF7704C7DD360 /* QuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F14B2E110F1CF7704C7DD360 /* QuestionCard.swift */; };
+		B199304D8F4BBB2D0AB2131F /* QueueBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = F199304D8F4BBB2D0AB2131F /* QueueBar.swift */; };
+		B1AAD759C38D445798D26A8D /* RequestCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AAD759C38D445798D26A8D /* RequestCard.swift */; };
+		B1C3361379121852724DE0C8 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C3361379121852724DE0C8 /* SettingsScreen.swift */; };
+		B12109D005B2F4F79208C7AA /* AnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12109D005B2F4F79208C7AA /* AnswerTests.swift */; };
+		B1FF030608ED71674DCE63BE /* AttentionRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FF030608ED71674DCE63BE /* AttentionRulesTests.swift */; };
+		B1FBADA35EF128B9B8EC57B1 /* AuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FBADA35EF128B9B8EC57B1 /* AuthTests.swift */; };
+		B195EA2E1CB237F6AB8BD264 /* ContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F195EA2E1CB237F6AB8BD264 /* ContractTests.swift */; };
+		B1A574A96D1B6D432C8791BD /* DemoTeamTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1A574A96D1B6D432C8791BD /* DemoTeamTests.swift */; };
+		B119A80882E08ABFFD5D6D10 /* DetailTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F119A80882E08ABFFD5D6D10 /* DetailTextTests.swift */; };
+		B16115C96A82F14B5A456F29 /* FeedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F16115C96A82F14B5A456F29 /* FeedTests.swift */; };
+		B186B2571D31683FADB12520 /* RequestRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F186B2571D31683FADB12520 /* RequestRulesTests.swift */; };
+		B18C90332DF89EC275597B52 /* RowTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18C90332DF89EC275597B52 /* RowTextTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		B00000000000000000000002 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AD0000000000000000000001;
+			remoteInfo = "Agent Huddle";
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		AB0000000000000000000001 /* Agent Huddle.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Agent Huddle.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		AB0000000000000000000002 /* Agent HuddleTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = "Agent HuddleTests.xctest"; sourceTree = BUILT_PRODUCTS_DIR; };
+		F1E7F822C5B0D8611A90EAE5 /* AgentHuddleApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentHuddleApp.swift; sourceTree = "<group>"; };
+		F1D1ACAD97D0F406299A3B12 /* HuddleStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleStore.swift; sourceTree = "<group>"; };
+		F1EC4202D397BBB7B659A411 /* SnapshotRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotRunner.swift; sourceTree = "<group>"; };
+		F18FAB8ECCCA359198E0B5EB /* AnswerSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerSocket.swift; sourceTree = "<group>"; };
+		F185E36A46F457633FC5DAD4 /* BrowserOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowserOpener.swift; sourceTree = "<group>"; };
+		F183E44B8E7364FEFE03B190 /* KeychainTokenStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainTokenStore.swift; sourceTree = "<group>"; };
+		F10A9EA6DEA0E752443D53AD /* LoopbackListener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoopbackListener.swift; sourceTree = "<group>"; };
+		F160960668B4E333064405CF /* HotKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotKey.swift; sourceTree = "<group>"; };
+		F18C1722E404D06D1042FE0E /* KeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyMonitor.swift; sourceTree = "<group>"; };
+		F1439175CEF57DE5267E71DD /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
+		F1506506DF18E67FDDD9F4BD /* PanelFocus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelFocus.swift; sourceTree = "<group>"; };
+		F19691C5F8A27719F1C362AA /* Sound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sound.swift; sourceTree = "<group>"; };
+		F164444AEE96A6D74F7F8A10 /* AnswerFrames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerFrames.swift; sourceTree = "<group>"; };
+		F1B53E102A5558F5BEE55CCB /* PKCE.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PKCE.swift; sourceTree = "<group>"; };
+		F10C8AF90372B08B66E5A7A3 /* AgentRole.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRole.swift; sourceTree = "<group>"; };
+		F1D0289A75BEB289D1719424 /* AgentState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentState.swift; sourceTree = "<group>"; };
+		F10C370707AAE46EB7AD9FD2 /* HuddleAgent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleAgent.swift; sourceTree = "<group>"; };
+		F16B0A1946C44390005E2356 /* HuddleGroup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleGroup.swift; sourceTree = "<group>"; };
+		F1B256477ACEE271A1C30D6F /* HuddleProgress.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleProgress.swift; sourceTree = "<group>"; };
+		F1CB2BAC66A99939ABED2594 /* HuddleRequest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleRequest.swift; sourceTree = "<group>"; };
+		F14B1FCAE790308DB0C3EA65 /* HuddleStep.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleStep.swift; sourceTree = "<group>"; };
+		F1574D1F918BA116B17893A5 /* LinkState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkState.swift; sourceTree = "<group>"; };
+		F1624FEEF7941148AA99BFBD /* Protocols.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Protocols.swift; sourceTree = "<group>"; };
+		F11B4F0735CE1FFFA0A40700 /* QuestionOption.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionOption.swift; sourceTree = "<group>"; };
+		F1F3144D4BCA644C38B132A2 /* RequestAnswer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestAnswer.swift; sourceTree = "<group>"; };
+		F132E4E72C8F60960C7A3EB8 /* StepKind.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StepKind.swift; sourceTree = "<group>"; };
+		F1AA32839C7A653F010748E5 /* TerminalSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalSnapshot.swift; sourceTree = "<group>"; };
+		F13FFC6AF6C0A3A8E9F3C456 /* DemoTeam.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoTeam.swift; sourceTree = "<group>"; };
+		F1FE47190BD8FED8EFAFE7CC /* FeedClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedClient.swift; sourceTree = "<group>"; };
+		F123CB9964BB12D4EB41B248 /* DetailText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailText.swift; sourceTree = "<group>"; };
+		F10F0345629A9F33EC66C10A /* RowText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowText.swift; sourceTree = "<group>"; };
+		F1F8D2674FAECC4825CB0AB1 /* AttentionRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionRules.swift; sourceTree = "<group>"; };
+		F12864B3E82A9C14AE7D7C9F /* GroupingRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupingRules.swift; sourceTree = "<group>"; };
+		F187865E3EFE4AF39083FA69 /* RequestRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestRules.swift; sourceTree = "<group>"; };
+		F1FD5B963D27A8247F0CEF7F /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		F10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleRoot.swift; sourceTree = "<group>"; };
+		F1FCA14870CBF8FEEB7A15F6 /* Checklist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Checklist.swift; sourceTree = "<group>"; };
+		F1C6640999BEA3093AE1AD3E /* DetailHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailHeader.swift; sourceTree = "<group>"; };
+		F1B706BA68F0217FA86EEB5E /* TerminalPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPanel.swift; sourceTree = "<group>"; };
+		F165F68ACED221B4716FE5C6 /* DoneEarlierRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DoneEarlierRow.swift; sourceTree = "<group>"; };
+		F1537188841C6B3842609E3A /* GroupListScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupListScreen.swift; sourceTree = "<group>"; };
+		F13B9F54C3CD35C8B41150AF /* GroupRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroupRow.swift; sourceTree = "<group>"; };
+		F1873EABE9557AA43452CBC8 /* ListHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListHeader.swift; sourceTree = "<group>"; };
+		F166D27DAD562A4FEF8D6D5D /* TeamScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamScreen.swift; sourceTree = "<group>"; };
+		F1A9FAD87CA8F2C93C7DA858 /* PermissionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PermissionCard.swift; sourceTree = "<group>"; };
+		F14B2E110F1CF7704C7DD360 /* QuestionCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QuestionCard.swift; sourceTree = "<group>"; };
+		F199304D8F4BBB2D0AB2131F /* QueueBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueBar.swift; sourceTree = "<group>"; };
+		F1AAD759C38D445798D26A8D /* RequestCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestCard.swift; sourceTree = "<group>"; };
+		F1C3361379121852724DE0C8 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
+		F12109D005B2F4F79208C7AA /* AnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerTests.swift; sourceTree = "<group>"; };
+		F1FF030608ED71674DCE63BE /* AttentionRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionRulesTests.swift; sourceTree = "<group>"; };
+		F1FBADA35EF128B9B8EC57B1 /* AuthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthTests.swift; sourceTree = "<group>"; };
+		F195EA2E1CB237F6AB8BD264 /* ContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContractTests.swift; sourceTree = "<group>"; };
+		F1A574A96D1B6D432C8791BD /* DemoTeamTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DemoTeamTests.swift; sourceTree = "<group>"; };
+		F119A80882E08ABFFD5D6D10 /* DetailTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailTextTests.swift; sourceTree = "<group>"; };
+		F16115C96A82F14B5A456F29 /* FeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedTests.swift; sourceTree = "<group>"; };
+		F186B2571D31683FADB12520 /* RequestRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestRulesTests.swift; sourceTree = "<group>"; };
+		F18C90332DF89EC275597B52 /* RowTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowTextTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		AC0000000000000000000002 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC0000000000000000000005 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		AA0000000000000000000002 = {
+			isa = PBXGroup;
+			children = (
+				6158358ADEF5AC70E36F46B4 /* Agent Huddle */,
+				61DA33966F66F528DB4268AC /* Agent HuddleTests */,
+				AA0000000000000000000003 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		AA0000000000000000000003 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				AB0000000000000000000001 /* Agent Huddle.app */,
+				AB0000000000000000000002 /* Agent HuddleTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		6158358ADEF5AC70E36F46B4 /* Agent Huddle */ = {
+			isa = PBXGroup;
+			children = (
+				61835611D8B2B34A47EAC449 /* App */,
+				6166941B0847C3F4F11D031F /* Core */,
+				61B04E7249B9D80D1B67DDFF /* UI */,
+			);
+			path = "Agent Huddle";
+			sourceTree = "<group>";
+		};
+		61835611D8B2B34A47EAC449 /* App */ = {
+			isa = PBXGroup;
+			children = (
+				F1E7F822C5B0D8611A90EAE5 /* AgentHuddleApp.swift */,
+				F1D1ACAD97D0F406299A3B12 /* HuddleStore.swift */,
+				F1EC4202D397BBB7B659A411 /* SnapshotRunner.swift */,
+				61786CEFB8D690B63E334A28 /* Answer */,
+				61535D35B20464F5FD4E15ED /* Auth */,
+				616AF112ED2DB529B3D0ED76 /* Shell */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		61786CEFB8D690B63E334A28 /* Answer */ = {
+			isa = PBXGroup;
+			children = (
+				F18FAB8ECCCA359198E0B5EB /* AnswerSocket.swift */,
+			);
+			path = Answer;
+			sourceTree = "<group>";
+		};
+		61535D35B20464F5FD4E15ED /* Auth */ = {
+			isa = PBXGroup;
+			children = (
+				F185E36A46F457633FC5DAD4 /* BrowserOpener.swift */,
+				F183E44B8E7364FEFE03B190 /* KeychainTokenStore.swift */,
+				F10A9EA6DEA0E752443D53AD /* LoopbackListener.swift */,
+			);
+			path = Auth;
+			sourceTree = "<group>";
+		};
+		616AF112ED2DB529B3D0ED76 /* Shell */ = {
+			isa = PBXGroup;
+			children = (
+				F160960668B4E333064405CF /* HotKey.swift */,
+				F18C1722E404D06D1042FE0E /* KeyMonitor.swift */,
+				F1439175CEF57DE5267E71DD /* Notifier.swift */,
+				F1506506DF18E67FDDD9F4BD /* PanelFocus.swift */,
+				F19691C5F8A27719F1C362AA /* Sound.swift */,
+			);
+			path = Shell;
+			sourceTree = "<group>";
+		};
+		6166941B0847C3F4F11D031F /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				6161752D323BFF109AA42C4F /* Answer */,
+				614063A2945F15A1B3444A6B /* Auth */,
+				61A264D523892030DEBA9C87 /* Contract */,
+				61FF518D0B7D581832EA6E26 /* Demo */,
+				61874A075AAC5732E4B75F00 /* Feed */,
+				614C48EB9DB9ED858CAC4FEF /* Presentation */,
+				613B1C23EB25B0B74DD070A4 /* Rules */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		6161752D323BFF109AA42C4F /* Answer */ = {
+			isa = PBXGroup;
+			children = (
+				F164444AEE96A6D74F7F8A10 /* AnswerFrames.swift */,
+			);
+			path = Answer;
+			sourceTree = "<group>";
+		};
+		614063A2945F15A1B3444A6B /* Auth */ = {
+			isa = PBXGroup;
+			children = (
+				F1B53E102A5558F5BEE55CCB /* PKCE.swift */,
+			);
+			path = Auth;
+			sourceTree = "<group>";
+		};
+		61A264D523892030DEBA9C87 /* Contract */ = {
+			isa = PBXGroup;
+			children = (
+				F10C8AF90372B08B66E5A7A3 /* AgentRole.swift */,
+				F1D0289A75BEB289D1719424 /* AgentState.swift */,
+				F10C370707AAE46EB7AD9FD2 /* HuddleAgent.swift */,
+				F16B0A1946C44390005E2356 /* HuddleGroup.swift */,
+				F1B256477ACEE271A1C30D6F /* HuddleProgress.swift */,
+				F1CB2BAC66A99939ABED2594 /* HuddleRequest.swift */,
+				F14B1FCAE790308DB0C3EA65 /* HuddleStep.swift */,
+				F1574D1F918BA116B17893A5 /* LinkState.swift */,
+				F1624FEEF7941148AA99BFBD /* Protocols.swift */,
+				F11B4F0735CE1FFFA0A40700 /* QuestionOption.swift */,
+				F1F3144D4BCA644C38B132A2 /* RequestAnswer.swift */,
+				F132E4E72C8F60960C7A3EB8 /* StepKind.swift */,
+				F1AA32839C7A653F010748E5 /* TerminalSnapshot.swift */,
+			);
+			path = Contract;
+			sourceTree = "<group>";
+		};
+		61FF518D0B7D581832EA6E26 /* Demo */ = {
+			isa = PBXGroup;
+			children = (
+				F13FFC6AF6C0A3A8E9F3C456 /* DemoTeam.swift */,
+			);
+			path = Demo;
+			sourceTree = "<group>";
+		};
+		61874A075AAC5732E4B75F00 /* Feed */ = {
+			isa = PBXGroup;
+			children = (
+				F1FE47190BD8FED8EFAFE7CC /* FeedClient.swift */,
+			);
+			path = Feed;
+			sourceTree = "<group>";
+		};
+		614C48EB9DB9ED858CAC4FEF /* Presentation */ = {
+			isa = PBXGroup;
+			children = (
+				F123CB9964BB12D4EB41B248 /* DetailText.swift */,
+				F10F0345629A9F33EC66C10A /* RowText.swift */,
+			);
+			path = Presentation;
+			sourceTree = "<group>";
+		};
+		613B1C23EB25B0B74DD070A4 /* Rules */ = {
+			isa = PBXGroup;
+			children = (
+				F1F8D2674FAECC4825CB0AB1 /* AttentionRules.swift */,
+				F12864B3E82A9C14AE7D7C9F /* GroupingRules.swift */,
+				F187865E3EFE4AF39083FA69 /* RequestRules.swift */,
+			);
+			path = Rules;
+			sourceTree = "<group>";
+		};
+		61B04E7249B9D80D1B67DDFF /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				F1FD5B963D27A8247F0CEF7F /* Components.swift */,
+				F10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift */,
+				6175D13906E64612911869C5 /* Detail */,
+				617AB2715247FEFF9681BAE6 /* List */,
+				61C2FD44DACCBDDA926BF070 /* Requests */,
+				61F850E2320BEABCDB3C4CDC /* Settings */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		6175D13906E64612911869C5 /* Detail */ = {
+			isa = PBXGroup;
+			children = (
+				F1FCA14870CBF8FEEB7A15F6 /* Checklist.swift */,
+				F1C6640999BEA3093AE1AD3E /* DetailHeader.swift */,
+				F1B706BA68F0217FA86EEB5E /* TerminalPanel.swift */,
+			);
+			path = Detail;
+			sourceTree = "<group>";
+		};
+		617AB2715247FEFF9681BAE6 /* List */ = {
+			isa = PBXGroup;
+			children = (
+				F165F68ACED221B4716FE5C6 /* DoneEarlierRow.swift */,
+				F1537188841C6B3842609E3A /* GroupListScreen.swift */,
+				F13B9F54C3CD35C8B41150AF /* GroupRow.swift */,
+				F1873EABE9557AA43452CBC8 /* ListHeader.swift */,
+				F166D27DAD562A4FEF8D6D5D /* TeamScreen.swift */,
+			);
+			path = List;
+			sourceTree = "<group>";
+		};
+		61C2FD44DACCBDDA926BF070 /* Requests */ = {
+			isa = PBXGroup;
+			children = (
+				F1A9FAD87CA8F2C93C7DA858 /* PermissionCard.swift */,
+				F14B2E110F1CF7704C7DD360 /* QuestionCard.swift */,
+				F199304D8F4BBB2D0AB2131F /* QueueBar.swift */,
+				F1AAD759C38D445798D26A8D /* RequestCard.swift */,
+			);
+			path = Requests;
+			sourceTree = "<group>";
+		};
+		61F850E2320BEABCDB3C4CDC /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				F1C3361379121852724DE0C8 /* SettingsScreen.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		61DA33966F66F528DB4268AC /* Agent HuddleTests */ = {
+			isa = PBXGroup;
+			children = (
+				F12109D005B2F4F79208C7AA /* AnswerTests.swift */,
+				F1FF030608ED71674DCE63BE /* AttentionRulesTests.swift */,
+				F1FBADA35EF128B9B8EC57B1 /* AuthTests.swift */,
+				F195EA2E1CB237F6AB8BD264 /* ContractTests.swift */,
+				F1A574A96D1B6D432C8791BD /* DemoTeamTests.swift */,
+				F119A80882E08ABFFD5D6D10 /* DetailTextTests.swift */,
+				F16115C96A82F14B5A456F29 /* FeedTests.swift */,
+				F186B2571D31683FADB12520 /* RequestRulesTests.swift */,
+				F18C90332DF89EC275597B52 /* RowTextTests.swift */,
+			);
+			path = "Agent HuddleTests";
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		AD0000000000000000000001 /* Agent Huddle */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AE0000000000000000000002 /* Build configuration list for PBXNativeTarget "Agent Huddle" */;
+			buildPhases = (
+				AC0000000000000000000001 /* Sources */,
+				AC0000000000000000000002 /* Frameworks */,
+				AC0000000000000000000003 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = "Agent Huddle";
+			productName = "Agent Huddle";
+			productReference = AB0000000000000000000001 /* Agent Huddle.app */;
+			productType = "com.apple.product-type.application";
+		};
+		AD0000000000000000000002 /* Agent HuddleTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = AE0000000000000000000003 /* Build configuration list for PBXNativeTarget "Agent HuddleTests" */;
+			buildPhases = (
+				AC0000000000000000000004 /* Sources */,
+				AC0000000000000000000005 /* Frameworks */,
+				AC0000000000000000000006 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				B00000000000000000000001 /* PBXTargetDependency */,
+			);
+			name = "Agent HuddleTests";
+			productName = "Agent HuddleTests";
+			productReference = AB0000000000000000000002 /* Agent HuddleTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		AA0000000000000000000001 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					AD0000000000000000000001 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					AD0000000000000000000002 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = AD0000000000000000000001;
+					};
+				};
+			};
+			buildConfigurationList = AE0000000000000000000001 /* Build configuration list for PBXProject "Agent Huddle" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = AA0000000000000000000002;
+			productRefGroup = AA0000000000000000000003 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				AD0000000000000000000001 /* Agent Huddle */,
+				AD0000000000000000000002 /* Agent HuddleTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		AC0000000000000000000003 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC0000000000000000000006 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		AC0000000000000000000001 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1E7F822C5B0D8611A90EAE5 /* AgentHuddleApp.swift in Sources */,
+				B1D1ACAD97D0F406299A3B12 /* HuddleStore.swift in Sources */,
+				B1EC4202D397BBB7B659A411 /* SnapshotRunner.swift in Sources */,
+				B18FAB8ECCCA359198E0B5EB /* AnswerSocket.swift in Sources */,
+				B185E36A46F457633FC5DAD4 /* BrowserOpener.swift in Sources */,
+				B183E44B8E7364FEFE03B190 /* KeychainTokenStore.swift in Sources */,
+				B10A9EA6DEA0E752443D53AD /* LoopbackListener.swift in Sources */,
+				B160960668B4E333064405CF /* HotKey.swift in Sources */,
+				B18C1722E404D06D1042FE0E /* KeyMonitor.swift in Sources */,
+				B1439175CEF57DE5267E71DD /* Notifier.swift in Sources */,
+				B1506506DF18E67FDDD9F4BD /* PanelFocus.swift in Sources */,
+				B19691C5F8A27719F1C362AA /* Sound.swift in Sources */,
+				B164444AEE96A6D74F7F8A10 /* AnswerFrames.swift in Sources */,
+				B1B53E102A5558F5BEE55CCB /* PKCE.swift in Sources */,
+				B10C8AF90372B08B66E5A7A3 /* AgentRole.swift in Sources */,
+				B1D0289A75BEB289D1719424 /* AgentState.swift in Sources */,
+				B10C370707AAE46EB7AD9FD2 /* HuddleAgent.swift in Sources */,
+				B16B0A1946C44390005E2356 /* HuddleGroup.swift in Sources */,
+				B1B256477ACEE271A1C30D6F /* HuddleProgress.swift in Sources */,
+				B1CB2BAC66A99939ABED2594 /* HuddleRequest.swift in Sources */,
+				B14B1FCAE790308DB0C3EA65 /* HuddleStep.swift in Sources */,
+				B1574D1F918BA116B17893A5 /* LinkState.swift in Sources */,
+				B1624FEEF7941148AA99BFBD /* Protocols.swift in Sources */,
+				B11B4F0735CE1FFFA0A40700 /* QuestionOption.swift in Sources */,
+				B1F3144D4BCA644C38B132A2 /* RequestAnswer.swift in Sources */,
+				B132E4E72C8F60960C7A3EB8 /* StepKind.swift in Sources */,
+				B1AA32839C7A653F010748E5 /* TerminalSnapshot.swift in Sources */,
+				B13FFC6AF6C0A3A8E9F3C456 /* DemoTeam.swift in Sources */,
+				B1FE47190BD8FED8EFAFE7CC /* FeedClient.swift in Sources */,
+				B123CB9964BB12D4EB41B248 /* DetailText.swift in Sources */,
+				B10F0345629A9F33EC66C10A /* RowText.swift in Sources */,
+				B1F8D2674FAECC4825CB0AB1 /* AttentionRules.swift in Sources */,
+				B12864B3E82A9C14AE7D7C9F /* GroupingRules.swift in Sources */,
+				B187865E3EFE4AF39083FA69 /* RequestRules.swift in Sources */,
+				B1FD5B963D27A8247F0CEF7F /* Components.swift in Sources */,
+				B10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift in Sources */,
+				B1FCA14870CBF8FEEB7A15F6 /* Checklist.swift in Sources */,
+				B1C6640999BEA3093AE1AD3E /* DetailHeader.swift in Sources */,
+				B1B706BA68F0217FA86EEB5E /* TerminalPanel.swift in Sources */,
+				B165F68ACED221B4716FE5C6 /* DoneEarlierRow.swift in Sources */,
+				B1537188841C6B3842609E3A /* GroupListScreen.swift in Sources */,
+				B13B9F54C3CD35C8B41150AF /* GroupRow.swift in Sources */,
+				B1873EABE9557AA43452CBC8 /* ListHeader.swift in Sources */,
+				B166D27DAD562A4FEF8D6D5D /* TeamScreen.swift in Sources */,
+				B1A9FAD87CA8F2C93C7DA858 /* PermissionCard.swift in Sources */,
+				B14B2E110F1CF7704C7DD360 /* QuestionCard.swift in Sources */,
+				B199304D8F4BBB2D0AB2131F /* QueueBar.swift in Sources */,
+				B1AAD759C38D445798D26A8D /* RequestCard.swift in Sources */,
+				B1C3361379121852724DE0C8 /* SettingsScreen.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		AC0000000000000000000004 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B12109D005B2F4F79208C7AA /* AnswerTests.swift in Sources */,
+				B1FF030608ED71674DCE63BE /* AttentionRulesTests.swift in Sources */,
+				B1FBADA35EF128B9B8EC57B1 /* AuthTests.swift in Sources */,
+				B195EA2E1CB237F6AB8BD264 /* ContractTests.swift in Sources */,
+				B1A574A96D1B6D432C8791BD /* DemoTeamTests.swift in Sources */,
+				B119A80882E08ABFFD5D6D10 /* DetailTextTests.swift in Sources */,
+				B16115C96A82F14B5A456F29 /* FeedTests.swift in Sources */,
+				B186B2571D31683FADB12520 /* RequestRulesTests.swift in Sources */,
+				B18C90332DF89EC275597B52 /* RowTextTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B00000000000000000000001 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AD0000000000000000000001 /* Agent Huddle */;
+			targetProxy = B00000000000000000000002 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		AF0000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"DEBUG=1",
+					"$(inherited)",
+				);
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AF0000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++20";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				LOCALIZATION_PREFERS_STRING_CATALOGS = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		AF0000000000000000000003 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 599267FNH5;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Agent Huddle";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle;
+				PRODUCT_MODULE_NAME = Agent_Huddle;
+				PRODUCT_NAME = "Agent Huddle";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		AF0000000000000000000004 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "-";
+				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
+				CODE_SIGN_STYLE = Automatic;
+				COMBINE_HIDPI_IMAGES = YES;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 599267FNH5;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Agent Huddle";
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.developer-tools";
+				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle;
+				PRODUCT_MODULE_NAME = Agent_Huddle;
+				PRODUCT_NAME = "Agent Huddle";
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		AF0000000000000000000005 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Agent Huddle.app/Contents/MacOS/Agent Huddle";
+			};
+			name = Debug;
+		};
+		AF0000000000000000000006 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Agent Huddle.app/Contents/MacOS/Agent Huddle";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		AE0000000000000000000001 /* Build configuration list for PBXProject "Agent Huddle" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AF0000000000000000000001 /* Debug */,
+				AF0000000000000000000002 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AE0000000000000000000002 /* Build configuration list for PBXNativeTarget "Agent Huddle" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AF0000000000000000000003 /* Debug */,
+				AF0000000000000000000004 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		AE0000000000000000000003 /* Build configuration list for PBXNativeTarget "Agent HuddleTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				AF0000000000000000000005 /* Debug */,
+				AF0000000000000000000006 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = AA0000000000000000000001 /* Project object */;
+}

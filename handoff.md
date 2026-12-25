@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 15:05 — scaffold dev
+- What changed: `Tools/gen_xcodeproj.py` (copied + constants changed: app `Agent Huddle`, tests
+  `Agent HuddleTests`, module `Agent_Huddle`, bundle id `com.collabcoders.AgentHuddle`, team
+  `599267FNH5`, macOS 14.0, Swift 5 mode, version 0.1.0, `INFOPLIST_KEY_LSUIElement = YES`,
+  sandbox off). Ran it: generated `Agent Huddle.xcodeproj/project.pbxproj` (49 app sources, 9
+  test sources, 0 resource folders) + shared scheme `Agent Huddle.xcscheme` (build+test both
+  targets). `pbxcheck.py` against the generated project and PlaylistDJTools' as a reference:
+  0 dangling refs, 0 missing file refs, build-setting diff is empty except our intentional
+  `INFOPLIST_KEY_LSUIElement`.
+- Current state: project file generated and self-checked; still unbuilt by real Xcode (no Mac
+  run yet). Linux Core gate unchanged, 17/17.
+- Next steps: `Tools/test.sh`/`run-app.sh`/`ci_comment.py`, `.vscode/*`, `THIRD_PARTY_NOTICES.md`,
+  `Server/huddle` plugin stub + `Tools/test-server.sh`, `.github/workflows/ci.yml`, docs
+  (`feed-contract.md`, `answer-path.md`), `claims.json`, `.harness.json`, `harness doctor --save`,
+  then push and dispatch the first Mac CI run.
+- Blockers: none.
+
 ## 2026-12-25 14:45 — scaffold dev
 - What changed: App + UI layer. `App/HuddleStore.swift` (@MainActor ObservableObject: feed,
   linkState, `HuddleRoute` navigation list→team→agent→settings, dismissedIds, picks/denyNotes,
