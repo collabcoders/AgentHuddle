@@ -11,6 +11,17 @@
 
 ## Log
 
+## 2026-12-25 18:18 — auth lane (round 2): run-app.sh signing (item 7)
+- What changed: `Tools/run-app.sh` now codesigns the build it just produced — Johnny's own
+  "Apple Development" identity (from `security find-identity -v -p codesigning`) when one is
+  installed, else ad hoc (`codesign --sign -`) — and prints which one in one line. Never fails
+  the run: both signing attempts are `if` conditions (`set -e` doesn't fire inside one), so a
+  `codesign` failure just falls through to "continuing unsigned". CI is untouched — it still
+  builds with `CODE_SIGNING_ALLOWED=NO` and never calls this script.
+- Current state: `bash -n Tools/run-app.sh` passes. All 8 brief items now addressed in this
+  lane's files; next is the Mac build/test gate (`harness verify auth`) and CI.
+- Blockers: none.
+
 ## 2026-12-25 18:12 — auth lane (round 2): Settings rewrite (item 5)
 - What changed: `SettingsScreen.swift` — demo switch now binds `$store.demoMode` directly (that
   contract landed in round 1's core merge, confirmed present in this worktree); `liveSettings`
