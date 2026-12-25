@@ -56,11 +56,7 @@ HuddleAgent
   working_since: Double?      -- start of the CURRENT stretch of work; must not move while the
                               -- agent keeps working; null when state is not "working"
   session_id: String?         -- gateway session, only on a PM row whose session started in Slack;
-                              -- null for members and for every local session. Resolved to the id
-                              -- `session.resume` actually accepts: the root of its compression
-                              -- lineage (gateway/session_authority.py:logical_owner), not
-                              -- necessarily the dispatching session's own raw id — a session that
-                              -- has since been compressed keeps resolving to the same root.
+                              -- null for members and for every local session
 
 HuddleProgress
   completed: Int?

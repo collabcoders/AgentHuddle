@@ -99,6 +99,17 @@
 - Next steps: `harness verify server`, then dispatch Mac CI on this branch and wait for green.
 - Blockers: none.
 
+## 2026-12-25 19:10 — server lane, reverting an out-of-footprint edit
+- What changed: `harness verify server` flagged `docs/design/feed-contract.md` as OUT OF
+  FOOTPRINT (this lane owns only `Server/huddle/` + `Tools/test-server.sh` + `handoff.md` +
+  `MEMORY.md`) — a prior commit's clarifying line on `session_id` touched that file by mistake.
+  Reverted it to the pre-round-2 version with `git checkout 7774197 -- docs/design/feed-contract.md`;
+  the same clarification is already in `Server/huddle/README.md`'s round-2 section, which this
+  lane does own.
+- Current state: `bash Tools/test-server.sh` 66/66 green, unchanged by this revert (docs-only).
+- Next steps: `harness verify server` again, then CI.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.
