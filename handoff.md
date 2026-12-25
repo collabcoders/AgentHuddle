@@ -11,6 +11,22 @@
 
 ## Log
 
+## 2026-12-25 14:22 — scaffold dev
+- What changed: lane-owned Core rule/presentation stub files with final signatures and plain
+  bodies: `Core/Presentation/RowText.swift` (list), `Core/Presentation/DetailText.swift` (detail),
+  `Core/Rules/RequestRules.swift` (requests), `Core/Rules/AttentionRules.swift` (shell),
+  `Core/Rules/GroupingRules.swift` (feed), `Core/Auth/PKCE.swift` + `NativeToken` (auth),
+  `Core/Feed/FeedClient.swift` + `HTTPTransport`/`FeedStaleness` (feed), `Core/Answer/AnswerFrames.swift`
+  (answer). One EMPTY `XCTestCase` per lane (`RowTextTests`, `DetailTextTests`, `RequestRulesTests`,
+  `AttentionRulesTests`, `AuthTests`, `FeedTests`, `AnswerTests`) — placeholders for each lane to
+  fill in, contribute 0 tests today.
+- Current state: `swift test --package-path Tools/CorePackage` still green, 17/17 (unchanged —
+  the new test classes are intentionally empty). No file here belongs to two lanes.
+- Next steps: App/UI layer (AgentHuddleApp, HuddleStore, Shell/Auth/Answer app stubs, UI
+  List/Detail/Requests/Settings stubs, HuddleRoot/Components ported from the MIT source),
+  generated pbxproj, Server/huddle plugin stub, CI, docs, claims.json.
+- Blockers: none.
+
 ## 2026-12-25 14:12 — scaffold dev
 - What changed: `Core/Demo/DemoTeam.swift` — deterministic `HuddleFeed` builder from an injected
   `now`, matching the MIT reference's `Demo.swift` variants via `HUDDLE_DEMO`
