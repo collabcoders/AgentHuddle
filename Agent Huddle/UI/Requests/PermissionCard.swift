@@ -10,9 +10,14 @@ struct PermissionCard: View {
     @EnvironmentObject var store: HuddleStore
     let request: HuddleRequest
     let agent: HuddleAgent
+    /// Round-2 PM review (safety follow-up): lifted out of `CommandBlock` so this card can gate
+    /// Allow on it too — `HuddleStore`/wire mirrors this with its own per-request state at the
+    /// merge (board contract) so the Return key respects it as well.
+    @State private var commandExpanded = false
 
     var body: some View {
         let sending = store.answerOutcome(for: request) == .sending
+        let allowBlocked = RequestRules.allowBlockedByUnseenCommand(request.summary, expanded: commandExpanded)
         VStack(alignment: .leading, spacing: 8) {
             if let description = request.detail, !description.isEmpty {
                 Text(description)
@@ -20,11 +25,11 @@ struct PermissionCard: View {
                     .foregroundStyle(Color.white.opacity(0.9))
                     .lineLimit(2)
             }
-            CommandBlock(text: request.summary)
+            CommandBlock(text: request.summary, expanded: $commandExpanded)
             HStack(spacing: 6) {
                 if RequestRules.showsAllowButton(request) {
                     PillButton(title: "Allow", primary: true) { store.allow(request) }
-                        .disabled(sending)
+                        .disabled(sending || allowBlocked)
                 }
                 if RequestRules.showsDenyButton(request) {
                     PillButton(title: "Deny") { store.deny(request) }
@@ -33,27 +38,36 @@ struct PermissionCard: View {
                 PillButton(title: "In Slack") { store.jump(to: agent) }
                     .disabled(sending)
             }
-            if let hint = RequestRules.jobsHintText(request) {
+            // The unseen-command hint takes priority (it's the active safety gate); the
+            // batched-jobs hint only matters once that one is satisfied (both are rare at once).
+            if let hint = RequestRules.allowBlockedHintText(request.summary, expanded: commandExpanded) {
+                Text(hint)
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.huddleDim)
+            } else if let hint = RequestRules.jobsHintText(request) {
                 Text(hint)
                     .font(.system(size: 10.5))
                     .foregroundStyle(Color.huddleDim)
             }
             KeyHints(hints: RequestRules.permissionKeyHints(
-                request, queueCount: store.queuePosition(of: request, in: agent).count))
+                request, queueCount: store.queuePosition(of: request, in: agent).count, allowBlocked: allowBlocked))
         }
     }
 }
 
-/// The command block (D6/video frame 8): monospace, 3 lines collapsed; a longer command shows
-/// `Show all`/`Show less` (scrolls inside 180pt when expanded) and `Copy`, so he can always read
-/// ALL of a command before allowing it — truncation is never silent. Ported from the MIT
-/// `CommandBlock` (`oss-ref/Sources/AgentHuddle/RequestPanels.swift:226-291`), "is it long" moved
-/// into `RequestRules.commandIsLong` so it's tested.
+/// The command block (D6/video frame 8): monospace, 10 lines collapsed (PM review, safety
+/// follow-up: raised from 3 — a command cut at 3 lines hid most of a real one); a longer command
+/// shows `Show all`/`Show less` (scrolls inside 180pt when expanded) and `Copy`, so he can always
+/// read ALL of a command before allowing it — truncation is never silent, and past
+/// `collapsedLines`, Allow itself stays blocked until "Show all" (`PermissionCard`). Ported from
+/// the MIT `CommandBlock` (`oss-ref/Sources/AgentHuddle/RequestPanels.swift:226-291`), "is it
+/// long" moved into `RequestRules.commandIsLong` so it's tested. `expanded` is now owned by the
+/// caller (`PermissionCard`) instead of local `@State`, so the same flag can gate Allow.
 struct CommandBlock: View {
     let text: String
-    @State private var expanded = false
+    @Binding var expanded: Bool
 
-    private static let collapsedLines = 3
+    private static let collapsedLines = 10
 
     var body: some View {
         let long = RequestRules.commandIsLong(text, collapsedLines: Self.collapsedLines)

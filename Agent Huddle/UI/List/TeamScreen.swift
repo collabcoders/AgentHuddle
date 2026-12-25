@@ -67,7 +67,7 @@ struct AgentRow: View {
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(.trailing, 44)
+                    .padding(.trailing, rowIconColumnWidth)
                     Text(status.text)
                         .font(.system(size: 11.5, weight: status.tone == .normal ? .regular : .medium))
                         .foregroundStyle(rowStatusColor(status.tone))
@@ -75,6 +75,9 @@ struct AgentRow: View {
                     if !store.compact {
                         RowProgressBar(agent: agent, suppressStateWord: RowText.memberBarRepeatsStateWord(agent, outcomeLabel: outcomeLabel))
                             .padding(.top, 4)
+                            // PM review (follow-up item 1): same fix as `GroupRow` — the bar
+                            // stops before the icon column too.
+                            .padding(.trailing, rowIconColumnWidth)
                     }
                 }
             }

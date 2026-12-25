@@ -272,4 +272,17 @@ final class DemoTeamTests: XCTestCase {
             XCTAssertEqual(feed.groups[index].agents[0].title, "PM", "group \(index)")
         }
     }
+
+    // MARK: PM review follow-up item 3 — the `very-long` command blocks Allow by default
+
+    func testVeryLongVariantHasMoreThanTenLinesAndBlocksAllowByDefault() {
+        let feed = DemoTeam.feed(now: now, variant: "very-long")
+        let requests = feed.groups.flatMap { $0.agents.flatMap(\.requests) }
+        XCTAssertEqual(requests.count, 1)
+        let command = requests[0].summary
+        let lineCount = command.split(separator: "\n", omittingEmptySubsequences: false).count
+        XCTAssertGreaterThan(lineCount, 10, "must exceed CommandBlock's new 10-line default to actually exercise the Allow-blocking path")
+        XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(command, expanded: false))
+        XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(command, expanded: true), "Show all must unblock it")
+    }
 }

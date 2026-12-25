@@ -61,7 +61,7 @@ struct GroupRow: View {
                     }
                     // brief: icons are always visible now, not only on hover — reserve their
                     // width once, at the end of the line, instead of on the title itself.
-                    .padding(.trailing, 44)
+                    .padding(.trailing, rowIconColumnWidth)
                     Text(status.text)
                         .font(.system(size: 11.5, weight: status.tone == .normal ? .regular : .medium))
                         .foregroundStyle(rowStatusColor(status.tone))
@@ -72,6 +72,11 @@ struct GroupRow: View {
                             suppressStateWord: RowText.groupBarRepeatsStateWord(pm: pm, askingAgent: requestingAgent, outcomeLabel: outcomeLabel)
                         )
                         .padding(.top, 4)
+                        // PM review (follow-up item 1): the bar must stop before the icon
+                        // column too, as in frame 6 — not just the title line above it. This
+                        // also removes the X-touching-the-bar crowding on the short failed/idle
+                        // rows, since the bar no longer extends under where the icon sits.
+                        .padding(.trailing, rowIconColumnWidth)
                     }
                 }
             }
@@ -134,6 +139,17 @@ func rowStatusColor(_ tone: RowText.StatusTone) -> Color {
     case .normal: return Color.huddleDim
     }
 }
+
+/// Round-2 PM review (follow-up): the icons are stacked now (one column, not two side by side —
+/// item 3's fix), so the old `44pt` reserve (sized for two 22pt icons side by side) over-reserves
+/// and cuts long titles/bars too early. A stacked `IconButton`/`CrossOffButton` (`Components.swift`)
+/// is 22pt wide and bleeds 4pt past the row's trailing edge via the icon overlay's
+/// `.offset(x: 4, ...)` below, so the real clearance content needs is 22 - 4 = 18pt. Shared by
+/// the title line AND the progress bar in both `GroupRow` and the team screen's `AgentRow`
+/// (`TeamScreen.swift`) so both stop at the same edge, matching frame 6 (the bar stops just
+/// short of the icon column there — ours ran the full width under it, which is also why the X
+/// touched the bar on the short failed/idle rows).
+let rowIconColumnWidth: CGFloat = 18
 
 /// The X (video frame 12: hovering it shows a red `Close` pill) — a small composite over the
 /// shared `IconButton`, since `Components.swift` is frozen and has no pill variant. Shared by

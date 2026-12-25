@@ -63,6 +63,9 @@ public enum DemoTeam {
             return HuddleFeed(version: 1, generatedAt: now, groups: attaching(queueRequests(now: now), toGroupAt: 2, in: base))
         case "long":
             return HuddleFeed(version: 1, generatedAt: now, groups: attaching([longRequest(now: now)], toGroupAt: 3, in: base))
+        case "very-long":
+            // PM review follow-up item 3: a snapshot proving Allow stays blocked past 10 lines.
+            return HuddleFeed(version: 1, generatedAt: now, groups: attaching([veryLongRequest(now: now)], toGroupAt: 3, in: base))
         default:
             return HuddleFeed(version: 1, generatedAt: now, groups: base)
         }
@@ -210,6 +213,21 @@ public enum DemoTeam {
         return HuddleRequest(
             id: "demo-long-1", agentId: "demo-video-3-dev-1", kind: .permission,
             summary: "Bash: \(command)", detail: "Commit and push the finished cheat sheet",
+            choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
+            sessionId: "demo-session-4", executionGeneration: 1, createdAt: now
+        )
+    }
+
+    /// PM review (safety follow-up item 3): a command with MORE than `CommandBlock`'s 10-line
+    /// collapse default (14 real lines, not just a long single line like `longRequest` above) —
+    /// proves Allow actually stays blocked until "Show all", not merely that the card shows the
+    /// control. Same agent as `longRequest` (Cheat sheet · Tokens's developer publishing a
+    /// release checklist).
+    private static func veryLongRequest(now: Double) -> HuddleRequest {
+        let command = (1...14).map { "echo \"step \($0) of the release checklist\" && sleep 1" }.joined(separator: "\n")
+        return HuddleRequest(
+            id: "demo-verylong-1", agentId: "demo-video-3-dev-1", kind: .permission,
+            summary: command, detail: "Run the 14-step release checklist",
             choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
             sessionId: "demo-session-4", executionGeneration: 1, createdAt: now
         )

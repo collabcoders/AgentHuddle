@@ -11,6 +11,36 @@
 
 ## Log
 
+## 2026-12-25 18:17 — look lane, PM follow-up review done (all 3 items wired)
+- What changed:
+  1. `GroupRow.swift`/`TeamScreen.swift`: new shared `rowIconColumnWidth = 18` (one stacked
+     22pt icon minus its 4pt offset-bleed), replacing the old `44` (sized for two side-by-side
+     icons pre-item-3). Applied to the title line's trailing padding AND, newly, to the
+     progress bar (`RowProgressBar`) too — the bar now stops before the icon column on both
+     screens, matching frame 6, and no longer runs under the X on the short failed/idle rows.
+  2. (same commit) — the 44pt-too-much fix above.
+  3. `PermissionCard.swift`: `CommandBlock`'s `expanded` is lifted from local `@State` to a
+     `@Binding` owned by `PermissionCard`; its default collapse raised 3→10 lines. Allow is now
+     `.disabled(sending || RequestRules.allowBlockedByUnseenCommand(request.summary, expanded:))`
+     with a hint line ("Show all to Allow") when blocked; Deny/In Slack untouched.
+     `permissionKeyHints` gained `allowBlocked` to drop the misleading `↩ Allow` hint while
+     blocked. New pure rule `RequestRules.allowBlockedByUnseenCommand`/`allowBlockedHintText`
+     (Core/Rules, tested RED first — confirmed compile failure, then green). New demo variant
+     `very-long` (14-line command, `DemoTeam.swift`) + snapshot, so the Allow-blocked state is
+     actually exercised, not just the length-only `long` case. `showsAllowButton`/
+     `showsDenyButton` signatures unchanged (board contract). Posted the new rule's exact
+     signature + the `HuddleStore.allow(_:)` guard wire/PM must add at merge as a board contract
+     (board post `contract.look.175942`).
+  - `bash Tools/test.sh`: 195 passed (was 188 before this review, +7: 6 for the new rule/key-hint
+    param, +1 for `very-long`).
+- Current state: all three follow-up items coded and unit-tested. Not yet run: `harness verify
+  look`, Mac CI, or the vision re-check of `list`/`team`/`long`/`very-long`.
+- Next steps: run the verify/CI loop, download the fresh snapshots, vision-check them against
+  `sheet.jpg` frame 6 and the new safety behaviour, fix anything that still differs, `done` on
+  the board. Report must say 14 snapshots (the earlier report said 15 by mistake), now 15 again
+  with `very-long` added.
+- Blockers: none.
+
 ## 2026-12-25 18:10 — look lane, PM follow-up review: Allow-safety pure rule (RED→GREEN)
 - What changed: `Core/Rules/RequestRules.swift` adds `allowBlockedByUnseenCommand(_:expanded:collapsedLines:wrapThreshold:)`
   and `allowBlockedHintText(...)` (PM review: "a long command is cut after 3 lines while Allow is

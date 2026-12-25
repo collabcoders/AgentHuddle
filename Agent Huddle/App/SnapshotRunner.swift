@@ -13,9 +13,11 @@ import SwiftUI
 enum SnapshotRunner {
     /// Round-2 item F.2: four screens added to the original nine. Round-2 brief item 1:
     /// `permission-sent` (frame 9) added to prove the `onChange(initial:)` fix actually works.
+    /// PM review follow-up item 3: `very-long` proves Allow stays blocked past 10 lines.
     static let screenNames = [
         "list", "team", "detail", "permission", "question", "queue", "long", "empty", "settings",
         "permission-detail", "team-request", "settings-connected", "link-failed", "permission-sent",
+        "very-long",
     ]
 
     static func run(outputDir: String) {
@@ -106,7 +108,7 @@ enum SnapshotRunner {
         case "detail":
             store.feed = DemoTeam.feed(now: now, variant: nil)
             if let agent = store.feed.groups.first?.agents.first { store.route = .agent(agentId: agent.id) }
-        case "permission", "question", "queue", "long":
+        case "permission", "question", "queue", "long", "very-long":
             // Item F.1: the attention variants show the full list (as the video does), with the
             // request inline on its matching row — not a list collapsed to one group.
             store.feed = DemoTeam.feed(now: now, variant: screen)
