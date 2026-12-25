@@ -11,6 +11,37 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 3: AnswerFrames/AnswerSocket items 11 & 13
+- What changed: `Core/Answer/AnswerFrames.swift` — `approvalRespond`/`clarifyRespond`/`frame(for:
+  answer:sessionId:rpcId:)` all take an explicit `sessionId` parameter now, never reading
+  `request.sessionId` internally (round-3 item 11). Confirmed by reading
+  `/opt/hermes/gateway/session_controls.py:521` (the generic per-RPC dispatcher builds a FRESH
+  `SessionRef` straight from THAT call's own `session_id` param every time — resume's own
+  compression resolution, `:924-954`, is a local reassignment that never survives past that one
+  call) and `session_authority.py:1549` (`live = self.sessions[ref.session_id]`, a literal
+  dict-key lookup, never re-resolved): `approval.respond`/`clarify.respond` do NOT map a
+  compressed session id, so the id sent must be whichever one the MATCHING `session.resume`
+  reply actually named. `App/Answer/AnswerSocket.swift` — `handshake` now returns that resolved id
+  (falling back to the asked one only if a reply is shaped so oddly it carries none); `attempt`
+  rebuilds the answer frame with it, post-handshake, instead of using one frame built upfront.
+  `webSocketURL` (round-3 item 13, same fix as `PromptWatcher`'s): builds `percentEncodedQuery`
+  itself with `+` excluded from the allowed set, instead of `URLComponents.queryItems` (which
+  leaves a literal `+` alone, read by the server as a space).
+  `Agent HuddleTests/AnswerTests.swift`: every `AnswerFrames.frame`/`approvalRespond`/
+  `clarifyRespond` call site updated for the new `sessionId:` parameter; new
+  `testApprovalRespondSendsTheSessionIdArgumentNeverTheRequestsOwn`,
+  `testAnswerSendsTheResumeRepliesResolvedSessionIdNeverTheAskedOne` (new `FakeAnswerConnection
+  .Reaction.okResolvedTo`), `testTokenWithAPlusIsPercentEncodedInTheConnectedURL`
+  (`FakeAnswerTransport` now records `connectedURLs`).
+- Current state: `swiftc -parse` clean on both touched source files and the test file;
+  `bash Tools/test.sh` 206/206 (unaffected — `AnswerSocket`'s own tests are Mac-only, outside the
+  Linux-compiled `HuddleCore` package; the Core-level `AnswerFrames` tests compile/run on Linux and
+  are all updated for the new signature).
+- Next steps: rewrite `PromptWatcherTests` end to end for the new `PromptWatcher` design (every
+  round-3 item, no test that passes by scheduling luck); then `docs/design/answer-path.md`
+  corrections; then the full gate sequence + Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 2: PromptWatcher full rewrite (items 1,3-10,12,13)
 - What changed: `App/Answer/PromptWatcher.swift` rewritten end to end for the PM's round-3 review
   (`r3-prompts.md`):

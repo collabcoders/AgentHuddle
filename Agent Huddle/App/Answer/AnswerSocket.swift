@@ -129,37 +129,51 @@ final class AnswerSocket: RequestResponder, @unchecked Sendable {
 
     func respond(to request: HuddleRequest, with answer: RequestAnswer) async throws -> AnswerReceipt {
         let answerRpcId = allocateRpcId()
-        // Validates session_id/execution_generation first (AnswerFrameError) — thrown before any
-        // network attempt, and never retried: no connection would fix a card built without them.
-        let answerFrame = try AnswerFrames.frame(for: request, answer: answer, rpcId: answerRpcId)
+        // Validates session_id/execution_generation/kind-answer shape first (AnswerFrameError) —
+        // thrown before any network attempt, and never retried: no connection would fix a card
+        // built without them. This build's own `session_id` argument (the ASKED id) is discarded;
+        // round-3 item 11 means the frame actually sent is rebuilt per attempt, in `attempt`,
+        // once that attempt's own handshake names the id its subscription really lives under.
+        guard let askedSessionId = request.sessionId, !askedSessionId.isEmpty else {
+            throw AnswerFrameError.missingSessionId
+        }
+        _ = try AnswerFrames.frame(for: request, answer: answer, sessionId: askedSessionId, rpcId: answerRpcId)
         guard let baseURL, let tokenProvider else {
             throw AnswerSocketError.notImplemented
         }
-        // AnswerFrames.frame above already refused a missing/empty session_id.
-        guard let sessionId = request.sessionId, !sessionId.isEmpty else {
-            throw AnswerSocketError.notImplemented
-        }
         do {
-            return try await attempt(sessionId: sessionId, answerFrame: answerFrame, answerRpcId: answerRpcId,
-                                     baseURL: baseURL, tokenProvider: tokenProvider)
+            return try await attempt(askedSessionId: askedSessionId, request: request, answer: answer,
+                                     answerRpcId: answerRpcId, baseURL: baseURL, tokenProvider: tokenProvider)
         } catch let error as AnswerSocketError where error.retryableBeforeSend {
-            return try await attempt(sessionId: sessionId, answerFrame: answerFrame, answerRpcId: answerRpcId,
-                                     baseURL: baseURL, tokenProvider: tokenProvider)
+            return try await attempt(askedSessionId: askedSessionId, request: request, answer: answer,
+                                     answerRpcId: answerRpcId, baseURL: baseURL, tokenProvider: tokenProvider)
         }
     }
 
     /// One full connect-handshake-send-wait-close cycle. `respond` calls this at most twice (the
     /// brief's one retry, and only for a `.beforeSend` failure).
     private func attempt(
-        sessionId: String, answerFrame: [String: Any], answerRpcId: Int,
+        askedSessionId: String, request: HuddleRequest, answer: RequestAnswer, answerRpcId: Int,
         baseURL: URL, tokenProvider: @Sendable () async throws -> String
     ) async throws -> AnswerReceipt {
         let connection = try await openConnection(baseURL: baseURL, tokenProvider: tokenProvider)
+        let resolvedSessionId: String
         do {
-            try await handshake(sessionId: sessionId, on: connection)
+            resolvedSessionId = try await handshake(sessionId: askedSessionId, on: connection)
         } catch {
             await connection.close()
             throw (error as? AnswerSocketError) ?? .beforeSend(.couldNotConnect)
+        }
+        // Round-3 item 11: `approval.respond`/`clarify.respond` never resolve a compression
+        // continuation themselves (see `AnswerFrames.approvalRespond`'s doc, citing
+        // `/opt/hermes/gateway/session_controls.py:521` and `session_authority.py:1549`) — the id
+        // this connection actually subscribed under is whatever `handshake` just resolved, not
+        // necessarily `askedSessionId`. Already validated once in `respond`; a failure here would
+        // mean the resolved id came back empty, which `handshake` itself never returns.
+        guard let answerFrame = try? AnswerFrames.frame(for: request, answer: answer, sessionId: resolvedSessionId, rpcId: answerRpcId)
+        else {
+            await connection.close()
+            throw AnswerSocketError.beforeSend(.couldNotConnect)
         }
         do {
             try await connection.send(answerFrame)
@@ -193,15 +207,24 @@ final class AnswerSocket: RequestResponder, @unchecked Sendable {
     }
 
     /// `session.resume` (the attach `approval.respond`/`clarify.respond` require) and its reply.
+    /// Returns the id THIS connection actually subscribed under (the reply's own `session_id`,
+    /// round-3 item 11) — falls back to `sessionId` only for a reply shaped so oddly it carries
+    /// none (every real gateway reply does, `/opt/hermes/gateway/session_controls.py:1019`).
     /// A refused resume is thrown as `.beforeSend(.refused(reason))`; any other failure (send
     /// error, timeout, dropped connection) propagates untyped and is remapped to
     /// `.beforeSend(.couldNotConnect)` by `attempt`'s catch — either way, still retryable once.
-    private func handshake(sessionId: String, on connection: AnswerConnection) async throws {
+    private func handshake(sessionId: String, on connection: AnswerConnection) async throws -> String {
         let resumeRpcId = allocateRpcId()
         try await connection.send(AnswerFrames.sessionResume(sessionId: sessionId, rpcId: resumeRpcId))
         let reply = try await Self.awaitReply(resumeRpcId, on: connection, timeoutSeconds: replyTimeoutSeconds)
-        if case .error(let reason) = reply {
+        switch reply {
+        case .error(let reason):
             throw AnswerSocketError.beforeSend(.refused(reason))
+        case .result(let result):
+            guard let resolvedSessionId = result["session_id"] as? String, !resolvedSessionId.isEmpty else {
+                return sessionId
+            }
+            return resolvedSessionId
         }
     }
 
@@ -226,6 +249,11 @@ final class AnswerSocket: RequestResponder, @unchecked Sendable {
     }
 
     /// `baseURL` (the saved dashboard URL, `http(s)://…`) rewritten to `ws(s)://…/api/ws?token=…`.
+    /// Round-3 item 13: `URLComponents.queryItems` leaves a literal `+` un-escaped (valid in a
+    /// bare query per RFC 3986), but the server reads the query with form-urlencoded conventions
+    /// where `+` means a space — an un-escaped `+` in a base64 token (whose alphabet includes it)
+    /// silently corrupts the token. `percentEncodedQuery` bypasses `URLComponents`'s own
+    /// query-item encoder so `+` gets escaped too, not just the characters it considers unsafe.
     private static func webSocketURL(baseURL: URL, token: String) throws -> URL {
         guard var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else {
             throw AnswerSocketError.beforeSend(.couldNotConnect)
@@ -238,7 +266,10 @@ final class AnswerSocket: RequestResponder, @unchecked Sendable {
         var path = components.path
         if path.hasSuffix("/") { path.removeLast() }
         components.path = path + "/api/ws"
-        components.queryItems = [URLQueryItem(name: "token", value: token)]
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+")
+        let encodedToken = token.addingPercentEncoding(withAllowedCharacters: allowed) ?? token
+        components.percentEncodedQuery = "token=" + encodedToken
         guard let url = components.url else { throw AnswerSocketError.beforeSend(.couldNotConnect) }
         return url
     }

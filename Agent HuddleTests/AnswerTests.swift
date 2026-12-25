@@ -22,7 +22,7 @@ final class AnswerTests: XCTestCase {
     }
 
     func testApprovalRespondShapeMatchesCanonicalApprovalParams() throws {
-        let frame = try AnswerFrames.approvalRespond(request: permissionRequest(), choice: "deny", rpcId: 7)
+        let frame = try AnswerFrames.approvalRespond(request: permissionRequest(), choice: "deny", sessionId: "s1", rpcId: 7)
         XCTAssertEqual(frame["jsonrpc"] as? String, "2.0")
         XCTAssertEqual(frame["id"] as? Int, 7)
         XCTAssertEqual(frame["method"] as? String, "approval.respond")
@@ -35,8 +35,17 @@ final class AnswerTests: XCTestCase {
         XCTAssertNil(params["note"])
     }
 
+    func testApprovalRespondSendsTheSessionIdArgumentNeverTheRequestsOwn() throws {
+        // Round-3 item 11: the request's own `sessionId` ("s1") must play no part once an
+        // explicit `sessionId` is given — only a connection's own resolved id is trustworthy.
+        let frame = try AnswerFrames.approvalRespond(request: permissionRequest(sessionId: "s1"), choice: "deny",
+                                                     sessionId: "s1-resolved", rpcId: 7)
+        let params = try XCTUnwrap(frame["params"] as? [String: Any])
+        XCTAssertEqual(params["session_id"] as? String, "s1-resolved")
+    }
+
     func testClarifyRespondShapeMatchesClarifyRespondParams() throws {
-        let frame = try AnswerFrames.clarifyRespond(request: questionRequest(), answer: "A", rpcId: 1)
+        let frame = try AnswerFrames.clarifyRespond(request: questionRequest(), answer: "A", sessionId: "s1", rpcId: 1)
         XCTAssertEqual(frame["method"] as? String, "clarify.respond")
         let params = try XCTUnwrap(frame["params"] as? [String: Any])
         XCTAssertEqual(params["answer"] as? String, "A")
@@ -49,31 +58,30 @@ final class AnswerTests: XCTestCase {
     }
 
     func testFrameDispatchesPermissionAndQuestionCorrectly() throws {
-        let permissionFrame = try AnswerFrames.frame(for: permissionRequest(), answer: .choice("once"), rpcId: 1)
+        let permissionFrame = try AnswerFrames.frame(for: permissionRequest(), answer: .choice("once"), sessionId: "s1", rpcId: 1)
         XCTAssertEqual(permissionFrame["method"] as? String, "approval.respond")
-        let questionFrame = try AnswerFrames.frame(for: questionRequest(multiSelect: true), answer: .multiChoice(["A"]), rpcId: 2)
+        let questionFrame = try AnswerFrames.frame(for: questionRequest(multiSelect: true), answer: .multiChoice(["A"]),
+                                                   sessionId: "s1", rpcId: 2)
         XCTAssertEqual(questionFrame["method"] as? String, "clarify.respond")
         let params = try XCTUnwrap(questionFrame["params"] as? [String: Any])
         XCTAssertEqual(params["answer"] as? String, "[\"A\"]")
     }
 
     func testMissingSessionIdIsAVisibleFailureNeverSentAsEmptyString() {
-        XCTAssertThrowsError(try AnswerFrames.approvalRespond(request: permissionRequest(sessionId: nil), choice: "once", rpcId: 1)) {
-            XCTAssertEqual($0 as? AnswerFrameError, .missingSessionId)
-        }
-        XCTAssertThrowsError(try AnswerFrames.approvalRespond(request: permissionRequest(sessionId: ""), choice: "once", rpcId: 1)) {
+        XCTAssertThrowsError(try AnswerFrames.approvalRespond(request: permissionRequest(), choice: "once", sessionId: "", rpcId: 1)) {
             XCTAssertEqual($0 as? AnswerFrameError, .missingSessionId)
         }
     }
 
     func testMissingExecutionGenerationIsAVisibleFailureNeverSentAsZero() {
-        XCTAssertThrowsError(try AnswerFrames.approvalRespond(request: permissionRequest(generation: nil), choice: "once", rpcId: 1)) {
+        XCTAssertThrowsError(try AnswerFrames.approvalRespond(request: permissionRequest(generation: nil), choice: "once",
+                                                              sessionId: "s1", rpcId: 1)) {
             XCTAssertEqual($0 as? AnswerFrameError, .missingExecutionGeneration)
         }
     }
 
     func testUnsupportedCombinationThrows() {
-        XCTAssertThrowsError(try AnswerFrames.frame(for: permissionRequest(), answer: .multiChoice(["x"]), rpcId: 1)) {
+        XCTAssertThrowsError(try AnswerFrames.frame(for: permissionRequest(), answer: .multiChoice(["x"]), sessionId: "s1", rpcId: 1)) {
             XCTAssertEqual($0 as? AnswerFrameError, .unsupportedCombination)
         }
     }
@@ -155,6 +163,10 @@ import Foundation
 final class FakeAnswerConnection: AnswerConnection, @unchecked Sendable {
     enum Reaction {
         case ok, resolved, alreadyResolved
+        /// Round-3 item 11: `session.resume`'s reply names a DIFFERENT session id than asked
+        /// (a compression continuation resolved to its lineage root) — only meaningful for
+        /// `session.resume`'s own reaction.
+        case okResolvedTo(String)
         case error(String)
         /// The reply never comes, and the socket drops right after this send (the NEXT `receive`
         /// throws) — distinct from `.never`, where the socket stays open but silent.
@@ -185,6 +197,8 @@ final class FakeAnswerConnection: AnswerConnection, @unchecked Sendable {
         switch reaction {
         case .ok:
             pendingEvents.append(["jsonrpc": "2.0", "id": id, "result": ["session_id": "s1"]])
+        case .okResolvedTo(let resolvedSessionId):
+            pendingEvents.append(["jsonrpc": "2.0", "id": id, "result": ["session_id": resolvedSessionId]])
         case .resolved:
             pendingEvents.append(["jsonrpc": "2.0", "id": id, "result": ["status": "resolved", "prompt_id": "p1"]])
         case .alreadyResolved:
@@ -266,6 +280,9 @@ final class NeverCancelsConnection: AnswerConnection, @unchecked Sendable {
 final class FakeAnswerTransport: AnswerTransport, @unchecked Sendable {
     private var connections: [AnswerConnection]
     private(set) var connectCount = 0
+    /// Round-3 item 13: lets a test assert the actual URL `webSocketURL` built, e.g. that a `+`
+    /// in the token came out percent-encoded.
+    private(set) var connectedURLs: [URL] = []
     private let lock = NSLock()
 
     init(connections: [AnswerConnection]) {
@@ -276,6 +293,7 @@ final class FakeAnswerTransport: AnswerTransport, @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         connectCount += 1
+        connectedURLs.append(url)
         guard !connections.isEmpty else { throw URLError(.cannotConnectToHost) }
         return connections.removeFirst()
     }
@@ -309,6 +327,36 @@ final class AnswerSocketTests: XCTestCase {
         XCTAssertEqual(receipt, .resolved)
         XCTAssertTrue(connection.closed)
         XCTAssertEqual(connection.sentFrames.map { $0["method"] as? String }, ["session.resume", "approval.respond"])
+    }
+
+    /// Round-3 item 11: `approval.respond`/`clarify.respond` never resolve a compression
+    /// continuation themselves (`/opt/hermes/gateway/session_controls.py:521`,
+    /// `session_authority.py:1549` — a literal dict-key lookup on whatever `session_id` THIS
+    /// frame carries) — the subscription this connection actually holds lives under whatever
+    /// `session.resume`'s own reply named, which this proves is what gets sent, not the asked id.
+    func testAnswerSendsTheResumeRepliesResolvedSessionIdNeverTheAskedOne() async throws {
+        let connection = FakeAnswerConnection(repliesByMethod: [
+            "session.resume": .okResolvedTo("s1-resolved"), "approval.respond": .resolved,
+        ])
+        let transport = FakeAnswerTransport(connections: [connection])
+        _ = try await socket(transport).respond(to: permissionRequest(sessionId: "s1"), with: .choice("once"))
+        let answerFrame = try XCTUnwrap(connection.sentFrames.first { $0["method"] as? String == "approval.respond" })
+        let params = try XCTUnwrap(answerFrame["params"] as? [String: Any])
+        XCTAssertEqual(params["session_id"] as? String, "s1-resolved")
+    }
+
+    /// Round-3 item 13: a `+` in the token must survive as a literal `+` to the server, which
+    /// means it must be PERCENT-ENCODED on the wire (`URLComponents.queryItems` would otherwise
+    /// leave it bare — valid in a query per RFC 3986, but read as a space by the server's
+    /// form-urlencoded query parsing).
+    func testTokenWithAPlusIsPercentEncodedInTheConnectedURL() async throws {
+        let connection = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "approval.respond": .resolved])
+        let transport = FakeAnswerTransport(connections: [connection])
+        let withPlusToken = AnswerSocket(baseURL: URL(string: "https://dash.example.com")!,
+                                         tokenProvider: { "abc+def/==" }, transport: transport, replyTimeoutSeconds: 1)
+        _ = try await withPlusToken.respond(to: permissionRequest(), with: .choice("once"))
+        let url = try XCTUnwrap(transport.connectedURLs.first)
+        XCTAssertEqual(url.query, "token=abc%2Bdef/==", "never a bare + the server could misread as a space")
     }
 
     func testAlreadyResolvedAnswerReturnsAlreadyResolved() async throws {
