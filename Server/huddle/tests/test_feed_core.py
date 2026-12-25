@@ -200,6 +200,156 @@ def test_redact_fails_closed_without_the_real_redactor(monkeypatch):
     assert _no_leak(value, feed_core.redact(f"MY_SECRET={value}"))
 
 
+# ------------------------------------------------------- round 3 item 1: withhold, don't mask
+#
+# "attack.py calls redact() only, so it does not prove item 1": this section sends every SHAPE
+# attack.py covers through `build_terminal` (as command AND as output) and `build_steps` (as a
+# step argument) instead — the actual surface item 1 governs. Every fake secret here is built by
+# concatenation (never a literal plausible token in source), distinct values from any other
+# script's fixtures, and every assertion checks that no 6-character contiguous slice of the real
+# fake secret survives anywhere in the result (the same granularity a determined attacker gets
+# from a partial leak) — not just the full value.
+
+def _leaks_any_window(secret, haystack, window=6):
+    text = json.dumps(haystack) if not isinstance(haystack, str) else haystack
+    if not secret:
+        return False
+    if len(secret) < window:
+        return secret in text
+    return any(secret[i:i + window] in text for i in range(len(secret) - window + 1))
+
+
+def _r(n, label="x", alphabet=None):
+    import random
+    import string
+    alphabet = alphabet or (string.ascii_letters + string.digits)
+    rnd = random.Random(f"r3-item1-{label}-{n}")
+    return "".join(rnd.choice(alphabet) for _ in range(n))
+
+
+def _item1_fixtures():
+    """``{name: (raw_text, secret, multiline)}`` — every class brief item 1 / attack.py covers,
+    built fresh here (not imported from attack.py, not the same seed)."""
+    import string
+    f = {}
+    f["json password"] = ('{"password": "' + _r(16, "json-pw") + '"}', _r(16, "json-pw"), False)
+    f["json escaped"] = ('{\\"client_secret\\": \\"' + _r(20, "json-esc") + '\\"}', _r(20, "json-esc"), False)
+    f["conn pwd"] = ("Server=x;Uid=sa;Pwd=" + _r(12, "connpwd") + ";Encrypt=true", _r(12, "connpwd"), False)
+    f["curl -u"] = ("curl -u admin:" + _r(12, "curlu") + " https://x", _r(12, "curlu"), False)
+    f["curl -u glued"] = ("curl -uadmin:" + _r(12, "curluglued") + " https://x", _r(12, "curluglued"), False)
+    f["curl --user="] = ("curl --user=admin:" + _r(12, "curluser") + " https://x", _r(12, "curluser"), False)
+    f["mysql -p"] = ("mysql -u root -p" + _r(12, "mysqlp") + " db", _r(12, "mysqlp"), False)
+    f["sshpass"] = ("sshpass -p " + _r(12, "sshpass1") + " ssh host", _r(12, "sshpass1"), False)
+    f["sshpass quoted"] = ("sshpass -p '" + _r(12, "sshpass2") + "' ssh host", _r(12, "sshpass2"), False)
+    f["lftp"] = ("lftp -u user," + _r(12, "lftp1") + " ftp://h", _r(12, "lftp1"), False)
+    f["htpasswd"] = ("htpasswd -b f user " + _r(12, "htpw"), _r(12, "htpw"), False)
+    body = _r(36, "vendorghp")
+    f["vendor ghp_"] = ("got ghp_" + body + " ok", body, False)
+    body2 = _r(12, "cutAIza")
+    f["cut AIza"] = ("got AIza" + body2, body2, False)
+    f["sas sig"] = ("https://h/b?sv=1&sig=" + _r(40, "sassig") + "&se=2", _r(40, "sassig"), False)
+    f["slack hook"] = ("https://hooks.slack.com/services/T000/B000/" + _r(24, "slackhook"), _r(24, "slackhook"), False)
+    f["sentence"] = ("the password is " + _r(12, "sentencepw") + " ok", _r(12, "sentencepw"), False)
+    f["xml"] = ("<password>" + _r(12, "xmlpw") + "</password>", _r(12, "xmlpw"), False)
+    f["passphrase"] = ("passphrase=" + _r(14, "passphrase1"), _r(14, "passphrase1"), False)
+    f["special chars"] = ('password="P@ss w0rd!' + _r(6, "special1") + '"', "P@ss w0rd!" + _r(6, "special1"), False)
+    f["pin json"] = ('{"code": "' + _r(43, "pinjson") + '", "code_verifier": "zz"}', _r(43, "pinjson"), False)
+    f["privkey cut"] = ("-----BEGIN OPENSSH PRIVATE KEY-----\n" + _r(64, "privkey1"), _r(64, "privkey1"), True)
+    return f
+
+
+def _agent_lines_for_command(raw_command):
+    return [("00:00:00", "tool", f"-> terminal({raw_command})")]
+
+
+def _agent_lines_for_output(raw_output):
+    return [
+        ("00:00:00", "tool", "-> terminal(whatever)"),
+        ("00:00:01", "result", "terminal ok 0.1s: " + json.dumps({"output": raw_output, "exit_code": 0})),
+    ]
+
+
+def _agent_lines_for_step_arg(raw_arg):
+    return [("00:00:00", "tool", f"-> read_file({raw_arg})")]
+
+
+def test_build_terminal_withholds_every_attack_class_as_command():
+    for name, (raw, secret, multiline) in _item1_fixtures().items():
+        if multiline or "\n" in raw:
+            continue   # not a valid single log LINE; covered via output below instead
+        term = feed_core.build_terminal(_agent_lines_for_command(raw))
+        result = term["command"] if term else ""
+        assert not _leaks_any_window(secret, result), f"leaked as command: {name}"
+
+
+def test_build_terminal_withholds_every_attack_class_as_output():
+    for name, (raw, secret, multiline) in _item1_fixtures().items():
+        term = feed_core.build_terminal(_agent_lines_for_output(raw))
+        result = term["output"] if term else ""
+        assert not _leaks_any_window(secret, result), f"leaked as output: {name}"
+
+
+def test_build_steps_withholds_every_attack_class_as_argument():
+    for name, (raw, secret, multiline) in _item1_fixtures().items():
+        if multiline or "\n" in raw or ")" in raw:
+            continue   # a tool-call line can't carry this shape as a bare argument
+        steps = feed_core.build_steps(_agent_lines_for_step_arg(raw))
+        label = steps[-1]["label"] if steps else ""
+        assert not _leaks_any_window(secret, label), f"leaked as step argument: {name}"
+
+
+def test_hide_tool_text_hides_private_key_through_end_or_eof():
+    body = _r(64, "pkblock")
+    block = "-----BEGIN RSA PRIVATE KEY-----\n" + body + "\n-----END RSA PRIVATE KEY-----\nafter"
+    out, total, hidden = feed_core.hide_tool_text(block)
+    assert not _leaks_any_window(body, out)
+    assert "after" in out   # a line past the real END is NOT swept up
+    truncated = "before\n-----BEGIN RSA PRIVATE KEY-----\n" + body   # no END line at all
+    out2, total2, hidden2 = feed_core.hide_tool_text(truncated)
+    assert not _leaks_any_window(body, out2)
+    assert "before" in out2
+
+
+def test_hide_tool_text_hides_the_line_after_an_open_key():
+    text = '"password":\n  "' + _r(14, "nextline") + '"'
+    out, total, hidden = feed_core.hide_tool_text(text)
+    assert not _leaks_any_window(_r(14, "nextline"), out)
+    assert hidden >= 2   # the opening line AND the value line both hidden
+
+
+def test_hide_tool_text_counts_total_and_hidden_lines():
+    text = "clean line one\nclean line two\npassword=" + _r(10, "counts1")
+    out, total, hidden = feed_core.hide_tool_text(text)
+    assert total == 3
+    assert hidden == 1
+    assert out.splitlines()[0] == "clean line one"
+    assert out.splitlines()[1] == "clean line two"
+    assert out.splitlines()[2] == feed_core.HIDDEN_LINE
+
+
+def test_hide_tool_text_opaque_run_allows_hex_sha_and_uuid_and_short_path(monkeypatch):
+    sha = "7774197bafbf9103c0ff916dc0ff916dc0ff916d"   # exactly 40 hex chars
+    uuid = "550e8400-e29b-41d4-a716-446655440000"
+    path = "/opt/data/cache/build2026/output123/result.log"
+    for keep in (f"commit {sha}", f"id {uuid}", path):
+        out, total, hidden = feed_core.hide_tool_text(keep)
+        assert hidden == 0, f"over-hidden: {keep!r}"
+
+
+def test_hide_tool_text_opaque_run_hides_a_mixed_token_with_no_known_prefix():
+    """\"solve the class, not the list\": an opaque 20+ char letters+digits run with NO vendor
+    prefix at all must still be hidden (brief item 1's own generic bullet)."""
+    token = _r(28, "noprefix")
+    out, total, hidden = feed_core.hide_tool_text(f"got {token} ok")
+    assert hidden == 1
+    assert not _leaks_any_window(token, out)
+
+
+def test_build_steps_keeps_only_the_verb_when_argument_flagged():
+    steps = feed_core.build_steps(_agent_lines_for_step_arg("password=" + _r(10, "stepverb")))
+    assert steps[-1]["label"] == "Read"
+
+
 # ------------------------------------------------------------------------------------- origin
 
 def test_parse_origin_slack_group():

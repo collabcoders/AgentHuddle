@@ -235,6 +235,125 @@ def redact(text: Optional[str]) -> str:
     return out
 
 
+# -------------------------------------------------------------- round 3 item 1: withhold, don't mask
+#
+# "Masking needs a pattern for every shape; that race cannot be won." For everything that comes
+# from a tool call — terminal.command, every LINE of terminal.output, every step argument — this
+# decides per line on the RAW text, before any cut: if a line could hold a secret, the whole line
+# is replaced with HIDDEN_LINE (a step keeps only its verb). `redact()`/Hermes catching something
+# is just ONE of several signals; most of the others below exist because a shape can look
+# perfectly innocent to every pattern yet still be the kind of thing that holds a secret (a
+# password-taking CLI invocation, an opaque high-entropy run, a key: opened with its value on the
+# next line). Hiding too much is fine; letting one real secret through is not.
+
+HIDDEN_LINE = "[hidden: may contain a secret]"
+
+# Any of these words/phrases, in any case, anywhere in the line (also as part of a longer name,
+# e.g. "DB_PASSWORD", "FTP_STAGING_PASS", "AccountKey") — brief item 1's own list verbatim, "pass"
+# alone subsumes password/passwd/passphrase/anypass as a word or name part.
+_SENSITIVE_WORD_RE = re.compile(
+    r"pass|pwd|secret|token|credential|api\s*key|access\s*key|private\s*key|"
+    r"\bauth\b|\bauthorization\b|cookie|bearer|signature|sig=|code_verifier|"
+    r"webhook|hooks\.slack\.com",
+    re.I,
+)
+
+# A tool invocation whose own CLI takes a password as a plain argument (brief item 1's list).
+# curl/wget are flag-based (the glued/spaced `-u`/`--user` form itself is the signal, not the
+# tool name, since many other tools also take `-u` for something harmless).
+_PASSWORD_TOOL_RE = re.compile(
+    r"\b(sshpass|htpasswd|lftp|mysql|mysqldump|psql|openssl|ftp)\b|\bdocker\s+login\b|"
+    r"\bsecurity\s+(?:add|find)-\S*password\b|"
+    r"\b(?:curl|wget)\b[^\n]*(?:-u\s*|--user[= ])|(?:^|\s)-u(?=[A-Za-z0-9])",
+    re.I,
+)
+
+# A known vendor prefix, even cut off mid-token (brief item 1): a short minimum body length on
+# purpose — these prefixes essentially never occur in ordinary prose, so a few characters past
+# the prefix is still worth hiding the whole line for, truncated log tail or not.
+_VENDOR_PREFIX_CUT_RE = re.compile(
+    r"\b(?:ghp_|ghs_|gho_|ghu_|ghr_|github_pat_|gitlab_|glpat-|sk-proj-|sk_live_|rk_live_|sk-|"
+    r"xox[a-eprs]-|xapp-|npm_|hf_|AIza|AKIA|SG\.|dop_v1_|shpat_|ya29\.)[A-Za-z0-9_-]{3,}",
+)
+
+_HEX40_RE = re.compile(r"^[0-9a-f]{40}$", re.I)
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+_OPAQUE_CANDIDATE_RE = re.compile(r"[A-Za-z0-9+/_=-]{20,}")
+
+
+def _is_opaque_secret_shape(run: str) -> bool:
+    """Brief item 1: an opaque run of 20+ chars from ``[A-Za-z0-9+/_=-]`` that mixes letters and
+    digits — ALLOWED: plain 40-char hex (a git SHA), a UUID, and a path/file name whose own parts
+    (split on ``/``) are each under 20 characters."""
+    if _HEX40_RE.match(run) or _UUID_RE.match(run):
+        return False
+    if "/" in run and all(len(part) < 20 for part in run.split("/")):
+        return False
+    has_alpha = any(c.isalpha() for c in run)
+    has_digit = any(c.isdigit() for c in run)
+    return has_alpha and has_digit
+
+
+def _line_has_opaque_secret_shape(line: str) -> bool:
+    return any(_is_opaque_secret_shape(m.group(0)) for m in _OPAQUE_CANDIDATE_RE.finditer(line))
+
+
+# A line that OPENS a sensitive key with no value on the same line yet (``"password":`` at the
+# end of a line, the value sitting on the next one) — brief item 1's own example.
+_TRAILING_OPEN_KEY_RE = re.compile(
+    r'["\']?\b\w*(?:key|token|secret|credential|pass|pwd)\w*["\']?\s*[:=]\s*$', re.I)
+
+
+def _line_could_hold_secret(line: str) -> bool:
+    """The per-line decision brief item 1 asks for. Never raises; ``""``/``None`` is safe."""
+    if not line:
+        return False
+    if redact(line) != line:
+        return True
+    if _SENSITIVE_WORD_RE.search(line):
+        return True
+    if _PASSWORD_TOOL_RE.search(line):
+        return True
+    if _VENDOR_PREFIX_CUT_RE.search(line):
+        return True
+    if _line_has_opaque_secret_shape(line):
+        return True
+    return False
+
+
+def hide_tool_text(text: Optional[str]) -> tuple:
+    """``(result, total_lines, hidden_lines)`` for ANY text that came from a tool call (brief item
+    1). Splits on ``\\n`` (a bare command string is one line); each line is hidden outright
+    (``HIDDEN_LINE``) when `_line_could_hold_secret` says so. Two extra whole-block rules this
+    module adds on top of the per-line decision:
+      - a private-key block hides every line from its BEGIN marker through its END marker, or
+        through the end of the text when the END line never arrives (a cut tail);
+      - a line that opens a sensitive key with no value yet (brief's own example,
+        ``"password":`` alone on a line) hides the FOLLOWING line too, whatever it says.
+    Never raises; ``None``/``""`` is ``("", 0, 0)``."""
+    if not isinstance(text, str) or not text:
+        return "", 0, 0
+    raw_lines = text.split("\n")
+    hidden = [False] * len(raw_lines)
+    in_key_block = False
+    for i, line in enumerate(raw_lines):
+        if _PRIVATE_KEY_OPEN.search(line):
+            in_key_block = True
+        if in_key_block:
+            hidden[i] = True
+            if _PRIVATE_KEY_CLOSE.search(line):
+                in_key_block = False
+            continue
+        if _line_could_hold_secret(line):
+            hidden[i] = True
+    for i, line in enumerate(raw_lines):
+        if i + 1 < len(hidden) and _TRAILING_OPEN_KEY_RE.search(line.rstrip()):
+            hidden[i + 1] = True
+    out_lines = [HIDDEN_LINE if hidden[i] else raw_lines[i] for i in range(len(raw_lines))]
+    return "\n".join(out_lines), len(raw_lines), sum(hidden)
+
+
 # -------------------------------------------------------------------------------------- caching
 
 _mtime_cache: dict[tuple, tuple[float, Any]] = {}
@@ -530,16 +649,20 @@ def _short_arg(arg: str, limit: int = 60) -> str:
     return arg if len(arg) <= limit else arg[: limit - 1] + "\u2026"
 
 
-def build_steps(lines: list, state: Optional[str] = None) -> list:
+def build_steps(lines: list, state: Optional[str] = None, stats: Optional[dict] = None) -> list:
     """The last ``MAX_STEPS`` tool-call lines as readable ``HuddleStep`` dicts, oldest first.
     ``state`` (brief item 3, \"finished agents\"): the checklist's own idea of \"what's happening
-    now\" must match the agent's real state, not always claim the last step is still running —
-    a done agent shows every step done, a failed one shows its last step failed.
-    Without the real Hermes redactor (``redactor_available()`` false) every label drops its
-    argument entirely (brief item 1's fail-closed rule) — just the verb, never the thing it acted
-    on."""
+    now\" must match the agent's real state — a done agent shows every step done, a failed one
+    shows its last step failed.
+    Brief round 3 item 1: the raw argument decides WHOLE, before any cut — `_line_could_hold_secret`
+    on it, not a pattern on the final label; a step whose argument could hold a secret keeps only
+    its verb. Without the real Hermes redactor (``redactor_available()`` false, brief item 3)
+    EVERY step drops its argument regardless — just the verb, never the thing it acted on.
+    ``stats`` (optional, never part of the feed contract): a dict this bumps
+    ``steps_total``/``steps_hidden`` on, for the brief's own "how many are hidden" count."""
     tool_lines = [(ts, rest) for ts, role, rest in lines if role == "tool"]
     tool_lines = tool_lines[-MAX_STEPS:]
+    available = redactor_available()
     steps = []
     for i, (ts, rest) in enumerate(tool_lines):
         m = _TOOL_CALL.match(rest.strip())
@@ -547,8 +670,13 @@ def build_steps(lines: list, state: Optional[str] = None) -> list:
         arg = m.group(2) if m else ""
         kind = _KIND_BY_TOOL.get(tool_name, "other")
         verb = _VERB_BY_KIND.get(kind, "Call")
-        label = f"{verb} {_short_arg(arg)}".strip() if redactor_available() else verb
-        steps.append({"id": f"step-{i}", "kind": kind, "label": redact(label)[:160], "state": "done"})
+        arg_hidden = not available or _line_could_hold_secret(arg)
+        label = verb if arg_hidden else f"{verb} {_short_arg(arg)}".strip()
+        steps.append({"id": f"step-{i}", "kind": kind, "label": label[:160], "state": "done"})
+        if stats is not None:
+            stats["steps_total"] = stats.get("steps_total", 0) + 1
+            if arg_hidden:
+                stats["steps_hidden"] = stats.get("steps_hidden", 0) + 1
     if steps:
         steps[-1]["state"] = _last_step_state(state)
     return steps
@@ -564,13 +692,11 @@ def _last_step_state(state: Optional[str]) -> str:
     return "running"
 
 
-def build_terminal(lines: list) -> Optional[dict]:
-    """The last terminal tool call + its paired result line (next line, if it is one), capped at
-    ``MAX_TERMINAL_OUTPUT`` post-redaction. Brief item 1, fail closed: without the real Hermes
-    redactor this returns no terminal output at all — a smaller, unproven pattern set is not
-    trusted alone on arbitrary command output."""
-    if not redactor_available():
-        return None
+def _extract_terminal_raw(lines: list) -> Optional[tuple]:
+    """``(raw_command, raw_output)`` for the LAST terminal tool call in `lines`, taken straight
+    off the log with no redaction/truncation applied yet — the single source both `build_terminal`
+    and the brief's own hidden/shown counting read from, so they can never disagree on what the
+    \"real\" raw content was. None when there is no terminal call at all."""
     last_cmd = None
     last_idx = None
     for i, (ts, role, rest) in enumerate(lines):
@@ -594,10 +720,34 @@ def build_terminal(lines: list) -> Optional[dict]:
                     output = rest
             else:
                 output = rest
-    command = redact(last_cmd)[:300]
-    output = redact(output)
+    return last_cmd, output
+
+
+def build_terminal(lines: list, stats: Optional[dict] = None) -> Optional[dict]:
+    """The last terminal tool call + its paired result line (next line, if it is one).
+    Brief round 3 item 1: the command and EVERY line of the output are decided whole, before any
+    cut, by `hide_tool_text` — pattern-masking is replaced for this surface, not supplemented;
+    a flagged line becomes `HIDDEN_LINE` in full, never a partially-masked remainder. The
+    ``MAX_TERMINAL_OUTPUT`` cap still applies, AFTER hiding (a secret split across that cut would
+    otherwise still be a secret, same rule as `redact()`).
+    Brief item 3, fail closed: without the real Hermes redactor this returns no terminal output at
+    all — the withhold logic alone is not trusted as the SOLE defense when Hermes cannot also run.
+    ``stats`` (optional, never part of the feed contract): bumps `terminal_lines_total`/
+    `terminal_lines_hidden` for the brief's own "how many are hidden" count."""
+    if not redactor_available():
+        return None
+    raw = _extract_terminal_raw(lines)
+    if raw is None:
+        return None
+    raw_command, raw_output = raw
+    command, cmd_total, cmd_hidden = hide_tool_text(raw_command)
+    command = command[:300]
+    output, out_total, out_hidden = hide_tool_text(raw_output)
     if len(output) > MAX_TERMINAL_OUTPUT:
         output = output[:MAX_TERMINAL_OUTPUT]
+    if stats is not None:
+        stats["terminal_lines_total"] = stats.get("terminal_lines_total", 0) + cmd_total + out_total
+        stats["terminal_lines_hidden"] = stats.get("terminal_lines_hidden", 0) + cmd_hidden + out_hidden
     return {"command": command, "output": output}
 
 
@@ -834,7 +984,8 @@ def read_slack_channel_sessions(state_db: str, now: float) -> list:
 # --------------------------------------------------------------------------------------- build
 
 def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: str,
-                           started_str: Optional[str], delegation_root: str, now: float) -> dict:
+                           started_str: Optional[str], delegation_root: str, now: float,
+                           stats: Optional[dict] = None) -> dict:
     log_path = task.get("log") or ""
     lines = _parse_log_lines(_tail_text(log_path))
     working_since, updated_at = compute_timestamps(started_str, lines, now)
@@ -849,8 +1000,8 @@ def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: st
         "status_line": (progress or {}).get("label") or status or "working",
         "state": state,
         "progress": progress,
-        "steps": build_steps(lines, state),
-        "terminal": build_terminal(lines),
+        "steps": build_steps(lines, state, stats=stats),
+        "terminal": build_terminal(lines, stats=stats),
         "slack_url": None,
         "requests": [],   # see Server/huddle/README.md: no supported cross-process read exists
         "updated_at": updated_at,
@@ -886,10 +1037,14 @@ def _final_document_scrub(feed: dict) -> dict:
     return scrub(feed)
 
 
-def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dict:
+def build_feed(roots: Optional[dict] = None, now: Optional[float] = None,
+                stats: Optional[dict] = None) -> dict:
     """``HuddleFeed`` (docs/design/feed-contract.md), built from real files/DB rows. Never
     raises: any source that is missing, locked or malformed degrades to "skip this entry", never
-    a 500."""
+    a 500. ``stats`` (optional, never part of the feed contract itself — a plain dict this
+    function bumps ``terminal_lines_total``/``terminal_lines_hidden``/``steps_total``/
+    ``steps_hidden`` on): the brief's own ask, "report how many of the real terminal lines and
+    steps are hidden, as counts", read by a script/test, never printed as content."""
     roots = {**DEFAULT_ROOTS, **(roots or {})}
     now = now if now is not None else time.time()
 
@@ -950,7 +1105,7 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dic
             try:
                 agent = build_agent_from_task(
                     deleg["delegation_id"], task.get("index", 0), task, group_id,
-                    started_str, roots["delegation_root"], now)
+                    started_str, roots["delegation_root"], now, stats=stats)
             except Exception:
                 continue   # one malformed task never takes down the whole feed
             if agent["state"] == "done" and now - agent["updated_at"] > ACTIVE_WINDOW_S:

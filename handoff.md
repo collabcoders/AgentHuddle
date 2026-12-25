@@ -11,6 +11,34 @@
 
 ## Log
 
+## 2026-12-25 20:10 — server lane round 3 item 1: withhold, don't mask, for tool-call content
+- What changed: PM's own `attack.py` run (18/84 leaking: sshpass, mysql -p, lftp, htpasswd, curl
+  glued -u, cut vendor prefixes, SAS sig, Slack webhook, "password is X" sentences, XML, JSON
+  `code`, quoted values with spaces) proved pattern-masking cannot be the primary defense for
+  arbitrary tool output. New `hide_tool_text(text) -> (result, total_lines, hidden_lines)`:
+  decides per RAW line, before any cut, whether it could hold a secret — `redact()`/Hermes
+  changes it, a sensitive word anywhere (even inside a longer name: pass/pwd/secret/token/
+  credential/api key/access key/private key/auth/cookie/bearer/signature/sig=/code_verifier/
+  webhook), a password-taking CLI (sshpass/htpasswd/lftp/mysql+family/curl+wget -u/--user incl.
+  glued/openssl/docker login/security/ftp), a known vendor prefix even cut off, or an opaque
+  20+ char run mixing letters+digits (allowing 40-char hex/UUIDs/short path segments) — and
+  replaces the WHOLE line with `HIDDEN_LINE`, never a partial mask. A private-key block hides
+  every line from BEGIN through END or to end-of-text; a line that opens a sensitive key with no
+  value yet also hides the next line. `build_terminal`/`build_steps` now use this (NOT `redact()`
+  patterns) for command/output/step-argument content — pattern masking there is REPLACED, not
+  supplemented, per the brief. Both gained an optional `stats` dict param (never part of the feed
+  contract) that tallies `terminal_lines_total/hidden` and `steps_total/hidden`, threaded through
+  `build_agent_from_task`/`build_feed`, for the brief's own "how many are hidden" ask.
+  New tests send every attack.py SHAPE class (built fresh here, different seed/values) through
+  `build_terminal` as command AND output, and through `build_steps` as a step argument, asserting
+  no 6-char slice of the fake secret survives anywhere — proving item 1 directly (attack.py itself
+  only exercises `redact()`, never this surface).
+- Current state: `bash Tools/test-server.sh` 75/75 green, both with Hermes importable and with it
+  blocked. `attack.py` still 18/84 leaking (expected: it calls `redact()` only — item 2, next).
+- Next steps: item 2 (extend `redact()`'s own patterns with the leaked shapes) to get `attack.py`
+  to 0, then items 3-7.
+- Blockers: none.
+
 ## 2026-12-25 17:55 — server lane round 2, fixing gap 1/2 of the budget-stop list
 - What changed: `feed_core.redact()` now runs this module's own vendor-prefixed/opaque token
   patterns (`ghp_`, `ghs_`/`gho_`/`ghu_`/`ghr_`, `github_pat_`, `AIza`, `sk-`, `sk_live_`, `AKIA`,
