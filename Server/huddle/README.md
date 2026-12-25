@@ -114,6 +114,16 @@ reading more files.
   - A tail read that starts mid-file (`_tail_text`) drops its own first line outright: there is no
     way to tell a genuinely truncated first line from one that merely started mid-secret, so both
     degrade the same way.
+  - **Final safety net** (`_final_document_scrub`, run once at the end of `build_feed`): proven
+    directly against this box's own real data, a value already processed once by `redact()` (which
+    already calls Hermes) can still change under a LATER, independent `redact_sensitive_text`
+    call on the exact same string — not a simple non-determinism bug (two back-to-back calls on a
+    fixed string always agree, and a value already changed once is stable afterward), but real
+    enough that `redact()`'s own Hermes step now loops to a fixed point, and `build_feed` walks
+    every string leaf of the assembled feed ONE more time, blanking (`"[redacted]"`) anything
+    Hermes still wants to change rather than ever returning it. This is what actually satisfies the
+    brief's own "Done" bar — scanning the complete real feed JSON with Hermes' redactor changes
+    nothing — independent of the underlying cause.
 - **True states.** A finished/failed agent's checklist now matches reality (`build_steps(lines,
   state)`): `done` marks every step done, `failed` marks the last step failed, only `working`
   still shows the last step `running`. A PM is `working` only while one of its own delegations is

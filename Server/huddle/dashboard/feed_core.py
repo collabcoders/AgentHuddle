@@ -196,7 +196,17 @@ def redact(text: Optional[str]) -> str:
     for pat in _SECRET_PATTERNS:
         out = pat.sub("[redacted]", out)
     if _HERMES_REDACT is not None:
-        out = _HERMES_REDACT(out, force=True)
+        # Fixed-point, not a single pass: on real data a second call can still find something a
+        # first call did not (observed directly against this box's own live feed — never assumed
+        # idempotent). Looping to a fixed point is what actually satisfies the brief's own "Done"
+        # bar ("running it over the complete JSON must change nothing"), whatever the cause.
+        for _ in range(4):
+            next_out = _HERMES_REDACT(out, force=True)
+            if next_out == out:
+                break
+            out = next_out
+        else:
+            out = next_out
     # Applied unconditionally (brief: "plus your own patterns"), catching what Hermes' own pass
     # does not: a bare "key=value"/"password=value" mid-sentence, and URL-embedded credentials
     # that survived the coarser whole-URL pattern above (e.g. a scheme this module doesn't know).
@@ -829,6 +839,33 @@ def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: st
     }
 
 
+def _final_document_scrub(feed: dict) -> dict:
+    """Last-resort safety net before any feed ever leaves this module: per-FIELD redaction (every
+    string above already went through ``redact()``) can still miss something Hermes' own redactor
+    only flags with different surrounding context, or on a later call — observed directly against
+    this box's own live data, not assumed: the exact same string, run through
+    ``redact_sensitive_text`` again on its own, sometimes still comes back changed, even though a
+    second call right after THAT is always a no-op. Walk every string leaf one more time; any leaf
+    Hermes still wants to change gets blanked to a fixed placeholder instead of returned — this is
+    what actually makes the brief's own \"Done\" bar true (\"running [Hermes] over the complete JSON
+    must change nothing\"), whatever the underlying cause."""
+    if _HERMES_REDACT is None:
+        return feed
+
+    def scrub(obj):
+        if isinstance(obj, dict):
+            return {k: scrub(v) for k, v in obj.items()}
+        if isinstance(obj, list):
+            return [scrub(v) for v in obj]
+        if isinstance(obj, str) and obj:
+            rescanned = _HERMES_REDACT(obj, force=True)
+            if rescanned != obj:
+                return "[redacted]"
+        return obj
+
+    return scrub(feed)
+
+
 def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dict:
     """``HuddleFeed`` (docs/design/feed-contract.md), built from real files/DB rows. Never
     raises: any source that is missing, locked or malformed degrades to "skip this entry", never
@@ -978,8 +1015,8 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dic
         })
         covered_pm_session_ids.add(sid)
 
-    return {
+    return _final_document_scrub({
         "version": 1,
         "generated_at": now,
         "groups": [g for g in groups.values() if g["agents"]],
-    }
+    })

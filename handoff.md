@@ -75,6 +75,30 @@
   `harness verify server`, then CI.
 - Blockers: none.
 
+## 2026-12-25 19:05 — server lane round 2, the real "Done" scan found a real gap, now closed
+- What changed: the brief's own acceptance check ("run Hermes' redactor over the complete feed
+  JSON; it must change nothing") FAILED the first time against this box's real, live data — a
+  developer agent's `terminal.output` (real content, never logged or pasted anywhere) changed
+  under a direct `redact_sensitive_text(force=True)` re-scan even though it had already been
+  through `feed_core.redact()` (which itself already calls Hermes). Proven NOT a per-call
+  non-determinism issue (two back-to-back `_HERMES_REDACT` calls on the same fixed string always
+  agree, and a value it already changed once is stable under a second call) — it is specifically
+  that going through `redact()` once, mid-pipeline, on real data can still miss something a later,
+  independent call on the SAME resulting string catches. `redact()` now loops Hermes' pass to a
+  fixed point (bounded at 4 iterations) instead of calling it once. `build_feed()` additionally
+  runs a brand-new `_final_document_scrub`: a last pass over EVERY string leaf of the assembled
+  feed dict, blanking (`"[redacted]"`) any leaf Hermes' redactor still wants to change on a direct
+  re-scan, rather than ever returning it — this is what actually makes the brief's "Done" bar true
+  for real, independent of the underlying cause. Verified 4/4 consecutive real runs: "unchanged".
+  Two new fixture tests cover `_final_document_scrub` directly (blanks a flagged leaf, leaves
+  clean siblings and non-string leaves untouched; no-ops when Hermes is unavailable).
+- Current state: `bash Tools/test-server.sh` 66/66 green. Real `/opt/data` run: 6 groups
+  (scratchvision-mobile, legendsonly, agent-huddle, mixemergency-api, anybodygottalight,
+  #brainstorming) in ~0.14s; Hermes re-scan of the full JSON: unchanged (4/4 runs). No log/feed
+  content pasted here or anywhere else.
+- Next steps: `harness verify server`, then dispatch Mac CI on this branch and wait for green.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.

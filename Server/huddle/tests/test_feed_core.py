@@ -547,6 +547,35 @@ def test_read_slack_channel_sessions_filters_platform_and_window(tmp_path):
     assert out[0]["chat_name"] == "my-project"
 
 
+def test_final_document_scrub_blanks_leaves_hermes_still_flags(monkeypatch):
+    """Brief's 'Done' bar: a final per-leaf safety net blanks anything Hermes' own redactor would
+    still change on a direct re-scan, rather than ever return it (observed for real against this
+    box's live data: per-field redact() can still miss something a later Hermes call alone finds)."""
+    def fake_hermes(text, force=False):
+        return "CHANGED" if text == "still-flagged-value" else text
+    monkeypatch.setattr(feed_core, "_HERMES_REDACT", fake_hermes)
+    feed = {
+        "groups": [{
+            "title": "fine",
+            "agents": [{"title": "still-flagged-value", "status_line": "also fine", "nested": {
+                "deep": "still-flagged-value"}}],
+        }],
+        "generated_at": 123.0,
+    }
+    out = feed_core._final_document_scrub(feed)
+    assert out["groups"][0]["title"] == "fine"
+    assert out["groups"][0]["agents"][0]["status_line"] == "also fine"
+    assert out["groups"][0]["agents"][0]["title"] == "[redacted]"
+    assert out["groups"][0]["agents"][0]["nested"]["deep"] == "[redacted]"
+    assert out["generated_at"] == 123.0   # non-string leaves pass through untouched
+
+
+def test_final_document_scrub_noop_without_hermes(monkeypatch):
+    monkeypatch.setattr(feed_core, "_HERMES_REDACT", None)
+    feed = {"a": "whatever"}
+    assert feed_core._final_document_scrub(feed) is feed
+
+
 # ---------------------------------------------------------------------------------- end to end
 
 def _session(session_id, display_name=None, last_activity_at=None, *, source="slack",
@@ -781,7 +810,10 @@ def test_build_feed_performance_200_delegations(tmp_path):
 
 def test_build_feed_real_opt_data():
     """ONE read-only run against the real /opt/data, as a plain Python function call (no HTTP,
-    no mounted router). Reports counts/timing/group titles only — never log content."""
+    no mounted router). Reports counts/timing/group titles only — never log content. Also the
+    brief's "Done" scan: run Hermes' OWN redactor over the complete feed JSON and assert it
+    changes NOTHING — if it finds something, this module's own redaction missed it, which is a
+    hard-gate failure, not a soft warning. Reports changed/unchanged only, never the content."""
     if not os.path.isdir("/opt/data/cache/delegation/live"):
         return  # this box has no real delegation cache: nothing to prove here
     started = time.perf_counter()
@@ -797,4 +829,16 @@ def test_build_feed_real_opt_data():
             assert agent["requests"] == []
     print(f"real /opt/data: {len(feed['groups'])} group(s) in {elapsed:.3f}s: "
           + ", ".join(g["title"] for g in feed["groups"]))
+
+    body = json.dumps(feed, sort_keys=True)
+    if feed_core.redactor_available():
+        rescanned = feed_core._HERMES_REDACT(body, force=True)
+        unchanged = rescanned == body
+        print(f"real /opt/data: Hermes re-scan of the full feed JSON: "
+              + ("unchanged" if unchanged else "CHANGED"))
+        assert unchanged, (
+            "Hermes' own redactor found something in the already-redacted feed JSON that this "
+            "module's own redaction missed (content withheld — never log/print it, see "
+            "Server/huddle/README.md's round-2 redaction section)."
+        )
     assert elapsed < 2.0
