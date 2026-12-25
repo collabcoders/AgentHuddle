@@ -11,6 +11,37 @@
 
 ## Log
 
+## 2026-12-25 18:25 — look lane, PM follow-up verified: CI green, vision-checked
+- What changed: no code this entry — verification only. `harness verify look` (test gate green,
+  195 tests; `build` still the expected non-Mac known-failure). Mac CI dispatched on final SHA
+  `3c30bf4` (run 51826171544): **success** — build, **217 tests** (210 prior + 7: 6 for the
+  Allow-safety rule/key-hints param, 1 for `very-long`), 42 server, app launch, 15 snapshots
+  (correction: the 2026-12-25 17:53 report said 15, the artifact actually had 14 then — PM
+  caught it; it's genuinely 15 again now that `very-long.png` was added). Downloaded the
+  artifact and vision-checked `list`/`team`/`long`/`very-long`:
+  - `list.png`: the bar now stops at the same right edge on every row (~x604 in the capture),
+    clearly short of the icon column (~x617+) — including the failed/idle rows, where the X no
+    longer touches or crowds the bar (confirmed ~14px clear gap). Item 1 fixed.
+  - `team.png`: title + reserved icon space looks right, nothing cut off early (titles here are
+    short — "PM"/"Dev · Render" — so this doesn't stress-test a long title, but the bar/icon gap
+    matches `list.png`'s). Item 2 fixed.
+  - `long.png`: full command renders with no "…" cutoff; "Show all" is still offered (the
+    command is still "long" by `commandIsLong`'s char-length rule even though nothing is visibly
+    truncated at the new 10-line collapse — a deliberately conservative reading of the safety
+    rule, see below); Allow is dim/disabled with the "Show all to Allow" hint, Deny/In Slack
+    stay bright and active, key hints show only "D Deny"/"Esc Close".
+  - `very-long.png`: the 14-line command visibly truncates ("…" after step 5); same Allow-
+    disabled/hint/Deny-active pattern as `long.png`, now actually exercising real truncation
+    (not just the length heuristic).
+- Current state: PM follow-up review done — all 3 items landed, tested, verified against CI and
+  vision. One design note worth flagging: `allowBlockedByUnseenCommand` reuses `commandIsLong`'s
+  existing combined rule (char-length OR line-count), so `long.png` blocks Allow even though its
+  (now fully visible) text isn't actually cut off — a conservative/safe choice ("if the card
+  would ever offer Show all, don't trust Allow before it's pressed"), not a bug.
+- Next steps: none for this lane; the merge-time `HuddleStore.allow(_:)` guard (board contract
+  `contract.look.175942`) is wire/PM's to add.
+- Blockers: none.
+
 ## 2026-12-25 18:17 — look lane, PM follow-up review done (all 3 items wired)
 - What changed:
   1. `GroupRow.swift`/`TeamScreen.swift`: new shared `rowIconColumnWidth = 18` (one stacked
