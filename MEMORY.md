@@ -41,6 +41,7 @@
 - Verified commands: none yet.
 - Dashboard facts measured 2026-12-25: `/api/status` public, `auth_flows` = cookie + native_pkce, providers drain-secret + nous, version 1.1.0; every other path 401 without sign-in (real and bogus alike).
 - Team data on the VPS the feed reads: `/opt/data/cache/delegation/live/<deleg>/manifest.json` + `task-N.log` (`PROGRESS: NN% — step` lines), `/opt/data/dev-team/harness/runs/`, swarm boards, `/opt/data/cache/progress`, `/opt/data/sessions/sessions.json`, `/opt/data/dev-team/registry.md` (channel → project).
+- Dashboard plugins already on this box that overlap the feed: `founder-os` (`/roster`, `/stats`, `/feed`, `/conductor`, websocket `/events`; source `/opt/data/projects/founder-os`), `org-console` (`/org`), `harness` (`/runs`). The feed lane reads these FIRST and reuses or extends one where it fits (Johnny: extend the surface that exists before adding one); a new `huddle` plugin only for what none of them returns.
 
 ## Gotchas / lessons learned
 - The dashboard gate answers 401 for every path, real or not: never read a 401 as "route exists". Test plugin routes by mounting the router in a bare FastAPI app under the same prefix.

@@ -20,8 +20,10 @@ sign-in attempted.
   login. REST calls carry `Authorization: Bearer`. All four routes exist in
   `hermes_cli/dashboard_auth/routes.py` on this box. Docs: hermesagent.com/docs/guides/desktop-native-signin.
 - A dashboard plugin (`$HERMES_HOME/plugins/<name>/dashboard/plugin_api.py`, a FastAPI router)
-  mounts at `/api/plugins/<name>/` behind the same gate. One is live today: `harness`
-  (read-only run map). Ours will be `huddle`.
+  mounts at `/api/plugins/<name>/` behind the same gate. Several are enabled in `plugins.enabled` today: `harness`
+  (read-only run map), `founder-os` (`/roster`, `/feed`, websocket `/events`), `org-console`
+  (`/org`). The feed lane reuses or extends one of these where it fits; a new `huddle` plugin
+  covers only what they do not return.
 - The team data exists as files: `/opt/data/cache/delegation/live/<deleg>/manifest.json`
   (goal, status, model, started/completed, per-task log path) and `task-N.log` with
   `PROGRESS: NN% — <step>` lines; harness runs in `/opt/data/dev-team/harness/runs/`; swarm
