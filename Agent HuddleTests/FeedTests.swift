@@ -199,6 +199,40 @@ final class FeedTests: XCTestCase {
         XCTAssertFalse(RedirectPolicy.mayFollow(from: original, to: redirected))
     }
 
+    func testRedirectPolicyBlocksHttpsToHttpOnSameHost() {
+        // Round-3 item 3: this used to be ALLOWED (host-only check) — a redirect downgrading
+        // from https to http would carry the Bearer token in clear text.
+        let original = URL(string: "https://dash.example.com/api/plugins/huddle/feed")!
+        let redirected = URL(string: "http://dash.example.com/api/plugins/huddle/feed")!
+        XCTAssertFalse(RedirectPolicy.mayFollow(from: original, to: redirected))
+    }
+
+    func testRedirectPolicyBlocksDifferentPortOnSameHost() {
+        let original = URL(string: "https://dash.example.com:8443/feed")!
+        let redirected = URL(string: "https://dash.example.com/feed")!
+        XCTAssertFalse(RedirectPolicy.mayFollow(from: original, to: redirected))
+    }
+
+    func testRedirectPolicyAllowsHttpToHttpsOnLoopback() {
+        let original = URL(string: "http://127.0.0.1:9119/callback")!
+        let redirected = URL(string: "https://127.0.0.1:9119/callback")!
+        XCTAssertTrue(RedirectPolicy.mayFollow(from: original, to: redirected))
+    }
+
+    func testRedirectPolicyBlocksHttpToHttpsOffLoopback() {
+        let original = URL(string: "http://dash.example.com/feed")!
+        let redirected = URL(string: "https://dash.example.com/feed")!
+        XCTAssertFalse(RedirectPolicy.mayFollow(from: original, to: redirected))
+    }
+
+    func testRedirectPolicyBlocksHttpsToHttpOnLoopback() {
+        // The loopback exception is ONE direction only (http -> https); the reverse must still
+        // be blocked, same as off loopback.
+        let original = URL(string: "https://127.0.0.1:9119/callback")!
+        let redirected = URL(string: "http://127.0.0.1:9119/callback")!
+        XCTAssertFalse(RedirectPolicy.mayFollow(from: original, to: redirected))
+    }
+
     // MARK: - FeedResponseRules: HTML (login page) never treated as a decoding error
 
     func testLooksLikeHTMLByContentType() {

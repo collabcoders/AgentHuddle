@@ -85,16 +85,25 @@ public enum FeedResponseRules {
     }
 }
 
-/// Whether the Bearer token may follow an HTTP redirect (feed lane): only ever to the SAME host
-/// as the original request, so a redirect (malicious or merely misconfigured) can never carry
-/// the token to a different host. Pure and testable on Linux; `URLSessionTransport` is the only
-/// caller, from its `URLSessionTaskDelegate` redirect callback.
+/// Whether the Bearer token may follow an HTTP redirect (feed lane): only ever to the SAME
+/// origin as the original request — host, scheme AND port (round-3 item 3: a host-only check
+/// let an https -> http redirect on the same host carry the token in clear text). One narrow
+/// exception: http -> https on loopback only (a local fake test server upgrading mid-test) —
+/// never any other scheme change, and never that same upgrade off loopback. Pure and testable on
+/// Linux; `URLSessionTransport` is the only caller, from its `URLSessionTaskDelegate` redirect
+/// callback.
 public enum RedirectPolicy {
+    private static let loopbackHosts: Set<String> = ["127.0.0.1", "::1"]
+
     public static func mayFollow(from original: URL, to redirected: URL) -> Bool {
         guard let originalHost = original.host?.lowercased(), !originalHost.isEmpty,
-              let redirectedHost = redirected.host?.lowercased(), !redirectedHost.isEmpty
+              let redirectedHost = redirected.host?.lowercased(), !redirectedHost.isEmpty,
+              originalHost == redirectedHost, original.port == redirected.port,
+              let originalScheme = original.scheme?.lowercased(),
+              let redirectedScheme = redirected.scheme?.lowercased()
         else { return false }
-        return originalHost == redirectedHost
+        if originalScheme == redirectedScheme { return true }
+        return originalScheme == "http" && redirectedScheme == "https" && loopbackHosts.contains(originalHost)
     }
 }
 

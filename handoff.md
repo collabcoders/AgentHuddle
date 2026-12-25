@@ -11,6 +11,19 @@
 
 ## Log
 
+## 2026-12-25 20:27 — auth lane (round 3): item 3 — RedirectPolicy requires scheme and port too
+- What changed: `RedirectPolicy.mayFollow` now requires the SAME scheme and port, not just host
+  — an https -> http redirect on the same host used to be allowed, which would carry the Bearer
+  token in clear text. One narrow exception: http -> https on loopback only (a local fake test
+  server upgrading mid-test); any other scheme change, or that same upgrade off loopback, is
+  blocked.
+- Tests: 5 new `RedirectPolicy` cases — blocks https->http same host, blocks a different port
+  same host, allows http->https on loopback, blocks http->https off loopback, blocks the reverse
+  (https->http) on loopback too (the exception is one direction only).
+- Current state: `bash Tools/test.sh` → 205 passed, 0 failed (was 200, +5).
+- Next steps: `r3-auth.md` items 4-7.
+- Blockers: none.
+
 ## 2026-12-25 20:22 — auth lane (round 3): item 2 — a changed origin signs out first
 - What changed: `PKCE.sameOrigin(_:_:)` (pure, Core/Auth) compares scheme+host+port only, case-
   insensitive on scheme/host. `SettingsScreen.saveURL()` now calls it against the CURRENTLY saved
