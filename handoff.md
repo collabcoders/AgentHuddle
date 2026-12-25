@@ -11,6 +11,22 @@
 
 ## Log
 
+## 2026-12-25 — lane `list` — CI round 1 review: fix the failed-row red bar
+- What changed: `UI/List/GroupRow.swift` (`RowProgressBar`). CI run 51803281843 was green (80
+  tests = base 70 + 10) and the `list`/`permission`/`team` snapshots otherwise matched
+  `sheet.jpg` (icons always visible with no title overlap, the lime asking row + `<member
+  title>` line, "failed" in red / "idle" in gray on the status line, no duplicate state word).
+  But `.colorMultiply(Color.red.opacity(0.85))` on the frozen `ProgressBar`'s own low-alpha grey
+  fill rendered indistinguishable from `.idle`'s plain grey bar in the snapshot — too faint a
+  tint to read. Replaced with a visible `Capsule().fill(Color.red.opacity(0.45))` overlay on top
+  of the grey bar instead, so `.failed` reads as muted red at a glance, not just via its status
+  text.
+- Current state: `bash Tools/test.sh` 78/78 unaffected (this is a View-only fix; `RowText`
+  untouched). `swiftc -parse` clean on the edited file.
+- Next steps: push, dispatch CI round 2, confirm the failed-row bar is now visibly red in the
+  snapshot, then post `done` on the swarm board.
+- Blockers: none.
+
 ## 2026-12-25 — lane `list` — group rows, team screen, done-earlier row (brief: briefs/list-full.md)
 - What changed: `Core/Presentation/RowText.swift` gained the status-line precedence the brief
   calls for (asking member's own state in lime > a just-sent answer outcome in lime for 2s >

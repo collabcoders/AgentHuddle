@@ -163,7 +163,11 @@ struct RowProgressBar: View {
             case .needsPermission, .asksQuestion:
                 IndeterminateBar()
             case .failed:
-                ProgressBar(fraction: 1, muted: true).colorMultiply(Color.red.opacity(0.85))
+                // `colorMultiply` on the frozen `ProgressBar`'s own low-alpha grey fill read as
+                // plain grey in CI's snapshot (too faint to tell from `.idle`) — paint a visible
+                // muted-red capsule over it instead so `.failed` reads distinctly.
+                ProgressBar(fraction: 1, muted: true)
+                    .overlay(Capsule().fill(Color.red.opacity(0.45)))
             case .done, .idle, .working:
                 ProgressBar(fraction: 1, muted: true)
             }
