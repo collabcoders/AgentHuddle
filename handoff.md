@@ -11,6 +11,34 @@
 
 ## Log
 
+## 2026-12-25 18:01 — wire lane — r3 step 3: item 2 — merge over the last RAW feed, not self.feed
+- What changed (`briefs/r3-wire.md` item 2): new `lastRawFeed: HuddleFeed?` — the server's raw
+  feed from the most recent successful poll, never anything already merged with prompts.
+  `applyNewFeed` now stores it before merging; `attachPromptWatcher`'s `onChange` merges
+  `lastPrompts` over `lastRawFeed` instead of `self.feed` (the bug: `self.feed` already carries
+  whatever a PREVIOUS merge placed on it, and `PromptRules.merging` leaves an agent absent from
+  the `prompts` dictionary untouched rather than explicitly clearing it — a request answered in
+  Slack would keep its stale Allow/Deny card forever, since merging over the already-merged
+  `self.feed` can never remove something `self.feed` itself still carries). Corrected the wrong
+  doc comment (claimed `onChange` merges "over the currently displayed feed"). Before the first
+  feed ever arrives (`lastRawFeed` nil), `onChange` only remembers the prompts, same as the brief
+  asks. Reset `lastRawFeed = nil` in `configure` alongside `lastPrompts`/`promptProblem`.
+  `PromptRules.merging` is still this worktree's stub (prompts' real merge lives on their own
+  branch, not yet integrated here per the brief), so the actual "a stale prompt clears" behaviour
+  isn't demonstrable yet — added `testOnChangeBeforeAnyPollOnlyStoresThePromptsAndNeverTouchesThe
+  Feed` (what IS testable here) plus a code comment spelling out the exact 3-step test to add once
+  the real merge lands (poll with empty raw requests -> onChange attaches a prompt -> poll AGAIN
+  with the same empty raw shape, no new onChange -> assert the prompt is gone), for the PM's
+  integration pass.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 191/191 (unchanged — new coverage is
+  one Mac-only `HuddleStoreTests` case). Items 5, 7 of `r3-wire.md` still open.
+- Next steps: item 5 (`Notifier` queues notifications while permission is being asked), item 7
+  (confirm + cite), then harness verify + Mac CI. Noted but out of scope for this brief: `look`
+  posted a new contract (17:59:42) for `RequestRules.allowBlockedByUnseenCommand`/
+  `allowBlockedHintText` + a `HuddleStore.expandedCommandIds`/`setCommandExpanded` seam, explicitly
+  "at the merge" (the PM's integration pass) — not an item in `r3-wire.md`, left for then.
+- Blockers: none.
+
 ## 2026-12-25 18:00 — wire lane — r3 step 2: item 1 (THE BLOCKER) — sign-in tracking
 - What changed (`briefs/r3-wire.md` item 1): `HuddleStore` gains `signInAttempts` (a COUNT, not a
   bool — a cancelled attempt's cleanup running after a newer one began must not clear the newer

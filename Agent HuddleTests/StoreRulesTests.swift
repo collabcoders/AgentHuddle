@@ -582,6 +582,36 @@ final class HuddleStoreTests: XCTestCase {
         XCTAssertEqual(pollEventCalls, 2, "onPollEvents still fires once per onChange call, even with nothing new")
     }
 
+    func testOnChangeBeforeAnyPollOnlyStoresThePromptsAndNeverTouchesTheFeed() {
+        // Item 2: before the first feed ever arrives there is no RAW feed to merge prompts onto
+        // (`lastRawFeed` is nil) — `onChange` must not crash and must not touch `store.feed`.
+        let watcher = FakePromptWatcher()
+        let store = HuddleStore(
+            settings: realSettings(), feedSource: nil, responder: nil, promptWatcher: watcher, now: { 0 }
+        )
+        let feedBefore = store.feed
+        var pollEventCalls = 0
+        store.onPollEvents = { _, _ in pollEventCalls += 1 }
+        watcher.onChange(["s1": [makeRequest(id: "r1", agentId: "a1")]])
+        XCTAssertEqual(store.feed, feedBefore, "nothing to merge onto yet — only the prompts are remembered")
+        XCTAssertEqual(pollEventCalls, 0, "applyMergedFeed never ran, so onPollEvents never fired")
+    }
+
+    // Item 2, the exact test to add once `prompts` lands its real `PromptRules.merging` here
+    // (brief: "test what you can here and list the exact test to add after the merge; the PM
+    // adds it in the integration pass"):
+    //
+    //   1. Poll with a raw feed where agent a1 (sessionId "s1") has NO requests (the real shape —
+    //      the feed plugin can never see prompts).
+    //   2. Call `watcher.onChange(["s1": [requestX]])` — merged feed now shows requestX on a1
+    //      (proves `onChange` actually attaches a prompt, not just wiring).
+    //   3. Poll AGAIN with the same raw shape (a1 still has no requests in the RAW feed) but
+    //      WITHOUT calling `onChange` again — assert a1's requests are now EMPTY. This is the
+    //      actual regression item 2 fixes: merging over `self.feed` (which already carried
+    //      requestX from step 2) instead of a fresh raw feed would leave it there forever,
+    //      since `PromptRules.merging` leaves an agent absent from the `prompts` dictionary
+    //      untouched — it never explicitly "clears" anything.
+
     // MARK: keys ignored while sending
 
     func testHandleKeyIgnoredForEveryKeyWhileAnAnswerIsSending() async {

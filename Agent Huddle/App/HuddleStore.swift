@@ -84,6 +84,16 @@ final class HuddleStore: ObservableObject {
     /// laid over every feed (`PromptRules.merging`) so a prompt keeps showing across polls
     /// without waiting for the watcher to fire again.
     private var lastPrompts: [String: [HuddleRequest]] = [:]
+    /// The RAW feed straight from the server, from the most recent successful poll — never
+    /// anything already merged with prompts. Round-3 item 2: `onChange` merges `lastPrompts`
+    /// over THIS, not over `self.feed` (which already carries prompts a previous merge placed
+    /// on it). `PromptRules.merging` leaves an agent that isn't in the `prompts` dictionary
+    /// untouched, so merging over `self.feed` could never clear a prompt that resolved in Slack
+    /// (settled elsewhere) — the stale Allow/Deny card would sit there until the next poll
+    /// happened to still have it. The raw feed's own `requests` are always empty (the feed
+    /// plugin cannot see prompts at all — only the gateway can), so merging over it can only ever
+    /// show exactly what `lastPrompts` currently says, never anything left over from before.
+    private var lastRawFeed: HuddleFeed?
     private let jumpOpener: (URL) -> Void
     private let now: () -> Double
     private var panelOpen = false
@@ -194,6 +204,7 @@ final class HuddleStore: ObservableObject {
         answerOutcomes = [:]
         focusedRequestIds = [:]
         lastPrompts = [:]
+        lastRawFeed = nil
         promptProblem = nil
         resetFeedForCurrentConnection()
         attachPromptWatcher(promptWatcher)
@@ -201,12 +212,14 @@ final class HuddleStore: ObservableObject {
     }
 
     /// Stops whatever watcher was running before (a no-op the first time, `init`, or when there
-    /// was none) and wires the new one's callbacks. Item 2: `onChange` re-merges its complete
-    /// "session id -> open prompts" picture over the CURRENTLY DISPLAYED feed (not a fresh server
-    /// poll) through the same `applyMergedFeed` pipeline a poll uses, so a prompt shows the
-    /// instant it arrives — and, because that pipeline diffs against `feed` (which already
-    /// reflects the last merge, from either this callback or the last poll), the very next poll
-    /// merging the same `lastPrompts` again can never re-fire `onNewRequest` for it.
+    /// was none) and wires the new one's callbacks. Item 2 (corrected — the comment here used to
+    /// claim `onChange` merges over "the currently displayed feed"; it must merge over the last
+    /// RAW server feed instead, see `lastRawFeed`'s own doc comment): before the first feed ever
+    /// arrives there is nothing to merge onto, so `onChange` only remembers the prompts. Once a
+    /// raw feed exists, merging through the same `applyMergedFeed` pipeline a poll uses means a
+    /// prompt shows the instant it arrives — and, because that pipeline diffs against `feed`
+    /// (which already reflects the last merge, from either this callback or the last poll), the
+    /// very next poll merging the same `lastPrompts` again can never re-fire `onNewRequest` for it.
     private func attachPromptWatcher(_ watcher: PromptWatching?) {
         promptWatcher?.stop()
         promptWatcher = watcher
@@ -214,7 +227,8 @@ final class HuddleStore: ObservableObject {
         watcher.onChange = { [weak self] prompts in
             guard let self else { return }
             self.lastPrompts = prompts
-            self.applyMergedFeed(PromptRules.merging(self.feed, prompts: prompts))
+            guard let rawFeed = self.lastRawFeed else { return }
+            self.applyMergedFeed(PromptRules.merging(rawFeed, prompts: prompts))
         }
         watcher.onProblem = { [weak self] message in
             self?.promptProblem = message
@@ -291,12 +305,14 @@ final class HuddleStore: ObservableObject {
         }
     }
 
-    /// A server poll's own feed: merges in the last prompts picture (item 2) before ever
-    /// diffing, so a prompt the watcher already found keeps showing without waiting on the
-    /// gateway's (non-existent) copy of it, then tells the watcher which sessions to keep
+    /// A server poll's own feed: keeps it as `lastRawFeed` (item 2 — `onChange` needs the RAW
+    /// feed, never anything already merged with prompts), merges in the last prompts picture
+    /// before ever diffing, so a prompt the watcher already found keeps showing without waiting
+    /// on the gateway's (non-existent) copy of it, then tells the watcher which sessions to keep
     /// watching — the feed is the only place that knows the current PM roster.
     private func applyNewFeed(_ rawFeed: HuddleFeed) {
         linkState = .live
+        lastRawFeed = rawFeed
         let merged = PromptRules.merging(rawFeed, prompts: lastPrompts)
         applyMergedFeed(merged)
         promptWatcher?.watch(sessionIds: PromptRules.sessionIds(in: merged))
