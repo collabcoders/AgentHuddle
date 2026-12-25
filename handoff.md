@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 4a: PromptWatcherTests fakes rewritten
+- What changed: `Agent HuddleTests/PromptTests.swift` — `FakePromptConnection` gained
+  `setResumeBehavior(_:for:)` (round-3 items 3/10's retry/replay-gap), `PingBehavior`/`ping()`
+  (item 8), `pushUndecodableFrame()` (item 9, via a `QueuedItem` enum distinguishing a real frame
+  from one `receive()` must throw `PromptFrameDecodeFailed` for). `FakePromptTransport` gained
+  `connectedURLs` (item 13) and an `armGate()`/`releaseGate()` pair (item 5 — a slow handshake a
+  test can hold open to prove `watch` never opens a second socket meanwhile). New `TestClock`
+  (`@unchecked Sendable`, lock-protected) for `PromptWatcher`'s injectable `clock:` so item 3's
+  per-id backoff is testable without a real sleep. `approvalPayload` gained `deadlineAt:` (item
+  12); `eventFrame`'s `payload:` defaulted to `[:]` for a bare event like `session.replay_gap`.
+  The actual `PromptWatcherTests` test bodies are UNCHANGED in this step (still the old suite) —
+  next step rewrites them against these fakes.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: rewrite every `PromptWatcherTests` test body for round-3 items 1-13 (deterministic
+  frame ordering, no scheduling luck), then `docs/design/answer-path.md`, then the gate sequence.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 3: AnswerFrames/AnswerSocket items 11 & 13
 - What changed: `Core/Answer/AnswerFrames.swift` — `approvalRespond`/`clarifyRespond`/`frame(for:
   answer:sessionId:rpcId:)` all take an explicit `sessionId` parameter now, never reading

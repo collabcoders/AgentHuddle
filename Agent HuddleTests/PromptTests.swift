@@ -234,9 +234,12 @@ import Foundation
 /// A scripted fake `PromptConnection`: `send` inspects `session.resume`/`session.detach` frames
 /// and queues a reply under the SAME frame id (`PromptWatcher`'s rpc-id counter is shared across
 /// concurrent attaches, so a fixed id would not survive the two-sessions tests); `pushEvent`
-/// injects an `approval.request`/`clarify.request`/`*.settled` frame as if the gateway sent it
-/// unprompted, and `simulateServerDrop` makes a subsequent `receive()` fail, as a real dropped
-/// socket would.
+/// injects an `approval.request`/`clarify.request`/`*.settled`/`session.replay_gap` frame as if
+/// the gateway sent it unprompted (queued BEFORE `watch` is even called, a test can reproduce
+/// "arrived before the resume reply" deterministically — no scheduling luck, round-3's own
+/// complaint about the old suite); `pushUndecodableFrame` queues one frame `receive()` cannot
+/// decode (round-3 item 9); `simulateServerDrop` makes a subsequent `receive()` fail, as a real
+/// dropped socket would, distinct from `close()` (what `PromptWatcher` itself calls).
 final class FakePromptConnection: PromptConnection, @unchecked Sendable {
     enum ResumeBehavior {
         /// `liveSessionId` nil means "same as asked" (the common, uncompressed case).
@@ -246,15 +249,36 @@ final class FakePromptConnection: PromptConnection, @unchecked Sendable {
         case never
     }
 
+    enum PingBehavior {
+        case succeeds
+        case fails
+        /// Never completes (round-3 item 8's dead-socket case) — `PromptWatcher`'s own
+        /// `pingWithTimeout` is what ends it, by cancelling (and closing) past its timeout.
+        case hangs
+    }
+
+    private enum QueuedItem {
+        case frame([String: Any])
+        case decodeFailure
+    }
+
     private let lock = NSLock()
     private var resumeBehaviors: [String: ResumeBehavior]
-    private var pendingFrames: [[String: Any]] = []
+    private var pingBehavior: PingBehavior
+    private var pendingItems: [QueuedItem] = []
     private(set) var sentFrames: [[String: Any]] = []
     private var dropped = false
     private(set) var closeCount = 0
 
-    init(resumeBehaviors: [String: ResumeBehavior] = [:]) {
+    init(resumeBehaviors: [String: ResumeBehavior] = [:], pingBehavior: PingBehavior = .succeeds) {
         self.resumeBehaviors = resumeBehaviors
+        self.pingBehavior = pingBehavior
+    }
+
+    /// Test-only: lets a test change what the NEXT `session.resume` for `sessionId` gets, e.g.
+    /// after first refusing it (round-3 item 3's retry, item 10's replay-gap re-attach).
+    func setResumeBehavior(_ behavior: ResumeBehavior, for sessionId: String) {
+        lock.lock(); resumeBehaviors[sessionId] = behavior; lock.unlock()
     }
 
     func send(_ frame: [String: Any]) async throws {
@@ -266,12 +290,12 @@ final class FakePromptConnection: PromptConnection, @unchecked Sendable {
               let behavior = resumeBehaviors[sessionId] else { return }
         switch behavior {
         case .ok(let liveSessionId, let subscriptionId, let prompts):
-            pendingFrames.append([
+            pendingItems.append(.frame([
                 "jsonrpc": "2.0", "id": id,
                 "result": ["session_id": liveSessionId ?? sessionId, "subscription_id": subscriptionId, "prompts": prompts],
-            ])
+            ]))
         case .refused(let reason):
-            pendingFrames.append(["jsonrpc": "2.0", "id": id, "error": ["code": -1, "message": reason]])
+            pendingItems.append(.frame(["jsonrpc": "2.0", "id": id, "error": ["code": -1, "message": reason]]))
         case .never:
             break
         }
@@ -280,10 +304,13 @@ final class FakePromptConnection: PromptConnection, @unchecked Sendable {
     func receive() async throws -> [String: Any] {
         while true {
             lock.lock()
-            if !pendingFrames.isEmpty {
-                let frame = pendingFrames.removeFirst()
+            if !pendingItems.isEmpty {
+                let item = pendingItems.removeFirst()
                 lock.unlock()
-                return frame
+                switch item {
+                case .frame(let frame): return frame
+                case .decodeFailure: throw PromptFrameDecodeFailed()
+                }
             }
             if dropped {
                 lock.unlock()
@@ -294,13 +321,26 @@ final class FakePromptConnection: PromptConnection, @unchecked Sendable {
         }
     }
 
+    func ping() async throws {
+        switch pingBehavior {
+        case .succeeds: return
+        case .fails: throw URLError(.networkConnectionLost)
+        case .hangs: try await Task.sleep(nanoseconds: UInt64.max)
+        }
+    }
+
     func close() async {
         lock.lock(); dropped = true; closeCount += 1; lock.unlock()
     }
 
     /// Test-only: queues an unprompted event frame, as the gateway's fanout would deliver one.
     func pushEvent(_ frame: [String: Any]) {
-        lock.lock(); pendingFrames.append(frame); lock.unlock()
+        lock.lock(); pendingItems.append(.frame(frame)); lock.unlock()
+    }
+
+    /// Round-3 item 9: one frame `receive()` cannot decode — the read loop must skip it, not die.
+    func pushUndecodableFrame() {
+        lock.lock(); pendingItems.append(.decodeFailure); lock.unlock()
     }
 
     /// Test-only: makes the NEXT `receive()` fail, as a dropped socket would — distinct from
@@ -321,26 +361,84 @@ final class FakePromptTransport: PromptTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var connections: [FakePromptConnection]
     private(set) var connectCount = 0
+    /// Round-3 item 13: lets a test assert the actual URL, e.g. that a `+` in the token came out
+    /// percent-encoded.
+    private(set) var connectedURLs: [URL] = []
+    /// Round-3 item 5: when armed, `connect(to:)` blocks until `releaseGate()` — models a slow
+    /// handshake so a test can prove `watch` never opens a SECOND socket while one is pending.
+    private var gateArmed = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
 
     init(connections: [FakePromptConnection]) {
         self.connections = connections
     }
 
+    func armGate() {
+        lock.lock(); gateArmed = true; lock.unlock()
+    }
+
+    func releaseGate() {
+        lock.lock()
+        gateArmed = false
+        let pending = waiters
+        waiters.removeAll()
+        lock.unlock()
+        for continuation in pending { continuation.resume() }
+    }
+
     func connect(to url: URL) async throws -> PromptConnection {
         lock.lock()
-        defer { lock.unlock() }
         connectCount += 1
+        connectedURLs.append(url)
+        let shouldWait = gateArmed
+        lock.unlock()
+        if shouldWait {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                self.lock.lock()
+                self.waiters.append(continuation)
+                self.lock.unlock()
+            }
+        }
+        lock.lock()
+        defer { lock.unlock() }
         guard !connections.isEmpty else { throw URLError(.cannotConnectToHost) }
         return connections.removeFirst()
     }
 }
 
-private func eventFrame(type: String, sessionId: String, payload: [String: Any]) -> [String: Any] {
+/// A controllable "now" for `PromptWatcher`'s injectable `clock:` (round-3 item 3's per-id
+/// backoff, tested without a real sleep). `@unchecked Sendable`: its own lock is the only access
+/// path, same pattern as the fakes above.
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: Double
+
+    init(_ start: Double = 1_700_000_000) {
+        current = start
+    }
+
+    var now: Double {
+        lock.lock(); defer { lock.unlock() }
+        return current
+    }
+
+    func advance(by seconds: Double) {
+        lock.lock(); current += seconds; lock.unlock()
+    }
+
+    func provider() -> @Sendable () -> Double {
+        { [self] in self.now }
+    }
+}
+
+private func eventFrame(type: String, sessionId: String, payload: [String: Any] = [:]) -> [String: Any] {
     ["jsonrpc": "2.0", "method": "event", "params": ["type": type, "session_id": sessionId, "payload": payload]]
 }
 
-private func approvalPayload(id: String, command: String = "ls") -> [String: Any] {
-    ["kind": "approval", "prompt_id": id, "command": command, "choices": ["once", "deny"]]
+private func approvalPayload(id: String, command: String = "ls", deadlineAt: Double? = nil) -> [String: Any] {
+    var payload: [String: Any] = ["kind": "approval", "prompt_id": id, "command": command, "choices": ["once", "deny"]]
+    if let deadlineAt { payload["deadline_at"] = deadlineAt }
+    return payload
 }
 
 private struct WaitTimedOut: Error {}
