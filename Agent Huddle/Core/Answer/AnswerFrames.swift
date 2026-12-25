@@ -23,9 +23,20 @@ public enum AnswerFrames {
     /// (`/opt/hermes/tui_gateway/contracts/canonical_sessions.py:397-402`): `session_id`,
     /// `execution_generation`, `prompt_id`, `choice` (must be one of the prompt's own `choices`;
     /// this app never builds `include`, so it never sends a `jobs` prompt's allow — those are
-    /// Deny-or-"In Slack"-only, `HuddleRequest.hasJobs`).
-    public static func approvalRespond(request: HuddleRequest, choice: String, rpcId: Int) throws -> [String: Any] {
-        let (sessionId, generation) = try requireIds(request)
+    /// Deny-or-"In Slack"-only, `HuddleRequest.hasJobs`). `sessionId` is an explicit parameter,
+    /// never read off `request.sessionId` directly (round-3 item 11): `respond()`/`respond_clarify()`
+    /// never resolve a compression continuation the way `session.resume` does — the generic
+    /// dispatcher builds a FRESH `SessionRef` straight from THIS call's own `session_id` param
+    /// every time (`/opt/hermes/gateway/session_controls.py:521`, shared by every session-scoped
+    /// method including `resume`/`detach`/`respond`), and `SessionAuthority.respond`'s
+    /// `live = self.sessions[ref.session_id]` (`session_authority.py:1549`) is a literal dict-key
+    /// lookup — not resolved again. So the id that must ride here is whichever one THIS
+    /// connection's own `session.resume` reply actually named (`AnswerSocket.handshake`'s return
+    /// value), which can differ from the asked `request.sessionId` when the gateway resolved a
+    /// compression continuation to its lineage root.
+    public static func approvalRespond(request: HuddleRequest, choice: String, sessionId: String, rpcId: Int) throws -> [String: Any] {
+        guard !sessionId.isEmpty else { throw AnswerFrameError.missingSessionId }
+        guard let generation = request.executionGeneration else { throw AnswerFrameError.missingExecutionGeneration }
         return [
             "jsonrpc": "2.0",
             "id": rpcId,
@@ -43,9 +54,12 @@ public enum AnswerFrames {
     /// (`/opt/hermes/tui_gateway/contracts/canonical.py:491-495`): `session_id`,
     /// `execution_generation`, `prompt_id`, `answer` (one string; an empty string is the
     /// gateway's own documented skip, `gateway/session_pending_controls.py:155-156` — this app
-    /// never sends that automatically).
-    public static func clarifyRespond(request: HuddleRequest, answer: String, rpcId: Int) throws -> [String: Any] {
-        let (sessionId, generation) = try requireIds(request)
+    /// never sends that automatically). `sessionId` — see `approvalRespond`'s doc (round-3 item
+    /// 11): never `request.sessionId` directly, always the id the matching `session.resume` reply
+    /// actually named.
+    public static func clarifyRespond(request: HuddleRequest, answer: String, sessionId: String, rpcId: Int) throws -> [String: Any] {
+        guard !sessionId.isEmpty else { throw AnswerFrameError.missingSessionId }
+        guard let generation = request.executionGeneration else { throw AnswerFrameError.missingExecutionGeneration }
         return [
             "jsonrpc": "2.0",
             "id": rpcId,
@@ -59,24 +73,21 @@ public enum AnswerFrames {
         ]
     }
 
-    /// Picks the right frame shape for any `RequestAnswer`, validating ids first.
-    public static func frame(for request: HuddleRequest, answer: RequestAnswer, rpcId: Int) throws -> [String: Any] {
+    /// Picks the right frame shape for any `RequestAnswer`, validating ids first. `sessionId` is
+    /// the id to actually send (round-3 item 11 — see `approvalRespond`'s doc): callers validate
+    /// early with `request.sessionId` (nothing else is known yet) and rebuild with the resolved
+    /// id once a handshake names one.
+    public static func frame(for request: HuddleRequest, answer: RequestAnswer, sessionId: String, rpcId: Int) throws -> [String: Any] {
         switch (request.kind, answer) {
         case (.permission, .choice(let token)):
-            return try approvalRespond(request: request, choice: token, rpcId: rpcId)
+            return try approvalRespond(request: request, choice: token, sessionId: sessionId, rpcId: rpcId)
         case (.question, .choice(let text)):
-            return try clarifyRespond(request: request, answer: text, rpcId: rpcId)
+            return try clarifyRespond(request: request, answer: text, sessionId: sessionId, rpcId: rpcId)
         case (.question, .multiChoice(let labels)):
-            return try clarifyRespond(request: request, answer: encodeMultiSelect(labels), rpcId: rpcId)
+            return try clarifyRespond(request: request, answer: encodeMultiSelect(labels), sessionId: sessionId, rpcId: rpcId)
         default:
             throw AnswerFrameError.unsupportedCombination
         }
-    }
-
-    private static func requireIds(_ request: HuddleRequest) throws -> (sessionId: String, generation: Int) {
-        guard let sessionId = request.sessionId, !sessionId.isEmpty else { throw AnswerFrameError.missingSessionId }
-        guard let generation = request.executionGeneration else { throw AnswerFrameError.missingExecutionGeneration }
-        return (sessionId, generation)
     }
 
     /// Exactly `approval/clarify_gateway.py::_coerce_multi_select_text`'s encoding (lines
@@ -96,13 +107,36 @@ public enum AnswerFrames {
     /// `SUBSCRIPTION_REQUIRED` unless this connection's actor is already one of the session's live
     /// subscribers (`/opt/hermes/gateway/session_authority.py:1549-1557`,
     /// `/opt/hermes/gateway/session_contract.py:11`). `AnswerSocket` sends this once per connection,
-    /// waits for its reply, then sends the real answer frame on the same socket.
+    /// waits for its reply, then sends the real answer frame on the same socket; `PromptWatcher`
+    /// sends it once per watched session on its own long-lived socket. `omit_messages: true`
+    /// (`CanonicalResumeParams.omit_messages`, canonical_sessions.py:71) skips the full transcript
+    /// read neither caller wants (`gateway/session_controls.py:977-978`: "the client pages the
+    /// transcript itself ... a whole-lineage read here made every open of a long chat cost
+    /// seconds") — without it, every attach downloaded the session's entire message history.
     public static func sessionResume(sessionId: String, rpcId: Int) -> [String: Any] {
         [
             "jsonrpc": "2.0",
             "id": rpcId,
             "method": "session.resume",
-            "params": ["session_id": sessionId],
+            "params": ["session_id": sessionId, "omit_messages": true],
+        ]
+    }
+
+    /// `session.detach` — `PromptWatcher`'s only other outgoing method, sent when a session drops
+    /// out of the watched set. Params are exactly `{session_id, subscription_id}`
+    /// (`/opt/hermes/gateway/session_controls.py:1042`: anything else, including a free-floating
+    /// `session_id` without its matching `subscription_id`, is `invalid_params`). NEVER takes an
+    /// `end_reason` parameter — the gateway only treats a detach as this viewer CLOSING the
+    /// conversation for everyone when one is present (`session_controls.py:1046-1049`,
+    /// `session_authority.py:561-564`); omitting it (the only thing this app ever sends) is just
+    /// "a viewer leaving" (`session_authority.py:1046` doc comment), which is all a watcher giving
+    /// up a session it no longer needs to track should ever do.
+    public static func sessionDetach(sessionId: String, subscriptionId: String, rpcId: Int) -> [String: Any] {
+        [
+            "jsonrpc": "2.0",
+            "id": rpcId,
+            "method": "session.detach",
+            "params": ["session_id": sessionId, "subscription_id": subscriptionId],
         ]
     }
 

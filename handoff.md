@@ -11,6 +11,517 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 DONE: CI green, branch pushed
+- What changed: nothing further — CI round 2 (run 51844766739, SHA `0a4ddf9`) came back green:
+  `xcodebuild build + test (macOS)` succeeded, `Executed 266 tests, with 0 failures`. 257 (prior
+  prompts total) + 9 round-4 additions (2 for item 1, 2 for item 2, 1 for item 3, 2 for item 4, 1
+  for item 5, 1 for item 6).
+- Current state: branch `harness/20261225-152257-7eb7/prompts` pushed through SHA `0a4ddf9`.
+  `bash Tools/test.sh` 206/206 on Linux throughout this round; Mac CI green on the final SHA.
+- Next steps: none for this lane; the PM merges.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 4 step 6: fix Mac CI type-inference failure
+- What changed: `App/Answer/PromptWatcher.swift` — first Mac CI round (run 51844661025) failed
+  type-checking: `generic parameter 'T' could not be inferred` at `ping()`'s call into
+  `firstCallOnlyContinuation`. `swiftc -parse` (syntax-only) can't catch this — it's a real-type-
+  checker-only failure. Fix: explicitly annotate the closure parameter's type at the call site
+  (`(completion: @escaping (Result<Void, Error>) -> Void)`) instead of leaving `T` to be inferred
+  purely from the closure body's usage, which Swift's bidirectional inference couldn't resolve
+  through this level of generic nesting. The test call site already had this annotation
+  (`Result<Int, Error>`), which is why only production code needed the fix.
+- Current state: `swiftc -parse` clean (as before — doesn't catch this class of error);
+  `bash Tools/test.sh` 206/206.
+- Next steps: push, re-dispatch Mac CI, wait for green, arithmetic check (257 + new), `done`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 4 step 5: answer-path.md round-4 review section
+- What changed: `docs/design/answer-path.md` — new "Round-4 review (r4-prompts.md): six remaining
+  PromptWatcher bugs" section, one paragraph per item (1-6), each stating the bug and the fix in
+  the same terms as the code comments.
+- Current state: `bash Tools/test.sh` 206/206 (doc-only change).
+- Next steps: `harness verify prompts`, then Mac CI — the first real compile of the round-4 fixes.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 4 step 4: tests for items 4, 5, 6
+- What changed: `Agent HuddleTests/PromptTests.swift` — item 4:
+  `testExpirySweepKeepsRunningWhileDisconnected` (`minReconnectDelaySeconds: 9_999` so no reconnect
+  could possibly succeed in time — only the independent sweep loop clears the overdue prompt) and
+  `testExpirySweepsOnceImmediatelyAfterAReconnectSucceeds` (`expirySweepIntervalSeconds: 9_999` so
+  only the immediate post-reconnect catch-up sweep, not the periodic loop, could clear it in
+  time). Item 5: `testLeavingTheWatchedSetWhileResumeIsInFlightStillDetaches` — two `watch` calls
+  back-to-back with NO `await` between them (both synchronous, non-suspending methods) makes s1's
+  resume provably still in flight (its rpc id sits in `pendingResumeRpcIds`, unread) when it
+  leaves the watched set, deterministically, not a timing race; proves the detach still goes out
+  once the reply names a subscription. Item 6:
+  `testFirstCallOnlyContinuationIgnoresEveryCallAfterTheFirst` exercises the extracted guard
+  directly with a fake `register` closure that deliberately calls back twice (a real
+  `URLSessionWebSocketTask` can't be made to double-invoke its handler on demand) — reaching the
+  assertions at all, without a crash, is the proof.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+  All 6 round-4 items now have tests; 11 new `PromptWatcherTests` total this round.
+- Next steps: `docs/design/answer-path.md` (matching the round-4 fixes), `harness verify prompts`,
+  Mac CI (the first real compile of these fixes), fix anything it finds, `swarm post ... done`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 4 step 3: tests for items 1, 2, 3
+- What changed: `Agent HuddleTests/PromptTests.swift` — item 1:
+  `testOneDropGivesExactlyOneNewConnectAndOneDoubling` (connectCount stays at 2 well past where an
+  un-cancelled duplicate reconnect timer would have fired a third) and
+  `testALateErrorFromTheOldConnectionAfterTheNewOneIsUpChangesNothing` (a continuously-retrying
+  ping, `pingIntervalSeconds: 0`, reproduces "the ping on the dead connection fails" right around
+  the same drop the read loop notices — proves the new connection survives a stale straggler).
+  Item 2: `testSendFailureDuringResumeIsTreatedAsADroppedSocketNotARefusal` (`.sendFails` tears the
+  WHOLE connection down, reconnects, succeeds on the next one) and
+  `testResumeTimeoutKeepsPromptsOnlyARealRefusalDropsThem` (a timeout keeps `["p1"]`, contrasting
+  the existing `testReAttachThatIsRefusedDropsThatSessionsStalePrompts` which already proves a
+  REAL refusal still drops them). Item 3:
+  `testNoFalseProblemLineWhenAddingABrandNewSessionToAHealthySocket` (records every `onProblem`
+  call between adding s2 and its full attachment, asserts none of them was non-nil).
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: items 4 (expiry offline + catch-up), 5 (detach mid-flight), 6
+  (`firstCallOnlyContinuation`), then `test.sh`, `docs/design/answer-path.md`,
+  `harness verify prompts`, Mac CI.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 4 step 2: test fakes for items 1, 2, 6
+- What changed: `Agent HuddleTests/PromptTests.swift` — `FakePromptConnection.ResumeBehavior`
+  gained `.sendFails` (the `send()` call for a session's resume THROWS outright, distinct from
+  `.refused`'s real error reply and `.never`'s silent timeout — round-4 item 2's three-way
+  distinction needs all three). `ping()` now also fails once the connection has been
+  `simulateServerDrop()`-ped, regardless of the configured `PingBehavior` — reproduces "the ping on
+  the dead connection fails" for round-4 item 1's double-handling test. Test bodies for items 1-6
+  not written yet (next step).
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: write the item 1-6 test bodies, then `test.sh`, `docs/design/answer-path.md`,
+  `harness verify prompts`, Mac CI.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 4 step 1: PromptWatcher fixes for all 6 items (impl)
+- What changed: `App/Answer/PromptWatcher.swift` — PM review `r4-prompts.md`, implementation only
+  (tests next step):
+  - Item 1 (every drop handled twice): `generation += 1` moved into `handleDisconnect`, as the
+    FIRST thing it does (was only bumped in `stop()`). Every `try? await Task.sleep` site
+    (`pingTask`, `scheduleReconnect`'s `reconnectTask`, `attemptResumeIfEligible`'s resume
+    timeout) now also checks `!Task.isCancelled` after waking, not just the generation number.
+    `scheduleReconnect` cancels any existing `reconnectTask` before creating a new one.
+  - Item 2 (a failed send is not a refusal): `markAttachFailed` split into `markAttachRefused`
+    (a real error reply — drops the session's prompts, round-3 item 7) and `markAttachTimedOut`
+    (no reply at all — keeps the prompts, only sets the retry pause). A SEND failure for
+    `session.resume` now calls `handleDisconnect(error:)` (the socket itself is broken), never
+    either mark-function.
+  - Item 3 (false problem line): `recomputeProblem`'s stranded-count now reads
+    `watchedSessionIds.intersection(unattachedNotBefore.keys)` (only ids with an actual RECORDED
+    failure) instead of "watched minus attached minus pending" (which counted a brand-new id that
+    simply hasn't been answered yet). `watch`'s own `recomputeProblem()` call also moved to AFTER
+    the attach-attempt loop, not before.
+  - Item 4 (expiry stops while offline): the sweep loop (`startExpirySweepLoopIfNeeded`) now starts
+    once from the first `watch()` call and is cancelled only by `stop()` — no longer tied to
+    `connect()`/`handleDisconnect`. `connect()`'s success path also calls `expireOverdue(now:)`
+    once immediately (a kept-across-the-drop prompt that crossed its deadline while offline
+    disappears the moment the socket comes back, not up to `expirySweepIntervalSeconds` later).
+  - Item 5 (subscription left behind): `handleResumeReply`'s success path, when the id already
+    left `watchedSessionIds` while its OWN resume was in flight, now sends the plain detach for the
+    subscription that reply just granted (`sendDetach`), instead of silently discarding it.
+  - Item 6 (`sendPing` double-invoke): new `firstCallOnlyContinuation<T>` (file-scope, not
+    private — `PromptWatcherTests` exercises it directly with a fake `register` closure) guards
+    every completion-handler call so only the first ever resumes the continuation;
+    `URLSessionPromptConnection.ping()` now goes through it instead of a bare
+    `withCheckedThrowingContinuation`.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+  `PromptWatcherTests` NOT updated yet for the new behaviour (next step).
+- Next steps: write the item 1-6 tests (deterministic, per the brief: one drop -> exactly one
+  reconnect/one doubling; a late stale error from the old connection changes nothing; a send
+  failure reconnects, a timeout keeps prompts, only a refusal drops them; no false problem line
+  for a brand-new id; expiry keeps sweeping offline + catches up on reconnect; leaving mid-flight
+  still detaches; `firstCallOnlyContinuation` never crashes on a double call) — then `test.sh`,
+  `docs/design/answer-path.md`, `harness verify prompts`, Mac CI.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 DONE: CI green, branch pushed
+- What changed: nothing further — CI round 2 (run 51842437359, SHA `7189f5f`) came back green:
+  `xcodebuild build + test (macOS)` succeeded, `Executed 257 tests, with 0 failures`. 236 (prior
+  prompts total) + 21 round-3 additions: ~18 new `PromptWatcherTests` (one deterministic test per
+  item 1-10, 12, 13, replacing the old luck-based suite entirely), 3 new `AnswerSocketTests`
+  (item 11's resolved-id answer, item 13's percent-encoding), 2 new Linux-visible `PromptRules`
+  tests (`deadline(from:)`/`ResumeOutcome.deadlines`, item 12 groundwork).
+- Current state: branch `harness/20261225-152257-7eb7/prompts` pushed through SHA `7189f5f`.
+  `bash Tools/test.sh` 206/206 on Linux throughout this round; Mac CI green on the final SHA. All
+  13 round-3 items delivered (see the per-item log entries above and the report below).
+- Next steps: none for this lane; the PM merges. `HuddleStore`/`HuddleRoot`/`AgentHuddleApp` are
+  closed per board decision 18:10:17 — any cross-lane wiring happens in `r4-integrate.md`. This
+  lane's `watch(sessionIds:)`/`stop()`/`onChange`/`onProblem` signatures are exactly as the frozen
+  contract specifies throughout, so no integration-pass changes are expected on this lane's behalf.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 6: fix test flake from Mac CI round 1 (run 51842021689)
+- What changed: `Agent HuddleTests/PromptTests.swift` —
+  `testReAttachThatIsRefusedDropsThatSessionsStalePrompts` timed out on CI: `markAttachFailed`
+  REMOVES the `promptsByAskedSessionId` dictionary entry (not set to `[]`) when a session's prompts
+  are dropped, which is already `onChange`'s own documented contract ("a session no longer listed
+  here was never attached, or has none open right now" — an absent key and an empty array mean
+  the same thing). The test's `latest["s1"] == []` compared `nil` against `[]` and could never
+  become true; fixed to `(latest["s1"] ?? []).isEmpty`. No production code changed — this was a
+  test bug, not an implementation bug.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206. First Mac CI round
+  (`db44ee1`, run 51842021689) came back with the real `PromptWatcher` rewrite COMPILING
+  successfully — 257 tests executed, only this one flake.
+- Next steps: push, re-dispatch Mac CI, wait for green on this SHA, arithmetic check (236 base +
+  net new), then `swarm post ... done`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 5: answer-path.md corrected for items 11 & 12
+- What changed: `docs/design/answer-path.md` — the `approval.respond`/`clarify.respond` JSON
+  examples and handshake steps corrected: `session_id` is the id the MATCHING `session.resume`
+  reply named, never `HuddleRequest.sessionId` directly. New "Round-3 item 11" section citing
+  `gateway/session_controls.py:521` (the generic per-RPC dispatcher's fresh `SessionRef`, shared by
+  `resume`/`detach`/`respond`, with none of `resume`'s own compression resolution at `:924-954`
+  carried over) and `session_authority.py:1549` (`live = self.sessions[ref.session_id]`, a literal
+  dict-key lookup). Replaced the STALE "Reconnect, refusals, and the id mapping" section (still
+  described the old continuation-based design) with a "Round-3 review" walkthrough of all 13
+  items against the actual rewritten code. New "Round-3 item 12" section citing
+  `gateway/session_pending_controls.py:112-123` (`PendingControls.snapshot`, the only thing that
+  ever settles a no-longer-active prompt, and only as a side effect of a resume/respond call) and
+  `session_prompt_ledger.py:119-120`/`:142-146` (`_late`/`_raise_refusal`'s `EXPIRED` branch —
+  lazy, answer-time only, never a spontaneous notification).
+- Current state: `bash Tools/test.sh` 206/206 (doc-only change, no code touched).
+- Next steps: `harness verify prompts`, dispatch Mac CI (first real compile of the rewritten
+  `PromptWatcher`), fix anything it finds, then `swarm post ... done`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 4c: PromptWatcherTests items 6,7,8,9,10,12,13 + carry-overs
+- What changed: `Agent HuddleTests/PromptTests.swift` — added the remaining round-3 items: item 6
+  `testBackoffOnlyResetsAfterTheFirstActuallyReceivedFrame` (two connections that never produce a
+  single frame before dropping, proving the backoff still doubles instead of resetting, then a
+  third that DOES reply, proving the reset only happens then — measured with generous real-time
+  bounds, `minReconnectDelaySeconds: 1`). Item 7:
+  `testShortDropKeepsLastKnownPromptsOnChangeNeverEmptiesInBetween` (records every `onChange`
+  value and asserts `[]` never appears mid-drop) and
+  `testReAttachThatIsRefusedDropsThatSessionsStalePrompts`. Item 8:
+  `testADeadSocketIsNoticedViaAPingThatNeverGetsItsPong` (`FakePromptConnection.PingBehavior
+  .hangs`) and `testAHealthyPingNeverCausesADisconnect`. Item 9:
+  `testOneUndecodableFrameIsSkippedNotFatal` and `testHandleDisconnectAlwaysClosesTheDyingConnection`.
+  Item 10: `testReplayGapReattachesImmediatelyBypassingBackoff` (backoff deliberately set to ~2.7
+  hours so only an immediate bypass could possibly succeed within the test's timeout). Item 12:
+  `testExpireOverdueRemovesOnlyPromptsPastTheirOwnDeadline` (direct, deterministic `now:` calls —
+  no sleep) and `testExpireOverdueWithNothingDueIsANoOp`. Item 13:
+  `testTokenWithAPlusIsPercentEncodedInTheConnectedURL`. Carried back over (unaffected by the
+  redesign, just reinserted): `testCompressionIdMappingLandsOnTheRowThatAsked`,
+  `testDroppingAWatchedSessionDetachesWithoutAnEndReason`, `testTokensNeverAppearInOnProblem`,
+  `testStopClosesTheConnectionAndNeverReconnectsAfter`.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+  `PromptTests.swift` now has 46 `func test...` total (19 pure `PromptTests` + 27
+  `PromptWatcherTests`, up from the prior suite's ~10 `PromptWatcherTests`); will show once Mac CI
+  runs (236 base + however many net-new here).
+- Next steps: `docs/design/answer-path.md` corrections for items 11/12 (cited lines), then
+  `harness verify prompts`, then Mac CI — the FIRST real compile of the rewritten `PromptWatcher`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 4b: PromptWatcherTests items 1, 3, 4, 5
+- What changed: `Agent HuddleTests/PromptTests.swift` — `PromptWatcherTests`' `watcher()` helper
+  now exposes every new init param. Item 1: replaced the old luck-based
+  `testPromptArrivingLaterIsReported` (the brief's own named example of a test that "passes
+  because of luck in scheduling") with `testEventArrivingBeforeTheResumeReplyIsBufferedAnd
+  AppliedAfterTheSnapshot` (queues the event on the fake's FIFO BEFORE `watch` is even called —
+  deterministic) and `testASettleBufferedDuringAttachWinsOverTheSnapshotThatAlsoListsIt`
+  ("a settle must win over the snapshot"). Item 3:
+  `testFailedAttachIsRetriedOnALaterWatchCallWithGrowingBackoff` (`TestClock`-driven, no real
+  sleep) and `testNeverTwoAttachesInFlightForTheSameId`. Item 4:
+  `testOnProblemCoversAStrandedSessionEvenWhileTheSocketIsUp` and
+  `testOnProblemClearsOnceTheStrandedSessionAttaches`. Item 5:
+  `testWatchNeverOpensASecondSocketWhileOneIsConnecting` (the new gate-controlled transport).
+  `testSettledElsewhereRemovesItFromThePicture`/`testTwoSessionsOneRefusedDoesNotStopTheOther` kept
+  as-is (already deterministic via `waitFor`). Items 6/7/8/9/10/12/13 and the detach/compression
+  id-mapping/tokens-never-leak/stop tests were REMOVED by this same patch's broad replace range —
+  restored, extended, in the next step.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: add items 6, 7, 8, 9, 10, 12, 13's tests plus the carried-over detach/compression/
+  tokens/stop tests; then `docs/design/answer-path.md`; then the gate sequence + Mac CI.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 4a: PromptWatcherTests fakes rewritten
+- What changed: `Agent HuddleTests/PromptTests.swift` — `FakePromptConnection` gained
+  `setResumeBehavior(_:for:)` (round-3 items 3/10's retry/replay-gap), `PingBehavior`/`ping()`
+  (item 8), `pushUndecodableFrame()` (item 9, via a `QueuedItem` enum distinguishing a real frame
+  from one `receive()` must throw `PromptFrameDecodeFailed` for). `FakePromptTransport` gained
+  `connectedURLs` (item 13) and an `armGate()`/`releaseGate()` pair (item 5 — a slow handshake a
+  test can hold open to prove `watch` never opens a second socket meanwhile). New `TestClock`
+  (`@unchecked Sendable`, lock-protected) for `PromptWatcher`'s injectable `clock:` so item 3's
+  per-id backoff is testable without a real sleep. `approvalPayload` gained `deadlineAt:` (item
+  12); `eventFrame`'s `payload:` defaulted to `[:]` for a bare event like `session.replay_gap`.
+  The actual `PromptWatcherTests` test bodies are UNCHANGED in this step (still the old suite) —
+  next step rewrites them against these fakes.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: rewrite every `PromptWatcherTests` test body for round-3 items 1-13 (deterministic
+  frame ordering, no scheduling luck), then `docs/design/answer-path.md`, then the gate sequence.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 3: AnswerFrames/AnswerSocket items 11 & 13
+- What changed: `Core/Answer/AnswerFrames.swift` — `approvalRespond`/`clarifyRespond`/`frame(for:
+  answer:sessionId:rpcId:)` all take an explicit `sessionId` parameter now, never reading
+  `request.sessionId` internally (round-3 item 11). Confirmed by reading
+  `/opt/hermes/gateway/session_controls.py:521` (the generic per-RPC dispatcher builds a FRESH
+  `SessionRef` straight from THAT call's own `session_id` param every time — resume's own
+  compression resolution, `:924-954`, is a local reassignment that never survives past that one
+  call) and `session_authority.py:1549` (`live = self.sessions[ref.session_id]`, a literal
+  dict-key lookup, never re-resolved): `approval.respond`/`clarify.respond` do NOT map a
+  compressed session id, so the id sent must be whichever one the MATCHING `session.resume`
+  reply actually named. `App/Answer/AnswerSocket.swift` — `handshake` now returns that resolved id
+  (falling back to the asked one only if a reply is shaped so oddly it carries none); `attempt`
+  rebuilds the answer frame with it, post-handshake, instead of using one frame built upfront.
+  `webSocketURL` (round-3 item 13, same fix as `PromptWatcher`'s): builds `percentEncodedQuery`
+  itself with `+` excluded from the allowed set, instead of `URLComponents.queryItems` (which
+  leaves a literal `+` alone, read by the server as a space).
+  `Agent HuddleTests/AnswerTests.swift`: every `AnswerFrames.frame`/`approvalRespond`/
+  `clarifyRespond` call site updated for the new `sessionId:` parameter; new
+  `testApprovalRespondSendsTheSessionIdArgumentNeverTheRequestsOwn`,
+  `testAnswerSendsTheResumeRepliesResolvedSessionIdNeverTheAskedOne` (new `FakeAnswerConnection
+  .Reaction.okResolvedTo`), `testTokenWithAPlusIsPercentEncodedInTheConnectedURL`
+  (`FakeAnswerTransport` now records `connectedURLs`).
+- Current state: `swiftc -parse` clean on both touched source files and the test file;
+  `bash Tools/test.sh` 206/206 (unaffected — `AnswerSocket`'s own tests are Mac-only, outside the
+  Linux-compiled `HuddleCore` package; the Core-level `AnswerFrames` tests compile/run on Linux and
+  are all updated for the new signature).
+- Next steps: rewrite `PromptWatcherTests` end to end for the new `PromptWatcher` design (every
+  round-3 item, no test that passes by scheduling luck); then `docs/design/answer-path.md`
+  corrections; then the full gate sequence + Mac CI.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 2: PromptWatcher full rewrite (items 1,3-10,12,13)
+- What changed: `App/Answer/PromptWatcher.swift` rewritten end to end for the PM's round-3 review
+  (`r3-prompts.md`):
+  - Item 1 (a prompt can be missed for good): `session.resume`'s reply is now applied
+    SYNCHRONOUSLY inside the one read loop that received it (`handleResumeReply`, matched via a
+    plain `pendingResumeRpcIds: [Int: String]` dict, no continuation hop through a separate
+    `Task`). An event for an unknown live id is buffered (`bufferedEventsByLiveId`, bounded to
+    while `pendingResumeRpcIds` is non-empty) and replayed, in order, right after that session's
+    snapshot applies — a settle replayed after the snapshot still wins.
+  - Item 2 (reply before anyone waits): `pendingResumeRpcIds[rpcId] = askedId` is set BEFORE
+    `connection.send(...)` is awaited, not after — a side effect of dropping the
+    continuation-based design for resumes entirely.
+  - Item 3 (a failed attach is never retried): `unattachedRetryDelaySeconds`/`unattachedNotBefore`
+    per asked id, 30s doubling to 5 min, reset on success; `watch(sessionIds:)` retries every
+    STILL-watched, not-yet-attached, not-already-in-flight id on every call (driven by `wire`'s own
+    per-poll calls, no separate timer) — never two attaches in flight for one id
+    (`attemptResumeIfEligible`'s own guard).
+  - Item 4 (refusals are silent): `onProblem` now also covers "Can't read requests for N agent(s).
+    Answer those in Slack." whenever at least one watched session has no working attach and the
+    socket itself is up; `recomputeProblem()` only calls `onProblem` when the message changes.
+  - Item 5 (two sockets): `isConnecting` flag — `watch` only calls `connect()` when
+    `connection == nil && !isConnecting && reconnectTask == nil`; never shortens a reconnect pause.
+  - Item 6 (backoff never grows): `reconnectDelaySeconds`/`lastConnectFailure` reset moved from
+    right after `transport.connect()` returns to the read loop's FIRST actually-received frame.
+  - Item 7 (every short drop looks like new requests): `handleDisconnect` no longer clears
+    `promptsByAskedSessionId` — kept until a fresh per-session snapshot REPLACES it on re-attach;
+    a RE-attach that's refused (`markAttachFailed`) drops that one session's prompts.
+  - Item 8 (a dead socket is not noticed): `PromptConnection.ping()` — a native WS protocol ping
+    (`URLSessionWebSocketTask.sendPing`), never the JSON-RPC `gateway.ping`
+    (`tui_gateway/ws.py:30-48` marks a client active for scale-to-zero, wrong signal). Every 25s;
+    no pong within 10s (`pingWithTimeout`, closes first, same reasoning as `AnswerSocket
+    .awaitReply`) counts as a drop.
+  - Item 9: `handleDisconnect` now closes the dying connection every time. `receive()` throws a
+    dedicated `PromptFrameDecodeFailed` for one undecodable frame; the read loop skips just that
+    one and keeps reading — only any OTHER thrown error ends the connection.
+  - Item 10 (`session.replay_gap`): re-attaches that one session immediately, bypassing the normal
+    backoff (a renewal, not a failure).
+  - Item 12 (expired prompts): gateway research (previous step) confirmed nothing proactively
+    settles a timed-out prompt for an already-attached viewer. `deadlines: [String: Double]`
+    (prompt id -> `deadline_at`, read via `PromptRules.deadline`/`ResumeOutcome.deadlines`) swept
+    by `expireOverdue(now:)` every 5s in production; left internal (not `private`) so
+    `PromptWatcherTests` can drive it with a controlled `now`, never a real sleep race.
+  - Item 13 (`+` in the token query): `webSocketURL` now builds `percentEncodedQuery` itself with
+    `+` removed from the allowed set, instead of `URLComponents.queryItems` (which leaves a
+    literal `+` alone — valid in a bare query per RFC 3986, but the server's form-urlencoded
+    query parsing reads it as a space, corrupting a base64 token that contains one).
+  - Also added a `clock: @Sendable () -> Double` init param (defaults to `Date()...`) so tests can
+    control "now" for the expiry sweep instead of racing a real one.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 205/205 (unaffected — this file is
+  Mac-only, outside the Linux-compiled `HuddleCore` package). `PromptWatcherTests` NOT updated yet
+  for the new behaviour (next step) — the existing Mac-only suite reflects the OLD design and will
+  need rewriting before the next Mac CI dispatch.
+- Next steps: rewrite `PromptWatcherTests` with deterministic, frame-order-controlled tests for
+  every item above (no test that passes by scheduling luck); then `AnswerFrames`/`AnswerSocket`
+  for items 11 and 13's other socket; then `docs/design/answer-path.md` corrections; then the full
+  gate sequence + Mac CI.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — round 3 step 1: PromptRules.deadline (brief item 12 groundwork)
+- What changed: `Core/Answer/PromptRules.swift` — new `deadline(from:)` reads `deadline_at` from a
+  raw prompt dict; `ResumeOutcome` gained a `deadlines: [String: Double]` field (`prompt_id` ->
+  `deadline_at`, only for prompts that carry one — `HuddleRequest` itself is frozen, no room for
+  this field there). Groundwork for item 12 (expiring a card locally): gateway research confirmed
+  `gateway/session_pending_controls.py::snapshot` (lines ~111-123) is the ONLY thing that publishes
+  `.settled` for a prompt no longer active, and it only runs when a client calls `session.resume`
+  or `approval.respond`/`clarify.respond` — an already-attached, long-lived socket (this app's own)
+  never spontaneously hears about a crossed `deadline_at` (`session_prompt_ledger.py:121`'s
+  `is_expired` is read lazily, only when answering). `PromptWatcher` will use `deadlines` to expire
+  overdue cards itself.
+- Current state: `bash Tools/test.sh` 205/205 (was 203, +2: `testDeadlineReadsDeadlineAtWhenPresent`,
+  `testResumeOutcomeCollectsDeadlinesOnlyForPromptsThatCarryOne`).
+- Next steps: full `PromptWatcher.swift` rewrite for round-3 items 1,2,3,4,5,6,7,8,9,10,12,13; then
+  `AnswerFrames`/`AnswerSocket` for items 11,13; then `docs/design/answer-path.md` corrections.
+- Blockers: none.
+
+## 2026-12-25 17:41 — PM (Johnny5), saving lane prompts after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: PromptWatcher.swift written, never parsed or tested; askedSessionId(forLive:) has a wrong first branch.
+- Current state: not mergeable.
+- Next steps: the lane finishes its brief and runs the gates.
+- Blockers: none, the budget is raised.
+
+## 2026-12-25 — lane `prompts` — DONE: CI green, branch pushed
+- What changed: nothing further — CI round 2 (run 51824564650, SHA `a594fd0`) came back green:
+  `xcodebuild build + test (macOS)` succeeded, `Executed 236 tests, with 0 failures`. Base 205 +
+  31 tests this lane added (20 Linux-visible `Core/Answer` tests in `AnswerTests.swift`/
+  `PromptTests.swift`, 11 Mac-only: 2 in `AnswerSocketTests` (`NeverCancelsConnection` timeout
+  test, `.notSignedIn` sentence test), 9 in the new `PromptWatcherTests` — correcting step 6's
+  log, which said 10; it's 9 test functions).
+- Current state: branch `harness/20261225-152257-7eb7/prompts` pushed through SHA `a594fd0`.
+  `bash Tools/test.sh` 203/203 on Linux throughout; Mac CI green on the final SHA. Full brief
+  delivered: `PromptWatcher`'s real socket (attach/follow-events/detach/reconnect/id-mapping),
+  `PromptRules`'s real `merging` + wire-prompt decoding, the three `AnswerSocket` fixes
+  (`omit_messages`, `maximumMessageSize` 16 MB, timeout-closes-first, `.notSignedIn` sentence),
+  `docs/design/answer-path.md`'s attach trace (file:line), and `PromptWatcherTests` covering every
+  brief item 7 case plus the item 6 token-leak check.
+- Next steps: none for this lane; the PM merges. `wire`'s `PromptWatching` protocol
+  (`extension PromptWatcher: PromptWatching {}`) on its own branch was left untouched — this
+  lane's `watch(sessionIds:)`/`stop()`/`onChange`/`onProblem` signatures are exactly as the frozen
+  contract specifies, so that extension should apply cleanly at merge.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — step 7: fix Mac CI actor-isolation errors in PromptWatcherTests
+- What changed: `Agent HuddleTests/PromptTests.swift` — first Mac CI round (run 51824440522) failed
+  build+test with ~20 `#ActorIsolatedCall` errors: `PromptWatcher` is `@MainActor` (its frozen
+  contract), so a plain `async throws` XCTest method is NOT isolated to that actor by default and
+  cannot call its init/`watch(sessionIds:)`/`stop()` or mutate `onChange`/`onProblem` directly.
+  Fix: annotated `PromptWatcherTests` itself `@MainActor`, isolating every test method to match.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 203/203 (unaffected — Linux never
+  compiles this Mac-only suite in the first place, so this class of error only surfaces on Mac CI).
+- Next steps: push, re-dispatch Mac CI, wait for green on this SHA, then `swarm post ... done`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — step 6: answer-path.md — what attaching itself does (brief item 2)
+- What changed: `docs/design/answer-path.md` — new "PromptWatcher: the one socket that reads open
+  prompts" section, traced end to end with exact file:line: `session.resume`'s compression
+  resolution (`session_controls.py:911-954`), the LOCAL-only policy refresh that never fires for a
+  Slack session (`:968-979`), `omit_messages` -> `history=False` at its real call site (`:982`,
+  `:990`), `SessionAuthority.attach`'s own side effects (`session_authority.py:452` —
+  `session:read` re-check, join as subscriber, cancel a pending close, `reask_on_attach` ->
+  `session_deferred_pick.py:42` — only re-presents an ALREADY-PENDING guarded pick, never creates
+  one), the reply fields used (`:1019`, `:1024`), the shared event-frame shape
+  (`session_events.py:162`), `session.detach`'s exact param set (`:1042`) and why omitting
+  `end_reason` matters (`session_authority.py:561-564`), reconnect/refusal/id-mapping behaviour,
+  and a "who builds what" + unproven section matching the rest of the document's conventions.
+- Current state: `bash Tools/test.sh` 203/203 (doc-only change, no code touched).
+- Next steps: `harness verify prompts`, then dispatch Mac CI and wait for it; `swarm post ... done`
+  once green.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — step 5: PromptWatcherTests (brief item 7, Mac-only)
+- What changed: `Agent HuddleTests/PromptTests.swift` — added a second `#if canImport(HuddleCore)
+  / #else` block (same pattern as `AnswerTests.swift`'s `AnswerSocketTests`): `FakePromptConnection`
+  (scripted `session.resume`/`session.detach` replies keyed by the frame's own rpc id so concurrent
+  attaches never cross wires, `pushEvent` for unprompted frames, `simulateServerDrop` vs `close()`
+  kept distinct) and `FakePromptTransport`, then `PromptWatcherTests` covering every brief item 7
+  case: prompt already open at attach, one arriving later, one settled elsewhere (an unsolicited
+  `*.settled` event, as if answered from Slack), two sessions with one refused (the other still
+  gets through, no error bubbles), reconnect (a dropped connection gets a fresh one, re-attaches,
+  `onProblem` reports then clears), detach without a reason (exact `{session_id,
+  subscription_id}` only), and the compression id mapping both ways (an event tagged with the
+  gateway's own resolved id still lands under the ASKED id, which is also what the built
+  `HuddleRequest.sessionId` carries). Plus item 6: tokens never leak into `onProblem`.
+- Current state: `swiftc -parse` clean. `bash Tools/test.sh` 203/203 (Mac-only suite, like
+  `AnswerSocketTests`, doesn't build under the Linux `HuddleCore` package — will show once Mac CI
+  runs). 10 new Mac-only tests.
+- Next steps: `docs/design/answer-path.md` (what attaching itself does, file:line, PromptWatcher
+  section), then `harness verify prompts`, then Mac CI dispatch.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — step 4: fix askedSessionId(forLive:) in the recovered PromptWatcher
+- What changed: `App/Answer/PromptWatcher.swift` (committed as `9f37252` wip after the budget
+  stop) — `askedSessionId(forLive:)` had a dead/confused first branch
+  (`if watchedSessionIds.contains(liveId), attachments[liveId] == nil { return liveId }`); removed
+  it, since `attachments.first { $0.value.liveSessionId == liveId }?.key` alone already covers the
+  common uncompressed case too (`outcome.liveSessionId == askedId` then).
+- Current state: `swiftc -parse` clean on the file; `bash Tools/test.sh` 203/203 (unchanged —
+  `PromptWatcher.swift` is App-layer, outside the Linux-compiled `HuddleCore` package).
+- Next steps: `PromptWatcherTests` with scripted `PromptConnection`/`PromptTransport` fakes for
+  brief item 7 (open-at-attach, arrives later, settled elsewhere, one session refused doesn't stop
+  others, reconnect re-attaches everything, detach never sends end_reason, compression id mapping
+  both ways), then `docs/design/answer-path.md` (what attaching itself does, file:line), then
+  `harness verify prompts` + Mac CI.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — step 3: AnswerSocket fixes (brief item 5)
+- What changed: `App/Answer/AnswerSocket.swift` — `URLSessionAnswerTransport.connect` sets
+  `task.maximumMessageSize = 16 * 1024 * 1024` (the default 1 MB cap can refuse a wide
+  `session.resume` reply or transcript-bearing event outright). `AnswerSocket.awaitReply`'s timeout
+  branch now closes the connection BEFORE throwing: `withThrowingTaskGroup` implicitly awaits every
+  child, even a cancelled one, and a real `URLSessionWebSocketTask.receive()` can ignore `Task`
+  cancellation and simply never return — without the close-first, a stuck `receive()` would hang
+  the whole call past its own 10s budget. `AnswerSocketError.BeforeSendReason` gained `.notSignedIn`
+  (own sentence: "Sign in to Agent Huddle to send this answer.") — `openConnection` catches
+  `SessionControllerError.notSignedIn` (auth lane's frozen case name) separately from any other
+  connect failure, which keeps the generic "Couldn't reach Hermes..." for everything else.
+  `Agent HuddleTests/AnswerTests.swift`: `FakeAnswerTransport` now holds `[AnswerConnection]`
+  (was the concrete fake type) so a second fake shape can share it; new `NeverCancelsConnection`
+  (a synchronous `Thread.sleep` receive loop — observes nothing from cooperative `Task`
+  cancellation, only `close()`) proves the timeout path actually unblocks; new
+  `testTokenProviderNotSignedInGetsItsOwnSentenceNeverTheGenericOne`.
+- Current state: `bash Tools/test.sh` 203/203 (Mac-only `AnswerSocketTests` additions are outside
+  the Linux-compiled `HuddleCore` package, same as the rest of that suite — `swiftc -parse` clean
+  on both touched files). +2 tests will show once CI runs on Mac.
+- Next steps: `App/Answer/PromptWatcher.swift`'s real socket (one connection, attach/detach,
+  reconnect backoff, compression id-mapping, maximumMessageSize), then
+  `docs/design/answer-path.md`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — step 2: PromptRules real merging + wire-prompt decoding
+- What changed: `Core/Answer/PromptRules.swift` — `merging(_:prompts:)` now really places prompts
+  (brief item 4): the agent carrying a session with a non-empty prompt list gets `requests`
+  REPLACED (oldest first, `createdAt` sort) and `state` set from the OLDEST request's kind
+  (`.question` -> `.asksQuestion`, else `.needsPermission` — same convention as
+  `Core/Store/AnswerOutcome.swift`'s `AnsweredRequestFilter` and `Core/Demo/DemoTeam.swift`, not
+  invented here); an agent with no entry, or an empty one, is untouched ("stays as it was") — safe
+  because the feed itself always starts a poll with `requests: []` (server lane: the plugin can't
+  see them), so there's never a stale list to clear, only ever a fresh one to lay on top (never
+  duplicates). New pure `request(from:sessionId:receivedAt:)` (brief item 3): one raw
+  `gateway/session_pending_controls.py::register`/`register_clarify` prompt dict -> `HuddleRequest`
+  — `command`->`summary`, `description`+`why`+`runs_on` (when present) -> `detail` as readable
+  lines, `question`/`multi_select` for clarify, `jobs` OR `edit` -> `hasJobs` (an edit prompt's own
+  `choices` is already `['once','deny']` server-side, but it still can't be judged from one command
+  line, so it's folded into the same frozen-`HuddleRequest` seam `AllowDenyRules.canAllow` already
+  reads — no new field), unknown/missing `kind` -> `.unknown`. `sessionId` on the built request is
+  always the id the app ASKED to watch, never a compressed reply's own (kept separately). New
+  `resumeOutcome(result:askedSessionId:receivedAt:)` for `PromptWatcher`'s own `session.resume`
+  reply: the live `session_id`+`subscription_id` it must key its later `session.detach` on, plus
+  the prompts already open at attach.
+- Current state: `bash Tools/test.sh` 203/203 (was 184). `Agent HuddleTests/PromptTests.swift`:
+  19 new tests (sessionIds, merging x6, request() x8, resumeOutcome x3). Note for whoever reads
+  real wire JSON: a JSON integer decodes via `JSONSerialization` as `NSNumber` (bridges to both
+  `Int`/`Double`), so `asDouble` reads either — a plain Swift `Int` literal does NOT bridge to
+  `Double` via a bare `as?`, which is what the `created_at` fixture caught.
+- Next steps: `PromptWatcher`'s real socket (one connection, attach/detach, reconnect backoff,
+  compression id-mapping), then the remaining `AnswerSocket` fixes (maximumMessageSize, timeout
+  closes-first, notSignedIn sentence), then `docs/design/answer-path.md`.
+- Blockers: none.
+
+## 2026-12-25 — lane `prompts` — step 1: session.resume omit_messages, session.detach frame
+- What changed: `Core/Answer/AnswerFrames.swift`: `sessionResume` now sends `omit_messages: true`
+  (brief item 5 — today's handshake downloaded the whole transcript on every attach,
+  `gateway/session_controls.py:977-978` read-only cited in the doc comment); new pure
+  `sessionDetach(sessionId:subscriptionId:rpcId:)` for `PromptWatcher`'s upcoming detach, params
+  exactly `{session_id, subscription_id}` and NEVER `end_reason` (`session_controls.py:1042-1049`:
+  an end_reason present is what turns a detach into closing the session for every other viewer).
+  `Agent HuddleTests/AnswerTests.swift`: extended the resume-shape test for `omit_messages`, added
+  `testSessionDetachShapeNeverCarriesAnEndReason`.
+- Current state: `bash Tools/test.sh` 184/184 (was 183). Next: `PromptRules`'s real
+  `merging`/prompt-decoding, then `PromptWatcher`'s real socket, then the rest of the `AnswerSocket`
+  fixes (maximumMessageSize, timeout-closes-first, notSignedIn sentence).
+- Next steps: implement `PromptRules` (prompt-dict -> `HuddleRequest`, `merging`), then
+  `PromptWatcher` (one socket, attach/detach, reconnect backoff), then the `AnswerSocket` fixes,
+  then `docs/design/answer-path.md`.
+- Blockers: none.
+
 ## 2026-12-25 15:35 — PM (Johnny5), after merging the nine lanes
 - What changed: run 20261225-144714-21a1 merged and pushed (`e8ca56f`). Its harness test gate stayed red only because `build` cannot run on Linux; the Mac build of the same commit is green (run 51805901085). Now pinned for the next run: `HuddleAgent.session_id`, stubs `PromptRules`/`PromptWatcher`, `SessionController.refreshedAccessToken()`, `FeedClient(refreshedTokenProvider:)`.
 - Current state: the demo team works. Live mode does not yet: answers use the unwired `AnswerSocket()`, the demo switch in Settings writes a key nobody reads, prompts never reach the app, and the feed's redaction misses JSON-style secrets. The feed plugin is NOT installed on the VPS and must not be until that is fixed.
