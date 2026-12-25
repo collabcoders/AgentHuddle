@@ -25,94 +25,141 @@ enum LoopbackError: Error, Equatable, Sendable {
     case cancelled
 }
 
-/// Listens on `127.0.0.1` for exactly one PKCE redirect (RFC 8252 loopback, D8). Binds a free
-/// loopback-only port, accepts one callback, verifies `state`, answers with a small page, then
-/// closes. Times out after 5 minutes (the default). `stop()` — called explicitly, by a timeout,
-/// or by starting a second sign-in (`SessionController` always calls `bind()` fresh, which stops
-/// any previous listener first) — closes the socket and fails any pending wait with `.cancelled`.
+/// Listens on `127.0.0.1` for the PKCE redirect (RFC 8252 loopback, D8; round-2 item 1/2: the
+/// listener used to serve only the very first connection and could crash on a double resume).
+/// Binds a free loopback-only port, accepts MULTIPLE connections (browsers open spare ones —
+/// prefetch, `/favicon.ico` — that must never block the real callback), ignores anything that
+/// isn't `GET /callback`, and finishes on the first callback whose `state` matches. A wrong/
+/// missing `state` still gets the closing page (never reveals which outcome, so a stray or
+/// replayed hit learns nothing) but does NOT end the sign-in — the listener keeps waiting for
+/// the real one. Every mutation of this instance's state happens on `queue` (round-2 item 2):
+/// `stop()`, the timeout and an arriving callback all touch `continuation`/`listener`/
+/// `connections` from different threads (Swift Task cancellation handlers in particular can run
+/// on any thread), so funnelling them all through one serial queue is what prevents a double
+/// `resume` (an instant crash) and keeps every mutation race-free.
 final class LoopbackListener: LoopbackListening {
     private(set) var port: Int = 0
     private let queue = DispatchQueue(label: "com.collabcoders.AgentHuddle.loopback")
     private var listener: NWListener?
-    private var connection: NWConnection?
+    private var connections: [ObjectIdentifier: NWConnection] = [:]
     private var expectedState = ""
     private var continuation: CheckedContinuation<String, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
+    /// Set (on `queue`) when the listener's outcome is decided before `waitForCallback` has
+    /// installed its continuation — either a callback that arrived in the gap between `bind()`
+    /// returning and the caller invoking `waitForCallback` (round-2 item 2: "a callback that
+    /// arrives before `waitForCallback` must not be lost"), or `stop()` firing first (item 2:
+    /// "cancelling before `waitForCallback` starts must still end it" — `withTaskCancellationHandler`
+    /// invokes `onCancel` synchronously, before `operation` runs at all, when the task is already
+    /// cancelled). `waitForCallback` consumes this immediately instead of waiting forever.
+    private var pendingOutcome: Result<String, Error>?
 
     /// "You can close this tab." is shown on EVERY outcome (success, wrong state, provider
     /// error) — the loopback page never reveals which, so a stray/replayed hit learns nothing.
     private static let closePageHTML = "<html><body>You can close this tab.</body></html>"
 
-    /// Binds a free `127.0.0.1` port. Any previous listener is stopped first (D8: starting a
-    /// second sign-in closes the first). Throws `.bindFailed` if the OS refuses every port.
+    /// Binds a free `127.0.0.1` port. Any previous listener/pending outcome is discarded first
+    /// (D8: starting a second sign-in closes the first). Throws `.bindFailed` if the OS refuses
+    /// every port. All mutation happens inside one `queue.async` block so a concurrent `stop()`
+    /// can never interleave with this setup.
     func bind() async throws {
-        stop()
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            let parameters = NWParameters.tcp
-            parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
-            guard let listener = try? NWListener(using: parameters) else {
-                continuation.resume(throwing: LoopbackError.bindFailed)
-                return
-            }
-            self.listener = listener
-            var resumed = false
-            listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-            listener.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .ready:
-                    guard !resumed else { return }
-                    resumed = true
-                    self?.port = Int(listener.port?.rawValue ?? 0)
-                    continuation.resume()
-                case .failed, .cancelled:
-                    guard !resumed else { return }
-                    resumed = true
-                    continuation.resume(throwing: LoopbackError.bindFailed)
-                default:
-                    break
+        try await withCheckedThrowingContinuation { (bindContinuation: CheckedContinuation<Void, Error>) in
+            queue.async { [weak self] in
+                guard let self else { return }
+                self.stopLocked()
+                self.pendingOutcome = nil // a fresh attempt discards any stale outcome from before
+
+                let parameters = NWParameters.tcp
+                parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+                guard let listener = try? NWListener(using: parameters) else {
+                    bindContinuation.resume(throwing: LoopbackError.bindFailed)
+                    return
                 }
+                self.listener = listener
+                var resumed = false
+                listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+                listener.stateUpdateHandler = { [weak self] state in
+                    guard let self else { return }
+                    switch state {
+                    case .ready:
+                        guard !resumed else { return }
+                        resumed = true
+                        self.port = Int(listener.port?.rawValue ?? 0)
+                        bindContinuation.resume()
+                    case .failed, .cancelled:
+                        guard !resumed else { return }
+                        resumed = true
+                        bindContinuation.resume(throwing: LoopbackError.bindFailed)
+                    default:
+                        break
+                    }
+                }
+                listener.start(queue: self.queue)
             }
-            listener.start(queue: queue)
         }
     }
 
-    /// Suspends until the one callback arrives, `stop()` is called, or `timeout` elapses.
+    /// Suspends until the first valid callback arrives, `stop()` is called, or `timeout` elapses
+    /// — or returns/throws immediately if that outcome is already pending (see `pendingOutcome`).
     func waitForCallback(expectedState: String, timeout: TimeInterval = 300) async throws -> String {
-        self.expectedState = expectedState
-        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
-            self.continuation = continuation
-            let work = DispatchWorkItem { [weak self] in self?.finish(.failure(LoopbackError.timedOut)) }
-            timeoutWorkItem = work
-            queue.asyncAfter(deadline: .now() + timeout, execute: work)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<String, Error>) in
+            queue.async { [weak self] in
+                guard let self else {
+                    continuation.resume(throwing: LoopbackError.cancelled)
+                    return
+                }
+                self.expectedState = expectedState
+                if let pending = self.pendingOutcome {
+                    self.pendingOutcome = nil
+                    switch pending {
+                    case .success(let code): continuation.resume(returning: code)
+                    case .failure(let error): continuation.resume(throwing: error)
+                    }
+                    return
+                }
+                self.continuation = continuation
+                let work = DispatchWorkItem { [weak self] in self?.finishLocked(.failure(.timedOut)) }
+                self.timeoutWorkItem = work
+                self.queue.asyncAfter(deadline: .now() + timeout, execute: work)
+            }
         }
     }
 
+    /// Safe to call from ANY thread (a Task cancellation handler in particular) — always
+    /// marshals onto `queue` rather than touching state directly.
     func stop() {
+        queue.async { [weak self] in self?.stopLocked() }
+    }
+
+    // MARK: - All of the below only ever runs on `queue`
+
+    private func stopLocked() {
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
         listener?.cancel()
         listener = nil
-        connection?.cancel()
-        connection = nil
+        for (_, connection) in connections { connection.cancel() }
+        connections.removeAll()
         port = 0
         if let continuation {
             self.continuation = nil
             continuation.resume(throwing: LoopbackError.cancelled)
+        } else if pendingOutcome == nil {
+            pendingOutcome = .failure(.cancelled)
         }
     }
 
-    // MARK: - Accepting the one callback
-
     private func accept(_ connection: NWConnection) {
-        // Only the first connection is ever served; anything after that (a stray retry, a
-        // browser prefetch) is refused, never redeems a second time.
-        guard self.connection == nil else {
-            connection.cancel()
-            return
-        }
-        self.connection = connection
-        connection.stateUpdateHandler = { [weak connection] state in
-            if case .failed = state { connection?.cancel() }
+        // Round-2 item 1: every connection is accepted (not just the first) — a browser's spare
+        // connection (prefetch, `/favicon.ico`) must never block the real callback from a
+        // different, later connection.
+        let id = ObjectIdentifier(connection)
+        connections[id] = connection
+        connection.stateUpdateHandler = { [weak self, weak connection] state in
+            if case .failed = state {
+                connection?.cancel()
+                if let connection { self?.connections.removeValue(forKey: ObjectIdentifier(connection)) }
+            }
         }
         connection.start(queue: queue)
         receive(on: connection, buffered: Data())
@@ -127,6 +174,7 @@ final class LoopbackListener: LoopbackListening {
                 self.handle(requestLine: requestLine, connection: connection)
             } else if isComplete || error != nil {
                 connection.cancel()
+                self.connections.removeValue(forKey: ObjectIdentifier(connection))
             } else {
                 self.receive(on: connection, buffered: buffer)
             }
@@ -141,8 +189,12 @@ final class LoopbackListener: LoopbackListening {
 
     private func handle(requestLine: String, connection: NWConnection) {
         let parts = requestLine.split(separator: " ")
-        guard parts.count >= 2, let components = URLComponents(string: "http://127.0.0.1" + parts[1]) else {
-            respond(connection, thenFinish: .failure(LoopbackError.provider("malformed callback")))
+        guard parts.count >= 2, parts[0] == "GET",
+              let components = URLComponents(string: "http://127.0.0.1" + parts[1]),
+              components.path == "/callback" else {
+            // Round-2 item 1: not our callback (wrong method/path) — ignore it entirely and
+            // keep listening; no page, no outcome.
+            closeWithoutResponding(connection)
             return
         }
         var values: [String: String] = [:]
@@ -150,37 +202,64 @@ final class LoopbackListener: LoopbackListening {
             values[item.name] = item.value
         }
         if let error = values["error"] {
-            respond(connection, thenFinish: .failure(LoopbackError.provider(error)))
+            respond(connection, thenFinish: .failure(.provider(error)))
             return
         }
         guard let state = values["state"], state == expectedState else {
-            respond(connection, thenFinish: .failure(LoopbackError.stateMismatch))
+            // Round-2 item 1: wrong/missing state gets the SAME page (never reveals which
+            // outcome) but must NOT end the sign-in — could be a stray or replayed hit.
+            respondWithoutFinishing(connection)
             return
         }
         guard let code = values["code"] else {
-            respond(connection, thenFinish: .failure(LoopbackError.provider("missing code")))
+            respond(connection, thenFinish: .failure(.provider("missing code")))
             return
         }
         respond(connection, thenFinish: .success(code))
     }
 
+    private func closeWithoutResponding(_ connection: NWConnection) {
+        connection.cancel()
+        connections.removeValue(forKey: ObjectIdentifier(connection))
+    }
+
+    private func respondWithoutFinishing(_ connection: NWConnection) {
+        sendClosePage(connection) { [weak self] in
+            self?.connections.removeValue(forKey: ObjectIdentifier(connection))
+        }
+    }
+
     private func respond(_ connection: NWConnection, thenFinish result: Result<String, Error>) {
+        sendClosePage(connection) { [weak self] in
+            self?.connections.removeValue(forKey: ObjectIdentifier(connection))
+            self?.finishLocked(result)
+        }
+    }
+
+    private func sendClosePage(_ connection: NWConnection, completion: @escaping () -> Void) {
         let body = Self.closePageHTML
         let response = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
             + "Content-Length: \(body.utf8.count)\r\nConnection: close\r\n\r\n\(body)"
         connection.send(content: Data(response.utf8), completion: .contentProcessed { [weak self] _ in
             connection.cancel()
-            self?.finish(result)
+            self?.queue.async { completion() }
         })
     }
 
-    private func finish(_ result: Result<String, Error>) {
+    /// Finishing cancels the WHOLE listener (round-2 item 1: "finish on the first valid
+    /// callback") — nothing else it could accept afterward matters. If no one is waiting yet,
+    /// the result is parked in `pendingOutcome` for the next `waitForCallback` call to pick up.
+    private func finishLocked(_ result: Result<String, Error>) {
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
         listener?.cancel()
         listener = nil
-        connection = nil
-        guard let continuation else { return }
+        for (_, connection) in connections { connection.cancel() }
+        connections.removeAll()
+        guard let continuation else {
+            pendingOutcome = result
+            return
+        }
         self.continuation = nil
         switch result {
         case .success(let code): continuation.resume(returning: code)
