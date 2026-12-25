@@ -168,6 +168,14 @@ final class SessionController {
 
     private var listener: LoopbackListening?
     private var refreshTask: Task<String, Error>?
+    /// r4 integration item 8: a generation number for `refreshTask` — each new refresh captures
+    /// its own value and only clears `refreshTask` in its `defer` when this still matches by the
+    /// time it runs. Comparing `refreshTask` itself doesn't work (by the time an OLD task's
+    /// `defer` runs, `self.refreshTask` may already hold a NEWER task that started after
+    /// `signOut()` cleared this one's slot) — without this, an old task's `defer` could drop a
+    /// newer refresh's slot, letting two refreshes run concurrently sharing one rotating refresh
+    /// token, which signs Johnny out.
+    private var refreshTaskGeneration = 0
     /// The access token value most recently handed out by `validAccessToken()`/
     /// `refreshedAccessToken()` (round-2 item 3): lets `refreshedAccessToken()` notice "someone
     /// else already refreshed since the now-refused token was read" without `FeedClient` having
@@ -278,6 +286,10 @@ final class SessionController {
         // `refresh(_:)`'s own staleness check below) — cancel it outright so it stops promptly.
         refreshTask?.cancel()
         refreshTask = nil
+        // r4 integration item 8: bumps the generation too, so an already-running refresh's own
+        // `defer` (which compares its captured generation against this) never clears a NEWER
+        // refresh's slot if one starts before that old task's cleanup actually runs.
+        refreshTaskGeneration += 1
         if let session = tokenStore.load(), let baseURL = try? PKCE.validatedBaseURL(settings.dashboardURL) {
             let transport = self.transport
             Task { @MainActor in try? await transport.logout(baseURL: baseURL, session: session) }
@@ -322,10 +334,28 @@ final class SessionController {
 
     private func refresh(_ session: StoredSession) async throws -> String {
         if let refreshTask { return try await refreshTask.value }
+        // r4 integration item 7: validated and captured BEFORE the Task starts, never read from
+        // `self.settings` inside its body — between creating the task and it actually running,
+        // Johnny could save a different dashboard URL, and this refresh (started for the OLD
+        // session) must never send its token to a NEW host.
+        guard let baseURL = try? PKCE.validatedBaseURL(settings.dashboardURL) else {
+            throw SessionControllerError.notSignedIn
+        }
+        // Item 8: see `refreshTaskGeneration`'s own doc comment above.
+        refreshTaskGeneration += 1
+        let generation = refreshTaskGeneration
         let task = Task { @MainActor [weak self] () async throws -> String in
             guard let self else { throw SessionControllerError.notSignedIn }
-            defer { self.refreshTask = nil }
-            let baseURL = try PKCE.validatedBaseURL(self.settings.dashboardURL)
+            defer {
+                if self.refreshTaskGeneration == generation { self.refreshTask = nil }
+            }
+            // Item 7 (second half): cancellation and "is this session still current" are
+            // rechecked right before the network call too — Task scheduling itself can open a
+            // gap wide enough for `signOut()`/a newer sign-in to run in between creating this
+            // task and it actually starting.
+            guard !Task.isCancelled, self.tokenStore.load() == session else {
+                throw SessionControllerError.notSignedIn
+            }
             do {
                 let refreshed = try await self.transport.refresh(baseURL: baseURL, session: session)
                 // Round-3 item 1: `session` (the one that STARTED this refresh) may no longer be
@@ -336,6 +366,14 @@ final class SessionController {
                 // older one.
                 guard self.tokenStore.load() == session else {
                     if let newer = self.tokenStore.load() {
+                        // Item 9: only hand back a token for the SAME origin THIS refresh was
+                        // made for — if the origin changed since, `newer` is a DIFFERENT
+                        // server's token; the caller that started this refresh (for `baseURL`)
+                        // must never receive a token a server it isn't even talking to issued.
+                        guard let current = try? PKCE.validatedBaseURL(self.settings.dashboardURL),
+                              PKCE.sameOrigin(current, baseURL) else {
+                            throw SessionControllerError.notSignedIn
+                        }
                         // Someone else already moved on: don't touch anything they set, just
                         // hand back whatever is current now.
                         return newer.accessToken

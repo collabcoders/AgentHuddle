@@ -11,6 +11,42 @@
 
 ## Log
 
+## 2026-12-25 21:08 — integration pass — items 7, 8, 9: SessionController.refresh safety
+- What changed (`briefs/r4-integrate.md`, "Added after the review of auth 1e01463", all in
+  `SessionController.refresh`): item 7 — `baseURL` is now validated and captured ONCE, in
+  `refresh`'s own synchronous prelude, BEFORE `Task { ... }` even exists (was the first line
+  INSIDE the task body, read from `self.settings` lazily) — between creating that task and it
+  actually running, Johnny could save a different dashboard URL, and a refresh started for the
+  OLD session must never send its token to a NEW host; also added `guard !Task.isCancelled,
+  self.tokenStore.load() == session` right before the network call, on top of the existing
+  post-call check. Item 8 — new `refreshTaskGeneration` (a count, bumped by every new refresh AND
+  by `signOut()`): each task's own `defer` now only clears `self.refreshTask` when its captured
+  generation still matches — comparing `self.refreshTask` itself doesn't work, since by the time
+  an OLD task's `defer` runs, that slot may already hold a NEWER task (started after `signOut()`
+  cleared the old one); without this, an old, cancelled refresh's cleanup could drop a genuinely
+  in-flight newer refresh's slot, letting two refreshes race on one rotating token (which signs
+  Johnny out). Item 9 — the "someone else already moved on, return their newer token" branch now
+  also requires `PKCE.sameOrigin(current, baseURL)` (current = `settings.dashboardURL` read NOW,
+  `baseURL` = the one THIS refresh was made for) before handing back `newer.accessToken`; if the
+  origin changed too, that newer session belongs to a DIFFERENT server — throws `.notSignedIn`
+  instead of handing a token to a client still talking to the old one.
+  `AuthTests.swift`'s `FakeSessionTransport.releaseRefresh()` upgraded from a single held
+  continuation to a list (two refreshes held open at once, item 8's own test needs it) plus
+  `resetHold()`/`releaseOldestRefresh()` (FIFO); `FakeTokenStore` gained `loadCallCount`.
+- Current state: one test per item (all using a transport held open, per the brief):
+  `testRefreshRechecksTheStoredSessionRightBeforeTheNetworkCall` (item 7 — proves the
+  pre-network-call recheck runs via an extra `tokenStore.load()` call — the EXACT task-creation
+  race itself has no deterministic window a black-box unit test can provoke; listed under item 12
+  below), `testAnOldCancelledRefreshsCleanupNeverClearsANewerRefreshsSlot` (item 8 — an old,
+  cancelled refresh released while a newer one is still genuinely in flight never lets a third
+  caller start a redundant concurrent refresh), `testNewerSessionIsReturnedOnlyWhenItsOriginStill
+  MatchesTheOneThisRefreshWasMadeFor` (item 9). `swiftc -parse` clean. `bash Tools/test.sh`
+  260/260 (Linux, unaffected — all Mac-only).
+- Next steps: item 6 (regenerate the project only if a file was added; RUN_LOCAL.md correction —
+  folded into item 11), item 10 (demo-first proof), item 11 (RUN_LOCAL.md first sign-in), item 12
+  (report).
+- Blockers: none.
+
 ## 2026-12-25 21:03 — integration pass — item 5: saving another origin rebuilds once
 - What changed (`briefs/r4-integrate.md` item 5): new `HuddleStore.signOutWithoutRebuild: () ->
   Void = {}` — the same `sessionController.signOut()` as `signOutAction`, deliberately WITHOUT the

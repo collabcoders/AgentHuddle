@@ -232,8 +232,15 @@ private final class FakeTokenStore: TokenStore, FallibleTokenSave {
     var failNextSave = false
     private(set) var lastSaveFailed = false
     private(set) var saveCount = 0
+    /// r4 integration item 7: lets a test prove `SessionController.refresh`'s pre-network-call
+    /// recheck (`tokenStore.load() == session`) actually runs, not just the existing checks
+    /// before/after it.
+    private(set) var loadCallCount = 0
 
-    func load() -> StoredSession? { saved }
+    func load() -> StoredSession? {
+        loadCallCount += 1
+        return saved
+    }
 
     func save(_ session: StoredSession) {
         saveCount += 1
@@ -305,21 +312,41 @@ private final class FakeSessionTransport: SessionTransport {
     var holdRefreshUntilReleased = false
     private let lock = NSLock()
     private var refreshReleased = false
-    private var refreshContinuation: CheckedContinuation<Void, Never>?
+    /// r4 integration item 8: a LIST, not a single slot — two refreshes can be held open at
+    /// once (the scenario item 8's own test needs: an old, cancelled refresh and a newer one
+    /// both in flight at the same time).
+    private var refreshContinuations: [CheckedContinuation<Void, Never>] = []
 
-    /// Resumes a held `refresh(...)` call. Deliberately NOT cancellation-aware (no `Task.sleep`
-    /// in the hold loop) — round-3 item 1's scenario is a refresh whose NETWORK CALL already
-    /// completed/is completing regardless of `SessionController.signOut()` cancelling the Swift
-    /// `Task` that's awaiting it (cancellation is cooperative/best-effort; it can't un-send an
-    /// HTTP request already past a certain point), so a test simulating that must not let
+    /// Resumes every currently held `refresh(...)` call. Deliberately NOT cancellation-aware (no
+    /// `Task.sleep` in the hold loop) — round-3 item 1's scenario is a refresh whose NETWORK CALL
+    /// already completed/is completing regardless of `SessionController.signOut()` cancelling the
+    /// Swift `Task` that's awaiting it (cancellation is cooperative/best-effort; it can't un-send
+    /// an HTTP request already past a certain point), so a test simulating that must not let
     /// cancellation stop the hold either.
     func releaseRefresh() {
         lock.lock()
         refreshReleased = true
-        let continuation = refreshContinuation
-        refreshContinuation = nil
+        let continuations = refreshContinuations
+        refreshContinuations = []
         lock.unlock()
-        continuation?.resume()
+        continuations.forEach { $0.resume() }
+    }
+
+    /// r4 integration item 8: re-arms the hold so a SECOND refresh started after `releaseRefresh()`
+    /// also holds (without this, `holdRefreshUntilReleased` would stay permanently released).
+    func resetHold() {
+        lock.lock(); refreshReleased = false; lock.unlock()
+    }
+
+    /// Resumes only the OLDEST currently held `refresh(...)` call (FIFO), leaving any others
+    /// still held — item 8's own test needs to release an old refresh while a newer one stays
+    /// genuinely in flight.
+    func releaseOldestRefresh() {
+        lock.lock()
+        guard !refreshContinuations.isEmpty else { lock.unlock(); return }
+        let continuation = refreshContinuations.removeFirst()
+        lock.unlock()
+        continuation.resume()
     }
 
     func exchangeCode(baseURL: URL, code: String, verifier: String) async throws -> StoredSession {
@@ -336,7 +363,7 @@ private final class FakeSessionTransport: SessionTransport {
                     lock.unlock()
                     continuation.resume()
                 } else {
-                    refreshContinuation = continuation
+                    refreshContinuations.append(continuation)
                     lock.unlock()
                 }
             }
@@ -878,6 +905,112 @@ final class SessionControllerTests: XCTestCase {
         _ = await refreshTask.value
         XCTAssertEqual(transport.logoutCalls.last?.baseURL.host, "old-dash.example")
     }
+
+    // MARK: - r4 integration items 7-9: `SessionController.refresh` safety, one test each,
+    // each with a transport held open.
+
+    func testRefreshRechecksTheStoredSessionRightBeforeTheNetworkCall() async throws {
+        // Item 7: `refresh(_:)` calls `tokenStore.load()` an EXTRA time, right before ever
+        // touching the network, in addition to `validAccessToken()`'s own read and the post-call
+        // comparison — proving the pre-network-call recheck genuinely runs.
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5))
+        let transport = FakeSessionTransport()
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        let before = store.loadCallCount
+        _ = try await controller.validAccessToken()
+        // At least: validAccessToken()'s own read, refresh()'s pre-call recheck, and the
+        // post-call "is this session still current" comparison.
+        XCTAssertGreaterThanOrEqual(store.loadCallCount - before, 3)
+    }
+
+    func testAnOldCancelledRefreshsCleanupNeverClearsANewerRefreshsSlot() async throws {
+        // Item 8: without the generation number, an old (cancelled) refresh's `defer` clearing
+        // `self.refreshTask = nil` while a NEWER refresh is still genuinely in flight would make
+        // the NEXT caller start a THIRD, concurrent network refresh instead of sharing the
+        // newer one already running — two refreshes racing on one rotating token signs Johnny
+        // out.
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5, refreshToken: "rt-old"))
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+
+        // Refresh A starts (old, near-expiry session) and hangs inside the transport.
+        let taskA = Task { try? await controller.validAccessToken() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(transport.refreshCalls.count, 1)
+
+        // Johnny signs out mid-flight: cancels A's Task and bumps the generation.
+        controller.signOut()
+
+        // A newer sign-in saves a fresh (also near-expiry, to force another refresh) session;
+        // refresh B starts for it and ALSO hangs (the fake's hold is re-armed for this).
+        transport.resetHold()
+        store.save(session(expiresIn: 5, refreshToken: "rt-new"))
+        let taskB = Task { try? await controller.validAccessToken() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(transport.refreshCalls.count, 2, "B started its own, independent refresh call")
+
+        // A's now-cancelled task "completes" regardless (cancellation is cooperative/best-effort
+        // — it can't un-send an HTTP request already in flight). WITHOUT item 8's generation
+        // check, A's `defer` would wrongly clear B's slot here. Only A is released — B stays
+        // genuinely in flight.
+        transport.releaseOldestRefresh()
+        _ = await taskA.value
+
+        // A THIRD `validAccessToken()` call, while B is STILL actually running, must share B's
+        // already-in-flight refresh rather than starting a brand new concurrent one.
+        let taskC = Task { try? await controller.validAccessToken() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(transport.refreshCalls.count, 2, "C shared B's still-running refresh — no third, redundant call")
+
+        transport.releaseRefresh() // lets B (and anything else still held) finish
+        _ = await taskB.value
+        _ = await taskC.value
+        XCTAssertEqual(transport.refreshCalls.count, 2, "still no third call once everything has settled")
+    }
+
+    func testNewerSessionIsReturnedOnlyWhenItsOriginStillMatchesTheOneThisRefreshWasMadeFor() async throws {
+        // Item 9: the stored session changed during this refresh (someone else's refresh/sign-in
+        // already moved on) — `newer.accessToken` is only safe to hand back when the CURRENT
+        // dashboard origin still matches the one THIS refresh targeted. If the origin changed
+        // too, `newer` is a different server's token; this caller (still talking to the OLD
+        // origin) must never receive it.
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5, refreshToken: "rt-old"))
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://old-dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+
+        let refreshTask = Task { try? await controller.validAccessToken() }
+        try await Task.sleep(nanoseconds: 50_000_000)
+
+        // Someone else's sign-in/refresh (for a DIFFERENT origin) already saved a newer session
+        // while this one was held — and the dashboard URL changed to match it.
+        let newerSession = StoredSession(
+            accessToken: "at-new-origin", refreshToken: "rt-new", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        )
+        store.save(newerSession)
+        settings.dashboardURL = "https://new-dash.example"
+
+        transport.releaseRefresh()
+        let token = await refreshTask.value
+        XCTAssertNil(token, "never hands back a token issued for a different origin")
+        XCTAssertEqual(store.saved, newerSession) // untouched either way
+    }
+
 }
 
 /// `XCTAssertThrowsError` has no `async` overload pre-Xcode 16; this keeps the suite portable.
