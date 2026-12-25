@@ -46,6 +46,19 @@
   the board) + 13 (5 Core + 8 socket), report.
 - Blockers: none.
 
+## 2026-12-25 15:05 — lane `answer` — CI GREEN (run 51803849753, head ee740d8)
+- CI result: `xcodebuild build + test (macOS)` job SUCCEEDED on the shared runner. Build, Test,
+  Server plugin tests, App opens, Snapshots, Upload steps all succeeded. `Executed 83 tests, with
+  0 failures` (base 70 + 13: 5 `AnswerFrames` handshake cases + 8 `AnswerSocketTests`, matching the
+  board's `base70+N` convention). Server plugin tests `3 passed, 0 failed` (unaffected).
+- Current state: done per the shared rules (CI green on final SHA, test count = base + added).
+  Posted `done` to the swarm board.
+- Next steps: none for this lane; the PM merges and wires `AnswerSocket.init(baseURL:
+  tokenProvider:)` into `AgentHuddleApp.swift`, and fixes `HuddleStore.respond`'s
+  `String(describing: error)` (flagged above) so this lane's plain-sentence errors actually reach
+  Johnny.
+- Blockers: none.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.
