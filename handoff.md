@@ -11,6 +11,30 @@
 
 ## Log
 
+## 2026-12-25 20:22 — look lane, PM review #2 verified: CI green, vision-checked, board corrected
+- What changed: no code this entry — verification only. `harness verify look` (test gate green,
+  206 tests). Posted the corrected board contract (`contract.look.201437`): `wrapThreshold` is
+  gone, replaced by `charactersPerLine: Int = 40`; name and first two params unchanged; the
+  `HuddleStore.allow(_:)` guard the PM/wire add at merge is unaffected. Mac CI dispatched on
+  final SHA `dc22258` (run 51841993195): **success** — build, **228 tests** (217 prior + 11: 10
+  for the word-wrap simulation rule, 1 for the `very-long` detail test), 42 server, app launch,
+  15 snapshots. Downloaded the artifact and vision-checked `long`/`very-long`/`permission`/`queue`:
+  - `long.png`: full 8-line command visible, no ellipsis, **no "Show all" control at all**,
+    Allow **bright lime and active**, key hints include `↩ Allow`. Exactly the PM's expected
+    outcome — the old `wrapThreshold` false-block is gone.
+  - `very-long.png`: description shows all 7 lines (`Why:`/`Runs on:` both fully visible, no
+    scrollbar needed at this height) — proves item 2. Command still truncates after step 5
+    ("…"), "Show all" present, Allow dim/disabled with the "Show all to Allow" hint, Deny/In
+    Slack active, key hints omit `↩ Allow`. Exactly the PM's expected "stays blocked" outcome.
+  - `permission.png`/`queue.png` (both Idea Scout, short commands): unaffected regression-wise —
+    command fully visible, Allow active/bright lime, queue's "1 of 3" + switch hints intact.
+- Current state: all 3 PM review #2 items (word-wrap estimate, description no-cut, `.id()`
+  identity check) landed, tested, and verified against CI + vision. Item 3 required no code
+  change (already correct, documented in place).
+- Next steps: none for this lane; `HuddleStore.allow(_:)`'s guard (contract `contract.look.201437`)
+  is wire/PM's to add at the merge, same as before.
+- Blockers: none.
+
 ## 2026-12-25 20:17 — look lane, PM review #2 items 1b/1c/2/3 wired (all 3 items done)
 - What changed: `PermissionCard.swift`:
   - `CommandBlock`: non-expanded branch now applies `.lineLimit` ONLY when `commandIsLong` is
