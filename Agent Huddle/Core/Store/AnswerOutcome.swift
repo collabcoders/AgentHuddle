@@ -45,22 +45,14 @@ public enum AllowDenyRules {
 /// handled. `HuddleStore` remembers every id it has answered until the feed itself stops
 /// listing it, filtering those requests out of every poll's feed before diffing.
 public enum AnsweredRequestFilter {
-    /// `feed` with every request whose id is in `answeredIds` removed from its agent, that
-    /// agent's state folded back to `.working` (or to its next remaining request's kind).
+    /// `feed` with every request whose id is in `answeredIds` removed from its agent (via the
+    /// shared `AgentCopy.withRemainingRequests`, round-3 item 3 — this used to hand-rebuild the
+    /// agent itself and silently dropped `sessionId`).
     public static func removingAnswered(_ feed: HuddleFeed, answeredIds: Set<String>) -> HuddleFeed {
         guard !answeredIds.isEmpty else { return feed }
         return HuddleFeed(version: feed.version, generatedAt: feed.generatedAt, groups: feed.groups.map { group in
             HuddleGroup(id: group.id, title: group.title, slackUrl: group.slackUrl, agents: group.agents.map { agent in
-                let remaining = agent.requests.filter { !answeredIds.contains($0.id) }
-                guard remaining.count != agent.requests.count else { return agent }
-                let newState: AgentState = remaining.isEmpty ? .working
-                    : (remaining[0].kind == .question ? .asksQuestion : .needsPermission)
-                return HuddleAgent(
-                    id: agent.id, groupId: agent.groupId, role: agent.role, title: agent.title,
-                    statusLine: agent.statusLine, state: newState, progress: agent.progress,
-                    steps: agent.steps, terminal: agent.terminal, slackUrl: agent.slackUrl,
-                    requests: remaining, updatedAt: agent.updatedAt, workingSince: agent.workingSince
-                )
+                AgentCopy.withRemainingRequests(agent, removing: answeredIds)
             })
         })
     }

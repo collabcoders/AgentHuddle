@@ -244,6 +244,48 @@ final class StoreRulesTests: XCTestCase {
         XCTAssertEqual(pruned, ["still-there"])
     }
 
+    // MARK: AgentCopy (round-3 items 3/4: sessionId and the feed's own updatedAt both survive)
+
+    func testWithRemainingRequestsCarriesEveryOtherFieldForward() {
+        let request = makeRequest(id: "r1", agentId: "a1")
+        let fullAgent = HuddleAgent(
+            id: "a1", groupId: "g", role: .pm, title: "PM Agent", statusLine: "Rendering",
+            state: .needsPermission, progress: HuddleProgress(completed: 2, total: 5, label: "Steps", percent: nil),
+            steps: [HuddleStep(id: "s1", kind: .terminal, label: "step", state: .done)],
+            terminal: TerminalSnapshot(command: "ls", output: "a\nb"),
+            slackUrl: "https://slack.example/thread", requests: [request], updatedAt: 42,
+            workingSince: 10, sessionId: "s1"
+        )
+        let copy = AgentCopy.withRemainingRequests(fullAgent, removing: ["r1"])
+        XCTAssertTrue(copy.requests.isEmpty)
+        XCTAssertEqual(copy.state, .working)
+        // Everything else survives byte-for-byte — in particular `sessionId` (item 3: both
+        // original call sites hand-rebuilt the agent and silently dropped it) and `updatedAt`
+        // (item 4: must stay the FEED's own clock, never stamped with the caller's `now()`).
+        XCTAssertEqual(copy.id, fullAgent.id)
+        XCTAssertEqual(copy.groupId, fullAgent.groupId)
+        XCTAssertEqual(copy.role, fullAgent.role)
+        XCTAssertEqual(copy.title, fullAgent.title)
+        XCTAssertEqual(copy.statusLine, fullAgent.statusLine)
+        XCTAssertEqual(copy.progress, fullAgent.progress)
+        XCTAssertEqual(copy.steps, fullAgent.steps)
+        XCTAssertEqual(copy.terminal, fullAgent.terminal)
+        XCTAssertEqual(copy.slackUrl, fullAgent.slackUrl)
+        XCTAssertEqual(copy.updatedAt, fullAgent.updatedAt)
+        XCTAssertEqual(copy.workingSince, fullAgent.workingSince)
+        XCTAssertEqual(copy.sessionId, fullAgent.sessionId)
+    }
+
+    func testWithRemainingRequestsReturnsTheSameAgentWhenNothingMatches() {
+        let request = makeRequest(id: "r1", agentId: "a1")
+        let agent = HuddleAgent(
+            id: "a1", groupId: "g", role: .developer, title: "a1", statusLine: "", state: .needsPermission,
+            progress: nil, steps: [], terminal: nil, slackUrl: nil, requests: [request], updatedAt: 0,
+            workingSince: nil, sessionId: "s1"
+        )
+        XCTAssertEqual(AgentCopy.withRemainingRequests(agent, removing: ["someone-else"]), agent)
+    }
+
     // MARK: OverflowRules (defect 17: hint there's more to scroll)
 
     func testShowsFadeOnlyWhenContentTallerThanPanel() {

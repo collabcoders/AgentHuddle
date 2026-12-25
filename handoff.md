@@ -11,6 +11,30 @@
 
 ## Log
 
+## 2026-12-25 17:58 — wire lane — r3 step 1: items 3, 4, 6 (shared AgentCopy, class-comment placement)
+- What changed (PM review of `02b451b`, `briefs/r3-wire.md`): item 6 — the `PromptWatching`
+  protocol's doc comment had merged into `HuddleStore`'s own class comment (no blank line between
+  them in `02b451b`, so both attached to `PromptWatching`, leaving `HuddleStore` undocumented);
+  reordered so `PromptWatching`+its comment come first, then `HuddleStore`'s original comment
+  sits directly above the class again. Items 3/4 — new `Core/Store/AgentCopy.swift`:
+  `AgentCopy.withRemainingRequests(_:removing:)`, one shared copy both
+  `AnsweredRequestFilter.removingAnswered` and `HuddleStore.removeRequestFromFeed` now call
+  instead of each hand-rebuilding a `HuddleAgent` with its own field list — both had silently
+  dropped `sessionId` (item 3: detaches the agent from the prompt watcher's attachment point) and
+  `removeRequestFromFeed` additionally stamped `updatedAt` with the Mac's own clock instead of the
+  feed's own (item 4 — dismissals compare against the feed's clock, defect 13). Regenerated
+  `Agent Huddle.xcodeproj/project.pbxproj` (`python3 Tools/gen_xcodeproj.py`, 63 app files, was 62)
+  since this added a new file.
+- Current state: `swiftc -parse` clean on all three touched Swift files. `bash Tools/test.sh`
+  191/191 (+2 new: `testWithRemainingRequestsCarriesEveryOtherFieldForward` — full-field agent,
+  asserts every field but `requests`/`state` survives; `testWithRemainingRequestsReturnsTheSame
+  AgentWhenNothingMatches`). Items 1, 2, 5, 7 of `r3-wire.md` still open.
+- Next steps: item 1 (the blocker — sign-in-in-progress tracking + poll's signed-out halt), then
+  item 2 (keep the last raw feed, merge `onChange`/polls over that), item 5 (`Notifier` queues
+  while permission is being asked), item 7 (confirm + cite `store.start()`'s call site), then
+  harness verify + Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 17:48 — wire lane — DONE: Mac CI green, brief complete
 - What changed: nothing further; this entry closes out the brief
   (`/opt/data/projects/agent-huddle-work/briefs/r2-wire-full.md`), all 10 items landed across

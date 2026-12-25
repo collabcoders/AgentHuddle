@@ -10,12 +10,6 @@ enum HuddleRoute: Equatable {
     case settings
 }
 
-/// The app's single source of truth (PM-owned — lanes read/call it, never edit it; if a lane
-/// needs something new here, that's a scaffold defect to report, not a lane edit). Round 2
-/// (item B) rewires the feed loop, new-request/finished diffing, visible answer state, cross-off
-/// persistence, back navigation, request queueing, free text, list/team-level keys, stable
-/// per-agent colours, and an injected jump opener — all delegating to the pure `Core/Store/*`
-/// helpers so the decisions are unit-tested without AppKit/SwiftUI.
 /// Structural seam onto the prompts lane's concrete `PromptWatcher` (final class, `App/Answer/
 /// PromptWatcher.swift`, frozen contract — board 15:23:18) so `HuddleStore` can be tested with a
 /// fake instead of a real socket (wire item 10), the same way `SessionControllerError:
@@ -30,6 +24,12 @@ protocol PromptWatching: AnyObject {
 
 extension PromptWatcher: PromptWatching {}
 
+/// The app's single source of truth (PM-owned — lanes read/call it, never edit it; if a lane
+/// needs something new here, that's a scaffold defect to report, not a lane edit). Round 2
+/// (item B) rewires the feed loop, new-request/finished diffing, visible answer state, cross-off
+/// persistence, back navigation, request queueing, free text, list/team-level keys, stable
+/// per-agent colours, and an injected jump opener — all delegating to the pure `Core/Store/*`
+/// helpers so the decisions are unit-tested without AppKit/SwiftUI.
 @MainActor
 final class HuddleStore: ObservableObject {
     @Published var feed: HuddleFeed
@@ -533,19 +533,14 @@ final class HuddleStore: ObservableObject {
         }
     }
 
+    /// Round-3 items 3/4: via the shared `AgentCopy.withRemainingRequests` (this used to
+    /// hand-rebuild the agent itself, which dropped `sessionId` and stamped `updatedAt` with the
+    /// Mac's own clock instead of keeping the feed's own — dismissals compare against the feed's
+    /// clock, defect 13).
     private func removeRequestFromFeed(_ request: HuddleRequest) {
         feed = HuddleFeed(version: feed.version, generatedAt: feed.generatedAt, groups: feed.groups.map { group in
             HuddleGroup(id: group.id, title: group.title, slackUrl: group.slackUrl, agents: group.agents.map { agent in
-                guard agent.requests.contains(where: { $0.id == request.id }) else { return agent }
-                let remaining = agent.requests.filter { $0.id != request.id }
-                let newState: AgentState = remaining.isEmpty ? .working
-                    : (remaining[0].kind == .question ? .asksQuestion : .needsPermission)
-                return HuddleAgent(
-                    id: agent.id, groupId: agent.groupId, role: agent.role, title: agent.title,
-                    statusLine: agent.statusLine, state: newState, progress: agent.progress,
-                    steps: agent.steps, terminal: agent.terminal, slackUrl: agent.slackUrl,
-                    requests: remaining, updatedAt: now(), workingSince: agent.workingSince
-                )
+                AgentCopy.withRemainingRequests(agent, removing: [request.id])
             })
         })
     }
