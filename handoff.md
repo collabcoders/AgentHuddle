@@ -11,6 +11,22 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 DONE: CI green, branch pushed
+- What changed: nothing further — CI round 2 (run 51842437359, SHA `7189f5f`) came back green:
+  `xcodebuild build + test (macOS)` succeeded, `Executed 257 tests, with 0 failures`. 236 (prior
+  prompts total) + 21 round-3 additions: ~18 new `PromptWatcherTests` (one deterministic test per
+  item 1-10, 12, 13, replacing the old luck-based suite entirely), 3 new `AnswerSocketTests`
+  (item 11's resolved-id answer, item 13's percent-encoding), 2 new Linux-visible `PromptRules`
+  tests (`deadline(from:)`/`ResumeOutcome.deadlines`, item 12 groundwork).
+- Current state: branch `harness/20261225-152257-7eb7/prompts` pushed through SHA `7189f5f`.
+  `bash Tools/test.sh` 206/206 on Linux throughout this round; Mac CI green on the final SHA. All
+  13 round-3 items delivered (see the per-item log entries above and the report below).
+- Next steps: none for this lane; the PM merges. `HuddleStore`/`HuddleRoot`/`AgentHuddleApp` are
+  closed per board decision 18:10:17 — any cross-lane wiring happens in `r4-integrate.md`. This
+  lane's `watch(sessionIds:)`/`stop()`/`onChange`/`onProblem` signatures are exactly as the frozen
+  contract specifies throughout, so no integration-pass changes are expected on this lane's behalf.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 6: fix test flake from Mac CI round 1 (run 51842021689)
 - What changed: `Agent HuddleTests/PromptTests.swift` —
   `testReAttachThatIsRefusedDropsThatSessionsStalePrompts` timed out on CI: `markAttachFailed`
