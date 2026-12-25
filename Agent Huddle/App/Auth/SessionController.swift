@@ -201,7 +201,16 @@ final class SessionController {
         self.transport = transport
         self.opener = opener
         self.makeListener = makeListener
-        SignedInSignal.isActive = tokenStore.load() != nil
+        // r4 integration item 10 (demo-first): a Keychain read is real I/O — and a
+        // privacy-sensitive one — that must never happen before Johnny has even saved a
+        // dashboard URL. `AppDelegate.applicationDidFinishLaunching` constructs a
+        // `SessionController` unconditionally on every launch, demo or not, so this check has to
+        // live here (the one place that construction funnels through) rather than at the call
+        // site. Once a URL IS saved (this launch or an earlier one), the real check still runs,
+        // so a returning signed-in user still sees "Sign out" the instant Settings opens.
+        if !settings.dashboardURL.isEmpty {
+            SignedInSignal.isActive = tokenStore.load() != nil
+        }
     }
 
     /// Opens the system browser at `/auth/native/authorize` (PKCE + state) through the injected

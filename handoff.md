@@ -11,6 +11,33 @@
 
 ## Log
 
+## 2026-12-25 21:09 — integration pass — item 10: demo-first — no Keychain read before a URL is saved
+- What changed (`briefs/r4-integrate.md` item 10): found a real violation by tracing the code —
+  `SessionController.init` (`App/Auth/SessionController.swift`) called `tokenStore.load() != nil`
+  UNCONDITIONALLY to seed `SignedInSignal.isActive`, and `AppDelegate.applicationDidFinishLaunching`
+  (`App/AgentHuddleApp.swift`) constructs a `SessionController` (over a REAL `KeychainTokenStore`)
+  on every launch regardless of demo mode — so a fresh install with no dashboard URL ever saved
+  still did one real Keychain read (`SecItemCopyMatching`) at launch, before Johnny had done
+  anything at all. Fixed by gating that one line on `!settings.dashboardURL.isEmpty` — a returning
+  user (URL already saved, this launch or an earlier one) still gets the real check, so Settings
+  still shows "Sign out" the instant it opens for someone who's actually signed in; a brand-new
+  install touches nothing until he saves a URL.
+  Verified the other two demo-first guarantees already hold, same trace: no network call — demo
+  mode's `buildServices()` (`App/AgentHuddleApp.swift`) returns `(nil, nil, nil)` whenever
+  `settings.dashboardURL.isEmpty`, and `HuddleStore.start()` no-ops without a `feedSource`. No
+  notification question — `HuddleStore.resetFeedForCurrentConnection` assigns the demo feed
+  directly (`feed = DemoTeam.feed(...)`), never through `FeedDiff`/`applyMergedFeed`, so even a
+  demo variant that already shows an open request (e.g. `HUDDLE_DEMO=permission`) never fires
+  `onNewRequest`/`showAttention`/`Notifier.notify` for it — nothing ever asks for notification
+  permission until a REAL request arrives through an actual poll.
+- Current state: RED test first — `testInitNeverReadsTheTokenStoreWhenNoDashboardURLIsSavedYet`
+  (via the `loadCallCount` counter added to `FakeTokenStore` for item 7) — plus
+  `testInitStillReadsTheTokenStoreOnceAURLIsSaved` proving the returning-user path is unchanged.
+  `swiftc -parse` clean. `bash Tools/test.sh` 260/260 (Linux, unaffected — Mac-only file).
+- Next steps: item 11 (RUN_LOCAL.md first sign-in, step by step), item 12 (report: every
+  live-test-only part).
+- Blockers: none.
+
 ## 2026-12-25 21:08 — integration pass — items 7, 8, 9: SessionController.refresh safety
 - What changed (`briefs/r4-integrate.md`, "Added after the review of auth 1e01463", all in
   `SessionController.refresh`): item 7 — `baseURL` is now validated and captured ONCE, in

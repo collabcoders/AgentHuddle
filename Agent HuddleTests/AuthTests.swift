@@ -691,6 +691,30 @@ final class SessionControllerTests: XCTestCase {
 
     // MARK: - Round-2 item 5: SignedInSignal (the real "is there a session" signal Settings reads)
 
+    func testInitNeverReadsTheTokenStoreWhenNoDashboardURLIsSavedYet() {
+        // r4 integration item 10 (demo-first): a fresh install with no URL ever saved must never
+        // touch the Keychain at all, not even to check whether a session exists.
+        let store = FakeTokenStore()
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        XCTAssertEqual(settings.dashboardURL, "")
+        _ = SessionController(tokenStore: store, settings: settings)
+        XCTAssertEqual(store.loadCallCount, 0)
+    }
+
+    func testInitStillReadsTheTokenStoreOnceAURLIsSaved() {
+        // The real check must still run for a returning user — otherwise Settings would
+        // incorrectly show "Sign in" for someone who is actually already signed in, until the
+        // next unrelated token read happens to update `SignedInSignal`.
+        let store = FakeTokenStore()
+        store.save(session())
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        SignedInSignal.isActive = false
+        _ = SessionController(tokenStore: store, settings: settings)
+        XCTAssertGreaterThanOrEqual(store.loadCallCount, 1)
+        XCTAssertTrue(SignedInSignal.isActive)
+    }
+
     func testSignedInSignalTracksSignInAndSignOut() async {
         SignedInSignal.isActive = false
         let store = FakeTokenStore()
