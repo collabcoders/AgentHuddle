@@ -11,6 +11,25 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 5: answer-path.md corrected for items 11 & 12
+- What changed: `docs/design/answer-path.md` — the `approval.respond`/`clarify.respond` JSON
+  examples and handshake steps corrected: `session_id` is the id the MATCHING `session.resume`
+  reply named, never `HuddleRequest.sessionId` directly. New "Round-3 item 11" section citing
+  `gateway/session_controls.py:521` (the generic per-RPC dispatcher's fresh `SessionRef`, shared by
+  `resume`/`detach`/`respond`, with none of `resume`'s own compression resolution at `:924-954`
+  carried over) and `session_authority.py:1549` (`live = self.sessions[ref.session_id]`, a literal
+  dict-key lookup). Replaced the STALE "Reconnect, refusals, and the id mapping" section (still
+  described the old continuation-based design) with a "Round-3 review" walkthrough of all 13
+  items against the actual rewritten code. New "Round-3 item 12" section citing
+  `gateway/session_pending_controls.py:112-123` (`PendingControls.snapshot`, the only thing that
+  ever settles a no-longer-active prompt, and only as a side effect of a resume/respond call) and
+  `session_prompt_ledger.py:119-120`/`:142-146` (`_late`/`_raise_refusal`'s `EXPIRED` branch —
+  lazy, answer-time only, never a spontaneous notification).
+- Current state: `bash Tools/test.sh` 206/206 (doc-only change, no code touched).
+- Next steps: `harness verify prompts`, dispatch Mac CI (first real compile of the rewritten
+  `PromptWatcher`), fix anything it finds, then `swarm post ... done`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 4c: PromptWatcherTests items 6,7,8,9,10,12,13 + carry-overs
 - What changed: `Agent HuddleTests/PromptTests.swift` — added the remaining round-3 items: item 6
   `testBackoffOnlyResetsAfterTheFirstActuallyReceivedFrame` (two connections that never produce a

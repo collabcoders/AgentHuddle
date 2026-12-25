@@ -31,7 +31,7 @@ Params = `CanonicalApprovalParams`
   "id": 7,
   "method": "approval.respond",
   "params": {
-    "session_id": "<HuddleRequest.sessionId>",
+    "session_id": "<the id THIS connection's own session.resume reply named, item 11 below>",
     "execution_generation": "<HuddleRequest.executionGeneration>",
     "prompt_id": "<HuddleRequest.id>",
     "choice": "once"
@@ -57,7 +57,7 @@ Params = `ClarifyRespondParams` (`/opt/hermes/tui_gateway/contracts/canonical.py
   "id": 8,
   "method": "clarify.respond",
   "params": {
-    "session_id": "<HuddleRequest.sessionId>",
+    "session_id": "<the id THIS connection's own session.resume reply named, item 11 below>",
     "execution_generation": "<HuddleRequest.executionGeneration>",
     "prompt_id": "<HuddleRequest.id>",
     "answer": "once"
@@ -102,18 +102,60 @@ Becoming a subscriber is exactly what `session.resume` does (`AuthorityConnectio
 which accepts bare `{session_id}` (`/opt/hermes/tui_gateway/contracts/canonical_sessions.py:65-81`,
 every other field optional). So the full handshake per answer is:
 
-1. Connect `wss://<dashboard>/api/ws?token=<accessToken>`.
+1. Connect `wss://<dashboard>/api/ws?token=<accessToken>` (the token itself percent-encoded —
+   round-3 item 13 below).
 2. Send `session.resume {session_id: HuddleRequest.sessionId}` with its own JSON-RPC id, and wait
    for its reply (skipping the `gateway.ready` event and any other activity that arrives first —
    `AnswerFrames.isGatewayReady`/`matchedReply` — this socket may be the panel's only connection,
    but the gateway's own event stream is shared, so an unrelated session's event can still arrive
-   on it).
-3. Send the real `approval.respond`/`clarify.respond` frame (its own id), wait for its reply.
+   on it). The reply's own `session_id` field is kept — round-3 item 11, next section — it is NOT
+   always the same string that was asked for.
+3. Send the real `approval.respond`/`clarify.respond` frame (its own id) with `session_id` set to
+   THAT RESOLVED id from step 2, never `HuddleRequest.sessionId` directly, and wait for its reply.
 4. Close.
 
 `AnswerFrames.sessionResume`/`isGatewayReady`/`matchedReply`/`receipt` are the pure pieces;
-`AnswerSocket` drives them against an injected `AnswerTransport`/`AnswerConnection` seam (its own
-`URLSessionWebSocketTask` implementation in production).
+`AnswerFrames.approvalRespond`/`clarifyRespond`/`frame(for:answer:sessionId:rpcId:)` all take that
+resolved `sessionId` as an explicit parameter, never reading `request.sessionId` themselves (so a
+caller cannot forget to use the resolved one); `AnswerSocket` drives them against an injected
+`AnswerTransport`/`AnswerConnection` seam (its own `URLSessionWebSocketTask` implementation in
+production).
+
+### Round-3 item 11: why the answer's own `session_id` must be the RESOLVED one
+
+`session.resume`'s reply can name a DIFFERENT session id than the one asked for: a non-`local-`
+session id takes `session_controls.py`'s `elif row:` branch (`:948-954`) when its row is a
+messaging-lane compression continuation — *"a messaging compression continuation attaches to its
+lineage root, the session its lane's turns stream to; the reply names that root"*
+(`messaging_owner_ref`, `:954`) — and the subscription this connection ends up holding is filed
+under THAT resolved id (`self.subscriptions[ref.session_id] = snapshot.subscription_id`, inside
+`resume()`, same local `ref` the compression branch reassigned).
+
+`approval.respond`/`clarify.respond` do **not** repeat that resolution. Every session-scoped
+method (including `resume`, `detach`, `respond`) is dispatched through the SAME generic wrapper,
+which builds a FRESH `SessionRef` straight from THAT call's own `session_id` param, every time:
+
+```
+ref = SessionRef(self.actor.profile_id, params.get('session_id', ''))
+```
+
+(`/opt/hermes/gateway/session_controls.py:521` — this line runs once per incoming RPC, before
+`resume`'s own compression-resolution branch above even exists; `resume`'s reassignment of its
+local `ref` variable, lines `:924-954`, never escapes that one call). `SessionAuthority.respond`
+then does a literal dict-key lookup, never re-resolved:
+
+```
+live = self.sessions[ref.session_id]
+```
+
+(`/opt/hermes/gateway/session_authority.py:1549`). So if `AnswerSocket` sent `approval.respond`
+with the ASKED `session_id` while the resume that attached it resolved to a DIFFERENT one, this
+lookup would miss the live session this connection is actually subscribed under. Fix: `AnswerSocket
+.handshake` returns the resolved id from the resume reply (falling back to the asked one only if a
+reply is shaped so oddly it carries none — no real gateway reply is), and `attempt` rebuilds the
+answer frame with it, post-handshake, rather than reusing one frame built upfront with the asked
+id. `AnswerTests.swift`'s `testAnswerSendsTheResumeRepliesResolvedSessionIdNeverTheAskedOne`
+proves the sent frame carries the resolved id, not the asked one, when they differ.
 
 ## Permission: `session:respond` / `session:approve`, and does a second client get it?
 
@@ -300,19 +342,100 @@ was kept for. Omitting `end_reason` (the only thing this app ever sends,
 would instead close the session for every other viewer, including Slack's own relay) — never
 taken here.
 
-### Reconnect, refusals, and the id mapping
+### Round-3 review (`r3-prompts.md`): timing and recovery fixes
 
-A dropped socket (`PromptConnection.receive()` throwing) clears every `attachments` entry (the
-server drops every subscription when the physical socket closes — nothing to detach, there is no
-connection left to send on) and schedules a fresh `connect()` after a growing pause (2s, 4s, 8s,
-16s, 32s, capped at 60s), re-attaching to everything still in `watchedSessionIds`. Each session's
-`session.resume` is its own independent in-flight RPC (`awaitReply` keyed by that frame's own id,
-multiplexed over the one shared `receive()` loop): a refusal or timeout for one session is silently
-dropped (brief item 1 — "a refusal for one session must not stop the others"), never surfaced via
-`onProblem`, never retried until the next `watch(sessionIds:)` call or the next reconnect.
-`onProblem` itself (D12: one plain sentence, never a raw error or token — brief item 6) special-
-cases `SessionControllerError.notSignedIn` the same way `AnswerSocketError` does; every other
-connect/read failure gets one fixed sentence, never `error.localizedDescription`.
+The PM's round-2 review (CI `cf44097`) confirmed the wire shapes above but found the first
+`PromptWatcher` design unsound under timing and recovery. The fixes, in the same order as the
+brief:
+
+- **Items 1-2 (a prompt can be missed for good / a reply racing ahead of its own listener)**:
+  the OLD design answered a `session.resume` reply through a `CheckedContinuation` registered
+  only AFTER `send` was awaited, read by a SEPARATE `Task` from a shared reader loop — a reply (or
+  an unrelated event for the same session) arriving in the gap before that registration, or before
+  the awaiting `Task` resumed execution, was silently lost. Fixed by applying a resume's reply
+  SYNCHRONOUSLY, inside the one read loop that received it (`handle(frame:)` ->
+  `handleResumeReply`), matched by a plain `[rpcId: askedId]` dictionary populated BEFORE `send` is
+  even awaited — there is no continuation, no second `Task`, no gap. An event for a live id this
+  watcher doesn't recognise YET (the matching attach is still in flight) is buffered
+  (`bufferedEventsByLiveId`, bounded to while at least one attach is pending) and replayed, in
+  order, right after that session's snapshot applies — a settle replayed after the snapshot still
+  wins (`PromptWatcherTests.testASettleBufferedDuringAttachWinsOverTheSnapshotThatAlsoListsIt`).
+- **Item 3 (a failed attach is never retried)**: `unattachedRetryDelaySeconds`/
+  `unattachedNotBefore`, per asked session id, 30s doubling to a 5 minute cap, reset the moment
+  that id next attaches; `watch(sessionIds:)` retries every still-watched, not-yet-attached,
+  not-already-in-flight id on every call it gets (driven by `wire`'s own per-feed-poll calls — no
+  separate internal timer) — `attemptResumeIfEligible`'s own guard means never two attaches in
+  flight for the same id.
+- **Item 4 (refusals are silent)**: `onProblem` now also covers "Can't read requests for N
+  agent(s). Answer those in Slack." whenever at least one watched session has no working attach
+  while the socket itself is up (D12: nothing silent); only fires when the message actually
+  changes.
+- **Item 5 (two sockets)**: an `isConnecting` flag — `watch` only calls `connect()` when there is
+  no connection, no connect already in flight, and no reconnect pause already running; it never
+  shortens a pause that is already counting down.
+- **Item 6 (backoff never grows)**: `URLSessionWebSocketTask.resume()` returns before the real
+  handshake with the server completes, so a `connect()` that "succeeds" against a peer that then
+  refuses everything used to reset the backoff and clear `onProblem` against nothing. Fixed:
+  both resets now happen only on the read loop's FIRST ACTUALLY RECEIVED frame.
+- **Item 7 (every short drop looks like new requests)**: a dropped connection no longer clears
+  `promptsByAskedSessionId` — the last known prompts are kept (so `onChange` never empties and
+  refills, which would make `wire` treat them as brand new, replaying the sound and re-opening the
+  panel) until a FRESH per-session snapshot replaces them on re-attach. A re-attach that is refused
+  drops that one session's prompts (no longer trustworthy).
+- **Item 8 (a dead socket is not noticed)**: `PromptConnection.ping()` is a native WebSocket
+  protocol ping (`URLSessionWebSocketTask.sendPing`), sent every 25s — NEVER the JSON-RPC
+  `gateway.ping`, which marks a client active for the gateway's scale-to-zero check
+  (`tui_gateway/ws.py:30-48`) and would be exactly the wrong signal to send just to notice a dead
+  peer. No pong within 10s counts as a drop; the timeout path closes the connection FIRST, same
+  reasoning as `AnswerSocket.awaitReply`'s equivalent fix.
+- **Item 9**: `handleDisconnect` now closes the dying connection every time (it previously didn't).
+  `receive()` throws a dedicated `PromptFrameDecodeFailed` for exactly one undecodable frame; the
+  read loop skips just that one frame and keeps reading — only any OTHER thrown error ends the
+  connection.
+- **Item 10 (`session.replay_gap`)**: this event means the gateway ended this subscription outright
+  (`session_events.py`'s `SessionEvents.publish` -> `self.fanout.write(frame, overflow=...)`: a
+  peer whose event subscription fell behind the ring buffer gets this instead of the frame it
+  missed). `PromptWatcher` re-attaches that one session immediately, bypassing the normal backoff
+  — a renewal, not a failure.
+- **Item 13 (`+` in the token query)**: `URLComponents.queryItems` leaves a literal `+` alone (it
+  is a legal, unescaped query character per RFC 3986), but the server's query parsing treats `+`
+  as a space (the common form-urlencoded convention) — silently truncating/corrupting a base64
+  token that happens to contain one. Both sockets now build `percentEncodedQuery` themselves with
+  `+` excluded from the allowed set, bypassing `URLComponents`'s own encoder.
+
+A dropped socket still reconnects with a growing pause (2s, 4s, 8s, 16s, 32s, capped at 60s,
+subject to item 6's reset rule above), re-attaching to everything still in `watchedSessionIds`.
+`onProblem` (D12: one plain sentence, never a raw error or token) special-cases
+`SessionControllerError.notSignedIn` the same way `AnswerSocketError` does; every other
+connect/read failure, and every stranded-session case (item 4), gets its own fixed sentence, never
+`error.localizedDescription`.
+
+### Round-3 item 12: expired prompts
+
+Nothing proactively tells an ALREADY-ATTACHED, long-lived viewer like this one that a prompt
+crossed its own `deadline_at`. The only place that ever reconciles a prompt no longer actually
+pending and publishes `{kind}.settled` for it is `PendingControls.snapshot`
+(`/opt/hermes/gateway/session_pending_controls.py:112-123`) — and its own "no longer active" check
+is NOT time-based at all: `not route.event.is_set()` for a clarify, or no longer present in
+`list_gateway_approvals(route)` for an approval (`:113-117`). `snapshot` only ever RUNS as a side
+effect of `session.resume` (the attach path builds `prompts` from
+`live.controls.snapshot(ref.session_id, active_generation)`, `session_authority.py:528`) or of
+`respond` (`gateway/session_pending_controls.py:124`, `self.snapshot(session_id, generation)` as
+its first line) — i.e. only when SOME client resumes or answers. A socket that attached once and
+just keeps listening, the way this watcher does, is never separately told "that one timed out":
+`deadline_at` itself is read lazily, only when answering — `session_prompt_ledger.py:119-120`'s
+`_late(found, now)` feeds `_raise_refusal`'s `EXPIRED` branch
+(`session_prompt_ledger.py:142-146`: `raise AuthorityRefusal('stale_generation',
+field='deadline_at', ...)`), which refuses a late ANSWER; it does not settle the prompt or notify
+any other viewer on its own.
+
+Fix: `PromptWatcher` tracks `deadline_at` itself (`deadlines: [promptId: Double]`, read via
+`PromptRules.deadline(from:)`/`ResumeOutcome.deadlines` — `HuddleRequest` itself is frozen, no
+room for the field there) and removes a card locally the moment its own clock passes that
+deadline (`expireOverdue(now:)`, swept every 5s in production; left internal, not `private`, so
+`PromptWatcherTests` can drive it with a controlled `now:` instead of a real sleep). A prompt with
+no `deadline_at` (the common case — `_stamps` only stamps one for a prompt with a viewer timeout)
+is never touched by this sweep.
 
 ### Who builds what (prompts lane)
 
