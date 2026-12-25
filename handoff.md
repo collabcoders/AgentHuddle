@@ -11,6 +11,33 @@
 
 ## Log
 
+## 2026-12-25 14:45 — scaffold dev
+- What changed: App + UI layer. `App/HuddleStore.swift` (@MainActor ObservableObject: feed,
+  linkState, `HuddleRoute` navigation list→team→agent→settings, dismissedIds, picks/denyNotes,
+  sound/compact; all decisions delegate to `GroupingRules`/`AttentionRules`/`RequestRules`).
+  `App/AgentHuddleApp.swift` (`@main` entry + `AppDelegate`: status item, transient popover
+  holding `HuddleRoot`, no Dock icon, demo team on launch). `App/SnapshotRunner.swift`
+  (`HUDDLE_SNAPSHOT_DIR`: renders list/team/detail/permission/question/queue/long/empty/settings
+  offscreen to 2x PNGs, exits non-zero on any missing/blank one). Shell/Auth/Answer app stubs
+  (`App/Shell/{HotKey,KeyMonitor,PanelFocus,Notifier,Sound}.swift`,
+  `App/Auth/{LoopbackListener,BrowserOpener,KeychainTokenStore}.swift`, `App/Answer/AnswerSocket.swift`)
+  — real call sites, no-op bodies where the real OS wiring is each lane's job.
+  `UI/HuddleRoot.swift` + `UI/Components.swift` ported from the MIT source onto our contract
+  types (shared, PM-owned). Per-lane screen stubs: `UI/List/*` (ListHeader, GroupListScreen,
+  GroupRow, TeamScreen, DoneEarlierRow), `UI/Detail/*` (DetailHeader, Checklist, TerminalPanel,
+  DetailScreen), `UI/Requests/*` (RequestCard, PermissionCard, QuestionCard, QueueBar),
+  `UI/Settings/SettingsScreen.swift`.
+- Current state: not yet buildable by Xcode (no generated project yet — next step). Brace/paren
+  balance checked in Python for every new file; Core gate (`swift test`) still 17/17 on Linux
+  (App/UI files aren't part of the Linux package, by design — AppKit/SwiftUI only compile on
+  the Mac). Nothing here has been built or run on a Mac yet.
+- Next steps: `Tools/gen_xcodeproj.py` + generated `.xcodeproj` + shared scheme, `pbxcheck.py`
+  clean, `Tools/test.sh`/`run-app.sh`/`ci_comment.py`, `.vscode/*`, `THIRD_PARTY_NOTICES.md`,
+  `Server/huddle` plugin stub + `Tools/test-server.sh`, `.github/workflows/ci.yml`, docs
+  (`feed-contract.md`, `answer-path.md`), `claims.json`, `.harness.json`, `harness doctor --save`.
+- Blockers: none; the first real risk check is the Mac CI build, which needs the generated
+  project first.
+
 ## 2026-12-25 14:22 — scaffold dev
 - What changed: lane-owned Core rule/presentation stub files with final signatures and plain
   bodies: `Core/Presentation/RowText.swift` (list), `Core/Presentation/DetailText.swift` (detail),

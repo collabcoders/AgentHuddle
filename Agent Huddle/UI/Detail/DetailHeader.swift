@@ -1,0 +1,29 @@
+import SwiftUI
+
+/// Detail screen header: back chevron, mini avatars of the agent's teammates, jump, header
+/// controls (D4's detail view). Detail lane owns this file.
+struct DetailHeader: View {
+    @EnvironmentObject var store: HuddleStore
+    let agent: HuddleAgent?
+
+    var body: some View {
+        HStack(spacing: 6) {
+            IconButton(symbol: "chevron.left", help: "Back") { store.back() }
+            ScrollView(.horizontal) {
+                HStack(spacing: 4) {
+                    ForEach(store.teammates(of: agent), id: \.id) { other in
+                        MiniRobot(color: .robot(for: other.id), selected: other.id == agent?.id)
+                            .onTapGesture { store.openAgent(other) }
+                    }
+                }
+                .padding(3)
+            }
+            .scrollIndicators(.never)
+            Spacer()
+            if let agent { IconButton(symbol: "arrow.up.forward", help: "Jump to Slack") { store.jump(to: agent) } }
+            HeaderControls()
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+}
