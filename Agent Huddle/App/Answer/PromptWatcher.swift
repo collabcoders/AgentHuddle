@@ -777,7 +777,7 @@ final class URLSessionPromptConnection: PromptConnection, @unchecked Sendable {
     /// `CheckedContinuation` is a fatal error, crashing the app. `firstCallOnlyContinuation`
     /// guards every call this file makes through a completion handler the same way.
     func ping() async throws {
-        try await firstCallOnlyContinuation { completion in
+        try await firstCallOnlyContinuation { (completion: @escaping (Result<Void, Error>) -> Void) in
             task.sendPing { error in
                 if let error {
                     completion(.failure(error))

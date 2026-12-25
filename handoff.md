@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 step 6: fix Mac CI type-inference failure
+- What changed: `App/Answer/PromptWatcher.swift` — first Mac CI round (run 51844661025) failed
+  type-checking: `generic parameter 'T' could not be inferred` at `ping()`'s call into
+  `firstCallOnlyContinuation`. `swiftc -parse` (syntax-only) can't catch this — it's a real-type-
+  checker-only failure. Fix: explicitly annotate the closure parameter's type at the call site
+  (`(completion: @escaping (Result<Void, Error>) -> Void)`) instead of leaving `T` to be inferred
+  purely from the closure body's usage, which Swift's bidirectional inference couldn't resolve
+  through this level of generic nesting. The test call site already had this annotation
+  (`Result<Int, Error>`), which is why only production code needed the fix.
+- Current state: `swiftc -parse` clean (as before — doesn't catch this class of error);
+  `bash Tools/test.sh` 206/206.
+- Next steps: push, re-dispatch Mac CI, wait for green, arithmetic check (257 + new), `done`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 4 step 5: answer-path.md round-4 review section
 - What changed: `docs/design/answer-path.md` — new "Round-4 review (r4-prompts.md): six remaining
   PromptWatcher bugs" section, one paragraph per item (1-6), each stating the bug and the fix in
