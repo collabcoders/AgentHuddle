@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
+- Current state: not mergeable.
+- Next steps: the lane finishes its brief and runs the gates.
+- Blockers: none, the budget is raised.
+
 ## 2026-12-25 15:35 — PM (Johnny5), after merging the nine lanes
 - What changed: run 20261225-144714-21a1 merged and pushed (`e8ca56f`). Its harness test gate stayed red only because `build` cannot run on Linux; the Mac build of the same commit is green (run 51805901085). Now pinned for the next run: `HuddleAgent.session_id`, stubs `PromptRules`/`PromptWatcher`, `SessionController.refreshedAccessToken()`, `FeedClient(refreshedTokenProvider:)`.
 - Current state: the demo team works. Live mode does not yet: answers use the unwired `AnswerSocket()`, the demo switch in Settings writes a key nobody reads, prompts never reach the app, and the feed's redaction misses JSON-style secrets. The feed plugin is NOT installed on the VPS and must not be until that is fixed.

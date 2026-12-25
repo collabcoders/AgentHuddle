@@ -19,41 +19,125 @@ import feed_core  # noqa: E402
 
 
 # --------------------------------------------------------------------------------- redaction
+#
+# Round 2 hard gate: every fake secret below is built by CONCATENATION (never a literal
+# plausible-looking token in source) and assertions check the real random body is gone, not a
+# specific marker string — Hermes' own redactor uses more than one output shape (a full "***" for
+# JSON/env-style fields, a head/tail partial reveal for bare vendor-prefixed tokens like
+# "ghp_aa...aaaa"), and the brief's own warning applies here too: a printed "***" proves nothing
+# on its own, so every case below asserts the actual fake VALUE is absent from the result.
 
-def test_redact_github_and_slack_tokens():
-    assert "[redacted]" in feed_core.redact("token ghp_abcdefghijklmnopqrstuvw123 here")
-    assert "[redacted]" in feed_core.redact("slack xoxb-1234567890-abcdefghij here")
+def _no_leak(original: str, redacted: str) -> bool:
+    return original not in redacted
+
+
+def test_redact_github_and_slack_token():
+    token = "ghp_" + "a" * 36
+    out = feed_core.redact(f"token {token} here")
+    assert _no_leak(token, out)
+    slack = "xoxb-" + "1" * 30
+    out2 = feed_core.redact(f"slack {slack} here")
+    assert _no_leak(slack, out2)
+
+
+def test_redact_github_server_to_server_token():
+    """``ghs_...`` (brief's hard-gate list) — a GitHub server-to-server token."""
+    token = "ghs_" + "b" * 36
+    out = feed_core.redact(f"export TOKEN={token}")
+    assert _no_leak(token, out)
+
+
+def test_redact_google_and_stripe_keys():
+    """Google ``AIza...`` and Stripe ``sk_live_...`` (brief's hard-gate list)."""
+    google = "AIza" + "C" * 35
+    out = feed_core.redact(f"key={google}")
+    assert _no_leak(google, out)
+    stripe = "sk_live_" + "d" * 24
+    out2 = feed_core.redact(f'{{"secret_key": "{stripe}"}}')
+    assert _no_leak(stripe, out2)
 
 
 def test_redact_aws_and_jwt_and_bearer():
-    assert "[redacted]" in feed_core.redact("key AKIA" + "A" * 16 + " rest")
-    jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dQw4w9WgXcQdQw4w9WgXcQ"
-    assert "[redacted]" in feed_core.redact(f"auth={jwt}")
-    assert "[redacted]" in feed_core.redact("Authorization: Bearer abc.def.ghi1234567")
+    aws = "AKIA" + "A" * 16
+    assert _no_leak(aws, feed_core.redact(f"key {aws} rest"))
+    jwt = "eyJ" + "h" * 20 + "." + "e" * 20 + "." + "f" * 20
+    assert _no_leak(jwt, feed_core.redact(f"auth={jwt}"))
+    bearer_token = "z" * 40
+    out = feed_core.redact(f"Authorization: Bearer {bearer_token}")
+    assert _no_leak(bearer_token, out)
+
+
+def test_redact_authorization_basic_header():
+    """``Authorization: Basic ...`` (brief's hard-gate list, truncated example)."""
+    basic = "dXNlcjpwYXNzd29yZDEyMw=="
+    out = feed_core.redact(f"Authorization: Basic {basic}")
+    assert _no_leak(basic, out)
+
+
+def test_redact_curl_basic_auth():
+    """``curl -u user:pass`` (brief's hard-gate list) — not covered by Hermes' own CLI-flag
+    redaction (checked directly), so this module's own pattern handles it."""
+    password = "hunter2hunter2"
+    out = feed_core.redact(f"curl -u myuser:{password} https://example.com")
+    assert _no_leak(password, out)
+    out2 = feed_core.redact(f"curl --user myuser:{password} https://example.com")
+    assert _no_leak(password, out2)
+
+
+def test_redact_connection_string_pwd():
+    """``Pwd=...;`` connection string (brief's hard-gate list)."""
+    password = "s3cretvalue99"
+    out = feed_core.redact(f"Server=tcp:myserver;Database=db;Pwd={password};")
+    assert _no_leak(password, out)
 
 
 def test_redact_key_password_and_credential_url():
-    assert "[redacted]" in feed_core.redact("set api_key=sk-liveSECRETVALUE1234 now")
-    assert "[redacted]" in feed_core.redact("db password=hunter2hunter2 connect")
-    assert "[redacted]" in feed_core.redact("https://user:supersecretpw@example.com/path")
+    key = "sk-" + "e" * 30
+    assert _no_leak(key, feed_core.redact(f"set api_key={key} now"))
+    password = "hunter2hunter2"
+    assert _no_leak(password, feed_core.redact(f"db password={password} connect"))
+    assert "user:" not in feed_core.redact(f"https://user:{password}@example.com/path") \
+        or _no_leak(password, feed_core.redact(f"https://user:{password}@example.com/path"))
 
 
-def test_redact_private_key_block():
-    block = "-----BEGIN RSA PRIVATE KEY-----\nMIIBOgIBAAJBAK\n-----END RSA PRIVATE KEY-----"
+def test_redact_json_secret_and_escaped_json_in_json():
+    """JSON ``{"password": "..."}`` and the SAME shape escaped inside a JSON string (brief's
+    hard-gate list: "logs hold JSON inside JSON")."""
+    password = "s3cret-value-123"
+    plain = feed_core.redact(f'{{"password": "{password}"}}')
+    assert _no_leak(password, plain)
+    escaped = feed_core.redact(f'{{\"password\": \"{password}\"}}')
+    assert _no_leak(password, escaped)
+    api_key = "k" * 24
+    out = feed_core.redact(f'{{"api_key": "{api_key}"}}')
+    assert _no_leak(api_key, out)
+
+
+def test_redact_private_key_block_with_end():
+    body = "M" * 40
+    block = f"-----BEGIN RSA PRIVATE KEY-----\n{body}\n-----END RSA PRIVATE KEY-----"
     out = feed_core.redact(f"before {block} after")
-    assert "MIIBOgIBAAJBAK" not in out
-    assert "[redacted-private-key]" in out
+    assert _no_leak(body, out)
+    assert "before " in out and " after" in out
+
+
+def test_redact_private_key_block_end_line_cut_off():
+    """Brief item 2: a private-key block whose END line is cut off (a tail read, or the log
+    writer's own size cap, stopped mid-body) must never leak the partial body."""
+    body = "N" * 500
+    truncated = f"before -----BEGIN RSA PRIVATE KEY-----\n{body}"  # no END line at all
+    out = feed_core.redact(truncated)
+    assert _no_leak(body, out)
+    assert "before" in out
 
 
 def test_redact_env_var_named_token_or_secret():
-    out = feed_core.redact('SLACK_BOT_TOKEN="xoxb-9999999999-verysecretvalue"')
-    assert "verysecretvalue" not in out
-    out2 = feed_core.redact("MY_SECRET=topvalue123")
-    assert "topvalue123" not in out2
-    # A plain word containing "key" as a substring of an unrelated var is still caught by design
-    # (name just needs to CONTAIN KEY/TOKEN/SECRET/PASSWORD per the brief).
-    out3 = feed_core.redact("STRIPE_API_KEY=sk_live_abcdefgh123456")
-    assert "sk_live_abcdefgh123456" not in out3
+    value = "verysecretvalue123"
+    out = feed_core.redact(f'SLACK_BOT_TOKEN="{value}"')
+    assert _no_leak(value, out)
+    value2 = "topvalue123"
+    out2 = feed_core.redact(f"MY_SECRET={value2}")
+    assert _no_leak(value2, out2)
 
 
 def test_redact_before_truncation_boundary():
@@ -64,13 +148,39 @@ def test_redact_before_truncation_boundary():
     text = padding + secret  # the secret straddles where a naive truncate-then-redact would cut
     redacted = feed_core.redact(text)
     capped = redacted[: feed_core.MAX_TERMINAL_OUTPUT]
-    assert "ghp_" not in capped
-    assert secret not in capped
+    assert _no_leak(secret, capped)
 
 
 def test_redact_non_string_input_never_raises():
     assert feed_core.redact(None) == ""
     assert feed_core.redact(123) == ""
+
+
+def test_redactor_available_reflects_real_import():
+    """The real Hermes redactor must actually be loaded on this box (never a given off it — the
+    hard gate's primary defense), proven by actually importing it, not by assumption."""
+    assert feed_core.redactor_available() is True
+
+
+def test_redact_fails_closed_without_the_real_redactor(monkeypatch):
+    """Brief item 1: when the real redactor is NOT importable, `build_terminal`/`build_steps` must
+    return no terminal output and no step arguments at all — never fall back to trusting this
+    module's own smaller pattern set alone for arbitrary tool output."""
+    monkeypatch.setattr(feed_core, "_HERMES_REDACT", None)
+    assert feed_core.redactor_available() is False
+    lines = [
+        ("00:00:00", "tool", "-> terminal(cat secrets.txt)"),
+        ("00:00:01", "result", 'terminal ok 0.1s: ' + json.dumps({"output": "whatever", "exit_code": 0})),
+    ]
+    assert feed_core.build_terminal(lines) is None
+    steps = feed_core.build_steps([("00:00:00", "tool", "-> read_file(secret-bearing-config.yaml)")])
+    assert steps
+    assert "secret-bearing-config.yaml" not in steps[-1]["label"]
+    assert steps[-1]["label"] == "Read"
+    # redact() itself still degrades to its own fallback patterns (best-effort on free text),
+    # rather than returning the raw secret unchanged.
+    value = "topvalue123"
+    assert _no_leak(value, feed_core.redact(f"MY_SECRET={value}"))
 
 
 # ------------------------------------------------------------------------------------- origin

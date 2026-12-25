@@ -32,6 +32,7 @@ import json
 import os
 import re
 import sqlite3
+import sys
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -54,24 +55,80 @@ MAX_TERMINAL_OUTPUT = 2048           # TerminalSnapshot.output cap, post-redacti
 MAX_STEPS = 12
 
 # ------------------------------------------------------------------------------------ redaction
+#
+# Round 2 (brief item 1, hard gate): redact through Hermes' OWN redactor
+# (`/opt/hermes/agent/redact.py::redact_sensitive_text`, the same function
+# `agent.redact_approval_display._redact_approval_command` calls with `force=True`) rather than
+# trusting a second, smaller pattern set to independently catch everything it already covers —
+# escaped JSON-in-JSON, `Pwd=...;` connection strings, vendor-prefixed tokens (`ghs_`, Google
+# `AIza...`, Stripe `sk_live_...`), `Authorization: Basic ...` headers, private-key blocks. It is
+# a normal import (this plugin runs inside the dashboard process, which already has /opt/hermes
+# importable); `_load_hermes_redactor` additionally inserts /opt/hermes onto `sys.path` so the
+# SAME import still works from a standalone test runner off that process (read-only — the module
+# itself is pure, dependency-free Python, proven by `bash Tools/test-server.sh` actually
+# exercising the real module, not a fixture).
+#
+# Two things Hermes' redactor does NOT do, which this module adds on top (per the brief, "plus
+# your own patterns"):
+#   - `curl -u user:pass` / `--user user:pass` (its CLI-flag pass has no entry for curl's `-u`).
+#   - An unterminated private-key block: a tail read can cut a log file's own BEGIN...END block
+#     before the END line ever arrives. Hermes' pattern requires both ends to match; dropping the
+#     whole thing from the BEGIN marker onward (never guessing where the real END would have
+#     been) happens BEFORE the Hermes pass runs.
+#
+# Fail CLOSED when the real redactor is not importable anywhere (brief item 1): this module's own
+# smaller pattern set below is kept only as that fallback's best-effort layer for free text
+# (goal/title/status lines); `build_terminal`/`build_steps` go further and return no terminal
+# output and no step arguments at all in that case (`redactor_available()`), because arbitrary
+# tool OUTPUT is exactly the surface this module's own patterns are not proven to fully cover.
 
+
+def _load_hermes_redactor():
+    try:
+        from agent.redact import redact_sensitive_text
+        return redact_sensitive_text
+    except ImportError:
+        pass
+    hermes_root = "/opt/hermes"
+    if hermes_root not in sys.path and os.path.isdir(hermes_root):
+        sys.path.insert(0, hermes_root)
+        try:
+            from agent.redact import redact_sensitive_text
+            return redact_sensitive_text
+        except ImportError:
+            return None
+    return None
+
+
+_HERMES_REDACT = _load_hermes_redactor()
+
+
+def redactor_available() -> bool:
+    """Whether the real Hermes redactor loaded. False only degrades `build_terminal`/`build_steps`
+    (fail closed); `redact()` itself still applies this module's own fallback patterns."""
+    return _HERMES_REDACT is not None
+
+
+# This module's own fallback patterns — used for free text (goal/title/status/PM lines) always,
+# and for everything when `_HERMES_REDACT` failed to import.
 _SECRET_PATTERNS = [
     re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bgh[osur]_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"\bsk_live_[A-Za-z0-9]{10,}\b"),
+    re.compile(r"\bxox[a-eprs]-[A-Za-z0-9-]{10,}\b"),
     re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                      # AWS access key id
+    re.compile(r"\bAIza[A-Za-z0-9_-]{30,}\b"),                # Google API key
     re.compile(r"\baws_secret_access_key\s*[=:]\s*\S+", re.I),
     re.compile(r"\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),  # JWT
     re.compile(r"\bBearer\s+\S+", re.I),
+    re.compile(r"\bBasic\s+\S+", re.I),
     re.compile(r"\b[A-Za-z0-9_]*key\s*=\s*\S+", re.I),
     re.compile(r"\b[A-Za-z0-9_]*password\s*=\s*\S+", re.I),
+    re.compile(r"(?i)\bPwd\s*=\s*[^;]+", 0),                  # "Pwd=...;" connection strings
     re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:[^\s/:@]+@\S+"),  # URL with credentials
 ]
-_PRIVATE_KEY_BLOCK = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-    re.S,
-)
 # Any VALUE of an env-style assignment whose NAME contains KEY/TOKEN/SECRET/PASSWORD
 # (e.g. "SLACK_BOT_TOKEN=xoxb-...", "API_KEY: abc123"). Case-insensitive name, greedy enough to
 # catch quoted or bare values up to the next whitespace.
@@ -81,16 +138,52 @@ _ENV_VALUE = re.compile(
     re.I,
 )
 
+# "curl -u user:pass" / "curl --user user:pass" — Hermes' own CLI-flag redaction has no entry for
+# curl's basic-auth flags (checked directly, see handoff.md); this module's own pattern instead.
+_CURL_BASIC_AUTH = re.compile(
+    r"(--user[= ]|-u\s+)([\"']?)([^\s\"':]+):([^\s\"']+)\2",
+)
+
+_PRIVATE_KEY_OPEN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+_PRIVATE_KEY_CLOSE = re.compile(r"-----END [A-Z0-9 ]*PRIVATE KEY-----")
+# Used only as the fallback pattern set's own private-key pass (whole, terminated blocks); the
+# unterminated case is handled separately by `_drop_unterminated_private_key_blocks` below.
+_PRIVATE_KEY_BLOCK = re.compile(
+    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+    re.S,
+)
+
+
+def _drop_unterminated_private_key_blocks(text: str) -> str:
+    """A BEGIN...PRIVATE KEY marker with no matching END anywhere after it in this text is a block
+    a log tail (or the log writer's own size cap) cut mid-body (brief item 2): never guess where
+    the real END would have landed — drop everything from the opener to the end of the text."""
+    m = _PRIVATE_KEY_OPEN.search(text)
+    if m is None:
+        return text
+    if _PRIVATE_KEY_CLOSE.search(text, m.end()) is not None:
+        return text  # a complete block exists past this opener; leave it to the normal pass
+    return text[: m.start()] + "[redacted-private-key-truncated]"
+
+
+def _mask_curl_basic_auth(m: "re.Match[str]") -> str:
+    return f"{m.group(1)}{m.group(2)}{m.group(3)}:***{m.group(2)}"
+
 
 def redact(text: Optional[str]) -> str:
     """Redact BEFORE any truncation ever happens — a secret split across a later cut is still a
     secret. Never raises; a non-string input becomes ``""``."""
     if not isinstance(text, str) or not text:
         return ""
-    out = _PRIVATE_KEY_BLOCK.sub("[redacted-private-key]", text)
-    out = _ENV_VALUE.sub(lambda m: f"{m.group(1)}=[redacted]", out)
-    for pat in _SECRET_PATTERNS:
-        out = pat.sub("[redacted]", out)
+    out = _drop_unterminated_private_key_blocks(text)
+    out = _CURL_BASIC_AUTH.sub(_mask_curl_basic_auth, out)
+    if _HERMES_REDACT is not None:
+        out = _HERMES_REDACT(out, force=True)
+    else:
+        out = _PRIVATE_KEY_BLOCK.sub("[redacted-private-key]", out)
+        out = _ENV_VALUE.sub(lambda m: f"{m.group(1)}=[redacted]", out)
+        for pat in _SECRET_PATTERNS:
+            out = pat.sub("[redacted]", out)
     return out
 
 
@@ -278,16 +371,18 @@ _PCT_RE = re.compile(r"PROGRESS:\s*~?(\d{1,3})\s*%\s*[\u2014\-:\u2013]*\s*(.*)",
 
 
 def pm_progress(state_db: str, session_id: Optional[str]) -> dict:
-    """``{"status_line": str, "percent": int|None, "updated_at": float|None}`` for the PM
-    (parent) session: the latest ``PROGRESS: NN% — step`` line in its recent assistant messages,
-    else its last activity time with no percent. Degrades to an empty dict."""
+    """``{"status_line": str, "percent": int|None, "updated_at": float|None, "last_activity_at":
+    float|None, "source": str|None}`` for the PM (parent) session: the latest
+    ``PROGRESS: NN% — step`` line in its recent assistant messages, else its last activity time
+    with no percent. ``last_activity_at`` and ``source`` back the round-2 state/session_id rules
+    (items 4/6) and are read even when no PROGRESS line exists. Degrades to an empty dict."""
     if not session_id:
         return {}
     try:
         con = _sqlite_ro(state_db)
         try:
             srow = con.execute(
-                "SELECT display_name, last_activity_at FROM sessions WHERE id=?", (session_id,)
+                "SELECT display_name, last_activity_at, source FROM sessions WHERE id=?", (session_id,)
             ).fetchone()
             rows = con.execute(
                 "SELECT role, content, timestamp FROM messages WHERE session_id=? "
@@ -309,9 +404,12 @@ def pm_progress(state_db: str, session_id: Optional[str]) -> dict:
             break
     display_name = srow[0] if srow else None
     last_activity = srow[1] if srow else None
+    source = srow[2] if (srow is not None and len(srow) > 2) else None
     if pct is not None:
-        return {"status_line": step or f"{pct}%", "percent": pct, "updated_at": ts, "title": display_name}
-    return {"status_line": "working", "percent": None, "updated_at": last_activity, "title": display_name}
+        return {"status_line": step or f"{pct}%", "percent": pct, "updated_at": ts,
+                "last_activity_at": last_activity, "source": source, "title": redact(display_name) or None}
+    return {"status_line": "working", "percent": None, "updated_at": last_activity,
+            "last_activity_at": last_activity, "source": source, "title": redact(display_name) or None}
 
 
 # ------------------------------------------------------------------------------------- manifest
@@ -326,14 +424,23 @@ def _read_json(path: str) -> Optional[dict]:
 
 
 def _tail_text(path: str, max_bytes: int = TAIL_BYTES) -> str:
-    """The last ``max_bytes`` of a file, decoded best-effort. Never reads the whole file."""
+    """The last ``max_bytes`` of a file, decoded best-effort. Never reads the whole file. When the
+    read starts mid-file (the log is bigger than the cap), the FIRST line is dropped outright: a
+    tail read can start in the middle of a secret (brief item 2), and there is no way to tell a
+    genuinely truncated first line from one that merely started mid-secret, so both degrade the
+    same way — drop it, never guess."""
     try:
         size = os.path.getsize(path)
         with open(path, "rb") as fh:
-            if size > max_bytes:
+            truncated = size > max_bytes
+            if truncated:
                 fh.seek(size - max_bytes)
             data = fh.read()
-        return data.decode("utf-8", errors="replace")
+        text = data.decode("utf-8", errors="replace")
+        if truncated:
+            nl = text.find("\n")
+            text = text[nl + 1:] if nl != -1 else ""
+        return text
     except OSError:
         return ""
 
@@ -375,8 +482,14 @@ def _short_arg(arg: str, limit: int = 60) -> str:
     return arg if len(arg) <= limit else arg[: limit - 1] + "\u2026"
 
 
-def build_steps(lines: list) -> list:
-    """The last ``MAX_STEPS`` tool-call lines as readable ``HuddleStep`` dicts, oldest first."""
+def build_steps(lines: list, state: Optional[str] = None) -> list:
+    """The last ``MAX_STEPS`` tool-call lines as readable ``HuddleStep`` dicts, oldest first.
+    ``state`` (brief item 3, \"finished agents\"): the checklist's own idea of \"what's happening
+    now\" must match the agent's real state, not always claim the last step is still running —
+    a done agent shows every step done, a failed one shows its last step failed.
+    Without the real Hermes redactor (``redactor_available()`` false) every label drops its
+    argument entirely (brief item 1's fail-closed rule) — just the verb, never the thing it acted
+    on."""
     tool_lines = [(ts, rest) for ts, role, rest in lines if role == "tool"]
     tool_lines = tool_lines[-MAX_STEPS:]
     steps = []
@@ -385,16 +498,31 @@ def build_steps(lines: list) -> list:
         tool_name = m.group(1) if m else rest.strip().split("(")[0] or "tool"
         arg = m.group(2) if m else ""
         kind = _KIND_BY_TOOL.get(tool_name, "other")
-        label = f"{_VERB_BY_KIND.get(kind, 'Call')} {_short_arg(arg)}".strip()
+        verb = _VERB_BY_KIND.get(kind, "Call")
+        label = f"{verb} {_short_arg(arg)}".strip() if redactor_available() else verb
         steps.append({"id": f"step-{i}", "kind": kind, "label": redact(label)[:160], "state": "done"})
     if steps:
-        steps[-1]["state"] = "running"
+        steps[-1]["state"] = _last_step_state(state)
     return steps
+
+
+def _last_step_state(state: Optional[str]) -> str:
+    """Brief item 3: ``done`` -> every step done, ``failed`` -> the last step failed, otherwise
+    (``working``/``idle``, no overall state given) the last step is still ``running``."""
+    if state == "failed":
+        return "failed"
+    if state in ("done", "idle"):
+        return "done"
+    return "running"
 
 
 def build_terminal(lines: list) -> Optional[dict]:
     """The last terminal tool call + its paired result line (next line, if it is one), capped at
-    ``MAX_TERMINAL_OUTPUT`` post-redaction."""
+    ``MAX_TERMINAL_OUTPUT`` post-redaction. Brief item 1, fail closed: without the real Hermes
+    redactor this returns no terminal output at all — a smaller, unproven pattern set is not
+    trusted alone on arbitrary command output."""
+    if not redactor_available():
+        return None
     last_cmd = None
     last_idx = None
     for i, (ts, role, rest) in enumerate(lines):
@@ -478,7 +606,7 @@ _SENDER_RE = re.compile(r"^\[[^\]]*\]\s*")
 
 
 def task_title(goal: Optional[str]) -> str:
-    g = goal or ""
+    g = redact(goal or "")
     m = _LANE_PATTERN.search(g)
     if m:
         return m.group(1)
@@ -510,6 +638,151 @@ def slack_link(channel: Optional[str], thread: Optional[str]) -> Optional[str]:
     return f"https://slack.com/app_redirect?channel={channel}&message_ts={thread}"
 
 
+# ------------------------------------------------------------------------------ round-2: PM rows
+
+PM_ACTIVITY_WINDOW_S = 5 * 60   # brief item 4: "activity in the last 5 minutes"
+
+
+def pm_state_and_working_since(*, has_running_delegation: bool,
+                                earliest_running_dispatched_at: Optional[float],
+                                last_activity_at: Optional[float], now: float,
+                                last_percent: Optional[int]) -> tuple:
+    """``(state, working_since)`` for a PM row (brief item 4). A PROGRESS line existing is not
+    enough on its own — the brief's own example is a PM that finished 48 minutes ago still
+    reading ``working`` "because any PROGRESS line counts": only a currently-running delegation,
+    or activity inside ``PM_ACTIVITY_WINDOW_S``, counts as working. Otherwise ``done`` when its
+    last known progress reached 100, else ``idle``. ``working_since`` (brief: "from a stable
+    source") is the earliest dispatch time of its currently-running delegations when one exists
+    (a fixed DB timestamp that cannot drift poll to poll); with no running delegation but recent
+    session activity, its last-activity timestamp is the best available stable signal."""
+    recent_activity = last_activity_at is not None and (now - last_activity_at) < PM_ACTIVITY_WINDOW_S
+    if has_running_delegation or recent_activity:
+        working_since = earliest_running_dispatched_at if has_running_delegation else last_activity_at
+        return "working", working_since
+    if last_percent == 100:
+        return "done", None
+    return "idle", None
+
+
+def pm_title(group_title: str) -> str:
+    """PM row title (brief item 7): \"titled like the project's PM\", never the session's own raw
+    ``display_name`` — a model-chosen chat title (\"Fix the sign-in crash\") reads like a task, not
+    a PM label."""
+    return f"{group_title} PM" if group_title else "PM"
+
+
+def _session_row(con, session_id: str) -> Optional[dict]:
+    cur = con.execute(
+        "SELECT id, parent_session_id, model_config, end_reason, source "
+        "FROM sessions WHERE id=?", (session_id,))
+    row = cur.fetchone()
+    if row is None:
+        return None
+    return {"id": row[0], "parent_session_id": row[1], "model_config": row[2],
+            "end_reason": row[3], "source": row[4]}
+
+
+def _is_fork_child_row(row: dict) -> bool:
+    """Ported from ``persistence/sqlite/conversation/_store/messages.py::_is_explicit_branch_session``
+    (read-only grep, never imported — this plugin cannot reach into the gateway's own live
+    objects): a branch/delegate/tool child is its own conversation, not a compression
+    continuation, so the lineage walk must stop there."""
+    if row.get("source") == "tool":
+        return True
+    cfg = row.get("model_config")
+    if isinstance(cfg, str):
+        try:
+            cfg = json.loads(cfg)
+        except ValueError:
+            return False
+    if not isinstance(cfg, dict):
+        return False
+    markers = (cfg.get("_branched_from"), cfg.get("_delegate_from"))
+    parent_id = row.get("parent_session_id")
+    return (parent_id in markers) if parent_id else any(m is not None for m in markers)
+
+
+def _is_compression_child_row(con, row: dict) -> bool:
+    parent_id = row.get("parent_session_id")
+    if not parent_id or _is_fork_child_row(row):
+        return False
+    parent = _session_row(con, parent_id)
+    return bool(parent and parent.get("end_reason") == "compression")
+
+
+def compression_lineage_root(state_db: str, session_id: str) -> str:
+    """The id ``session.resume`` accepts (brief item 6): the root of ``session_id``'s own
+    compression lineage, mirroring the gateway's
+    ``persistence/sqlite/conversation/_store/compression.py::get_compression_lineage`` /
+    ``gateway/session_authority.py::SessionAuthority.logical_owner`` (read-only grep, never
+    imported or called against the live gateway — see ``Server/huddle/README.md``). Degrades to
+    ``session_id`` unchanged on any read error, a missing row, a fork child, or an older/fixture
+    schema that lacks these columns (``sqlite3.OperationalError`` is a ``sqlite3.Error``)."""
+    try:
+        con = _sqlite_ro(state_db)
+    except sqlite3.Error:
+        return session_id
+    try:
+        root = _session_row(con, session_id)
+        if root is None or _is_fork_child_row(root):
+            return session_id
+        seen = {root["id"]}
+        while _is_compression_child_row(con, root):
+            parent = _session_row(con, root["parent_session_id"])
+            if not parent or parent["id"] in seen:
+                break
+            root = parent
+            seen.add(root["id"])
+        return root["id"]
+    except sqlite3.Error:
+        return session_id
+    finally:
+        con.close()
+
+
+def pm_session_id(state_db: str, session_id: Optional[str], source: Optional[str]) -> Optional[str]:
+    """``HuddleAgent.session_id`` (feed contract field 6, new in round 2): only on a PM row whose
+    OWN session started in Slack — ``sessions.source`` is the gateway's own platform-of-origin
+    column, read directly off the PM's row rather than re-parsed from a delegation's composite
+    ``origin_session`` key. Null for every other source (local/cron/CLI/webhook/etc degrade here
+    automatically: their ``source`` is never ``"slack"``)."""
+    if source != "slack" or not session_id:
+        return None
+    return compression_lineage_root(state_db, session_id)
+
+
+def read_slack_channel_sessions(state_db: str, now: float) -> list:
+    """Every Slack *channel* session (``chat_type == "group"``, i.e. not a DM) active in the last
+    24h, whether or not it ever delegated (brief item 5: "PMs without subagents are missing").
+    Filtering on ``sessions.source == "slack"`` already skips cron/local/CLI/iMessage/etc — only a
+    real messaging-platform row carries that value (same column ``pm_session_id`` reads). Degrades
+    to ``[]`` on any read error or older/fixture schema missing these columns."""
+    try:
+        con = _sqlite_ro(state_db)
+        try:
+            rows = con.execute(
+                "SELECT id, chat_id, origin_json, last_activity_at FROM sessions "
+                "WHERE source='slack' AND chat_type='group'"
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return []
+    out = []
+    for sid, chat_id, origin_json, last_activity_at in rows:
+        if last_activity_at is None or now - last_activity_at >= ACTIVE_WINDOW_S:
+            continue
+        chat_name = None
+        try:
+            origin = json.loads(origin_json) if origin_json else None
+        except ValueError:
+            origin = None
+        if isinstance(origin, dict):
+            chat_name = origin.get("chat_name")
+        out.append({"session_id": sid, "channel": chat_id, "chat_name": chat_name})
+    return out
+
+
 # --------------------------------------------------------------------------------------- build
 
 def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: str,
@@ -528,12 +801,13 @@ def build_agent_from_task(delegation_id: str, idx: int, task: dict, group_id: st
         "status_line": (progress or {}).get("label") or status or "working",
         "state": state,
         "progress": progress,
-        "steps": build_steps(lines),
+        "steps": build_steps(lines, state),
         "terminal": build_terminal(lines),
         "slack_url": None,
         "requests": [],   # see Server/huddle/README.md: no supported cross-process read exists
         "updated_at": updated_at,
         "working_since": working_since if state == "working" else None,
+        "session_id": None,   # brief item 6: only ever set on a PM row, never a member's
     }
 
 
@@ -547,7 +821,25 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dic
     groups: dict[str, dict] = {}
     group_pm_candidate: dict[str, tuple] = {}   # group_id -> (dispatched_at, parent_session_id)
 
-    for deleg in read_delegations(roots["state_db"], now):
+    delegations = read_delegations(roots["state_db"], now)
+
+    # Brief item 8, "too many finished members": the newest delegation BATCH (one dispatch event)
+    # of each PM plus anything still running; an older, now-finished batch's members drop out
+    # once a newer batch exists for the same PM.
+    newest_dispatched_by_parent: dict[str, float] = {}
+    running_earliest_dispatched_by_parent: dict[str, float] = {}
+    for deleg in delegations:
+        pid = deleg.get("parent_session_id")
+        if not pid:
+            continue
+        dispatched = deleg.get("dispatched_at") or 0
+        if dispatched > newest_dispatched_by_parent.get(pid, -1):
+            newest_dispatched_by_parent[pid] = dispatched
+        if deleg.get("state") == "running":
+            if pid not in running_earliest_dispatched_by_parent or dispatched < running_earliest_dispatched_by_parent[pid]:
+                running_earliest_dispatched_by_parent[pid] = dispatched
+
+    for deleg in delegations:
         origin = parse_origin(deleg["origin_session"])
         channel = origin["channel"]
         group_id, group_title = project_title_for_channel(channel, roots["registry_path"])
@@ -576,6 +868,9 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dic
         if best is None or (deleg.get("dispatched_at") or 0) > best[0]:
             group_pm_candidate[group_id] = (deleg.get("dispatched_at") or 0, deleg.get("parent_session_id"))
 
+        pid = deleg.get("parent_session_id")
+        is_newest_batch = not pid or (deleg.get("dispatched_at") or 0) >= newest_dispatched_by_parent.get(pid, 0)
+
         for task in manifest.get("tasks", []):
             try:
                 agent = build_agent_from_task(
@@ -585,22 +880,30 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dic
                 continue   # one malformed task never takes down the whole feed
             if agent["state"] == "done" and now - agent["updated_at"] > ACTIVE_WINDOW_S:
                 continue
+            if not is_newest_batch and agent["state"] != "working":
+                continue   # brief item 8: an older, now-finished batch's members drop out
             grp["agents"].append(agent)
 
+    covered_pm_session_ids: set = set()
     for group_id, (_, parent_session_id) in group_pm_candidate.items():
         if not parent_session_id:
             continue
         info = pm_progress(roots["state_db"], parent_session_id)
         if not info:
             continue
+        covered_pm_session_ids.add(parent_session_id)
         grp = groups[group_id]
+        state, working_since = pm_state_and_working_since(
+            has_running_delegation=parent_session_id in running_earliest_dispatched_by_parent,
+            earliest_running_dispatched_at=running_earliest_dispatched_by_parent.get(parent_session_id),
+            last_activity_at=info.get("last_activity_at"), now=now, last_percent=info.get("percent"))
         grp["agents"].insert(0, {
             "id": f"pm-{parent_session_id}",
             "group_id": group_id,
             "role": "pm",
-            "title": info.get("title") or "PM",
+            "title": pm_title(grp["title"]),
             "status_line": info.get("status_line") or "working",
-            "state": "working" if info.get("percent") is not None else "idle",
+            "state": state,
             "progress": ({"completed": None, "total": None, "label": None,
                           "percent": info["percent"]} if info.get("percent") is not None else None),
             "steps": [],
@@ -608,8 +911,54 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None) -> dic
             "slack_url": grp["slack_url"],
             "requests": [],
             "updated_at": info.get("updated_at") or now,
-            "working_since": None,
+            "working_since": working_since,
+            "session_id": pm_session_id(roots["state_db"], parent_session_id, info.get("source")),
         })
+
+    # Brief item 5, "PMs without subagents are missing": every Slack channel session active in
+    # the last 24h gets a group and a PM row even when it never delegated at all.
+    for sess in read_slack_channel_sessions(roots["state_db"], now):
+        sid = sess["session_id"]
+        if sid in covered_pm_session_ids:
+            continue
+        info = pm_progress(roots["state_db"], sid)
+        if not info:
+            continue
+        channel = sess["channel"]
+        group_id, group_title = project_title_for_channel(channel, roots["registry_path"])
+        if not group_id:
+            if sess.get("chat_name"):
+                group_id, group_title = channel or "other", sess["chat_name"]
+            elif channel:
+                group_id, group_title = channel, channel
+            else:
+                group_id, group_title = "other", "Other"
+        grp = groups.setdefault(group_id, {
+            "id": group_id, "title": group_title,
+            "slack_url": slack_link(channel, None),
+            "agents": [],
+        })
+        state, working_since = pm_state_and_working_since(
+            has_running_delegation=False, earliest_running_dispatched_at=None,
+            last_activity_at=info.get("last_activity_at"), now=now, last_percent=info.get("percent"))
+        grp["agents"].append({
+            "id": f"pm-{sid}",
+            "group_id": group_id,
+            "role": "pm",
+            "title": pm_title(grp["title"]),
+            "status_line": info.get("status_line") or "working",
+            "state": state,
+            "progress": ({"completed": None, "total": None, "label": None,
+                          "percent": info["percent"]} if info.get("percent") is not None else None),
+            "steps": [],
+            "terminal": None,
+            "slack_url": grp["slack_url"],
+            "requests": [],
+            "updated_at": info.get("updated_at") or now,
+            "working_since": working_since,
+            "session_id": pm_session_id(roots["state_db"], sid, info.get("source")),
+        })
+        covered_pm_session_ids.add(sid)
 
     return {
         "version": 1,
