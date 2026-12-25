@@ -82,6 +82,17 @@
 - Next steps: `harness verify server`, CI on the final SHA, `done` on the board.
 - Blockers: none.
 
+## 2026-12-25 22:20 — server lane round 4, Mac CI found 8 new tests assumed Hermes everywhere
+- What changed: Mac CI (run 51846942030) failed 8 of the new round-4 tests because the Mac
+  runner has no `/opt/hermes` — the EXACT mistake made (and fixed) earlier in round 3, repeated
+  for the brand-new tests this round added. Added `force_redactor` to all 8 (the positive
+  controls for command/step/read/web, the cut-result-JSON test, 2 step-label tests, 1 new-fixture
+  output test). Verified BOTH with Hermes importable and with it import-blocked (local Mac-CI
+  simulation) before pushing this time, not just assumed.
+- Current state: `bash Tools/test-server.sh` 132/132 green both ways.
+- Next steps: re-dispatch Mac CI on the new SHA and wait for green, then `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 21:05 — server lane round 3 items 3-7: fail-closed, working_since, titles, order
 - What changed:
   - **Item 3**: `_reduced_free_text(state, percent)` — without the real Hermes redactor, a task's

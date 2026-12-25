@@ -471,7 +471,7 @@ def test_build_steps_keeps_only_the_verb_when_argument_flagged():
 # still shows real, harmless content — otherwise hiding everything unconditionally would also
 # score "0 leaks" and the assertion would be meaningless.
 
-def test_build_terminal_shows_a_harmless_command_and_output_control():
+def test_build_terminal_shows_a_harmless_command_and_output_control(force_redactor):
     """The positive control the brief's own Done line also runs via attack2.py's six \"good\"
     commands — proven here too, against a REAL ``-> terminal(...)`` log line, not a bare string."""
     lines = _agent_lines_for_command("git status --short") + [
@@ -480,17 +480,17 @@ def test_build_terminal_shows_a_harmless_command_and_output_control():
     assert term == {"command": "git status --short", "output": "clean tree"}
 
 
-def test_build_steps_shows_a_harmless_terminal_step_control():
+def test_build_steps_shows_a_harmless_terminal_step_control(force_redactor):
     steps = feed_core.build_steps(_agent_lines_for_command("git status --short"))
     assert steps[-1]["label"] == "Run git status --short"
 
 
-def test_build_steps_shows_a_harmless_read_step_basename_control():
+def test_build_steps_shows_a_harmless_read_step_basename_control(force_redactor):
     steps = feed_core.build_steps([("00:00:00", "tool", "-> read_file(src/HuddleStore.swift)")])
     assert steps[-1]["label"] == "Read HuddleStore.swift"
 
 
-def test_build_steps_shows_a_harmless_web_step_host_control():
+def test_build_steps_shows_a_harmless_web_step_host_control(force_redactor):
     steps = feed_core.build_steps([("00:00:00", "tool", "-> web_extract(https://example.com/a?x=1)")])
     assert steps[-1]["label"] == "Web example.com"
 
@@ -560,7 +560,7 @@ def test_output_is_allowed_excludes_node_python_and_cd():
     assert not feed_core.output_is_allowed("python3 Tools/x.py")
 
 
-def test_build_terminal_cut_result_json_never_shows_output():
+def test_build_terminal_cut_result_json_never_shows_output(force_redactor):
     """Brief items 1/2: \"when the log writer cut the command, treat it as not parsed\" — proven
     here for a cut RESULT line (same principle): a harmless command, truncated result JSON."""
     whole = json.dumps({"output": "clean tree plus extra tail text", "exit_code": 0})
@@ -571,7 +571,7 @@ def test_build_terminal_cut_result_json_never_shows_output():
 
 # -------------------------------------------------------------------------- round 4 item 3: steps
 
-def test_step_label_search_never_shows_the_pattern_only_a_trailing_file():
+def test_step_label_search_never_shows_the_pattern_only_a_trailing_file(force_redactor):
     steps = feed_core.build_steps(
         [("00:00:00", "tool", "-> search_files(" + _r(10, "secretpattern") + ", src/App.swift)")])
     label = steps[-1]["label"]
@@ -585,7 +585,7 @@ def test_step_label_search_with_no_trailing_file_shows_only_verb():
     assert steps[-1]["label"] == "Search"
 
 
-def test_step_label_edit_shows_basename_only_not_full_path():
+def test_step_label_edit_shows_basename_only_not_full_path(force_redactor):
     steps = feed_core.build_steps(
         [("00:00:00", "tool", "-> patch(/opt/data/projects/secretproj/src/Widget.swift)")])
     assert steps[-1]["label"] == "Edit Widget.swift"
@@ -598,7 +598,7 @@ def test_step_label_agent_kind_never_shows_an_argument():
     assert steps[-1]["label"] == "Delegate"
 
 
-def test_step_label_terminal_kind_uses_the_command_allowlist():
+def test_step_label_terminal_kind_uses_the_command_allowlist(force_redactor):
     steps = feed_core.build_steps(_agent_lines_for_command("cat " + _r(10, "catsecret")))
     assert steps[-1]["label"] in ("Run", "Run cat [details hidden]")
     assert not _leaks_any_window(_r(10, "catsecret"), steps[-1]["label"])
@@ -657,14 +657,14 @@ def _item4_new_tool_fixtures():
     return f
 
 
-def test_build_terminal_new_fixtures_not_leaked_as_command():
+def test_build_terminal_new_fixtures_not_leaked_as_command(force_redactor):
     for name, (raw, secret) in _item4_new_tool_fixtures().items():
         term = feed_core.build_terminal(_agent_lines_for_command(raw))
         result = term["command"] if term else ""
         assert not _leaks_any_window(secret, result), f"leaked as command: {name}"
 
 
-def test_build_terminal_new_fixtures_not_leaked_as_output_of_an_unsafe_command():
+def test_build_terminal_new_fixtures_not_leaked_as_output_of_an_unsafe_command(force_redactor):
     for name, (raw, secret) in _item4_new_tool_fixtures().items():
         lines = [("00:00:00", "tool", "-> terminal(cat f)"),
                  ("00:00:01", "result", json.dumps({"output": raw, "exit_code": 0}))]
@@ -674,7 +674,7 @@ def test_build_terminal_new_fixtures_not_leaked_as_output_of_an_unsafe_command()
         assert result == feed_core.OUTPUT_HIDDEN   # "cat" is never an allowed-output command
 
 
-def test_build_steps_new_fixtures_not_leaked_as_argument():
+def test_build_steps_new_fixtures_not_leaked_as_argument(force_redactor):
     for name, (raw, secret) in _item4_new_tool_fixtures().items():
         if ")" in raw:
             continue   # not a valid bare argument for a tool-call line
