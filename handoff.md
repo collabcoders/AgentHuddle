@@ -11,6 +11,14 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 step 5: answer-path.md round-4 review section
+- What changed: `docs/design/answer-path.md` — new "Round-4 review (r4-prompts.md): six remaining
+  PromptWatcher bugs" section, one paragraph per item (1-6), each stating the bug and the fix in
+  the same terms as the code comments.
+- Current state: `bash Tools/test.sh` 206/206 (doc-only change).
+- Next steps: `harness verify prompts`, then Mac CI — the first real compile of the round-4 fixes.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 4 step 4: tests for items 4, 5, 6
 - What changed: `Agent HuddleTests/PromptTests.swift` — item 4:
   `testExpirySweepKeepsRunningWhileDisconnected` (`minReconnectDelaySeconds: 9_999` so no reconnect

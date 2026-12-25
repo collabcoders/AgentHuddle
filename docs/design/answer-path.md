@@ -437,6 +437,58 @@ deadline (`expireOverdue(now:)`, swept every 5s in production; left internal, no
 no `deadline_at` (the common case — `_stamps` only stamps one for a prompt with a viewer timeout)
 is never touched by this sweep.
 
+### Round-4 review (`r4-prompts.md`): six remaining `PromptWatcher` bugs
+
+The round-3 review accepted `AnswerSocket` and items 1-13 above; everything left was inside
+`PromptWatcher` itself:
+
+- **Item 1 (every drop handled twice)**: `generation` was documented as raised on every
+  reconnect, but only `stop()` ever did it. `handleDisconnect` cancelled the ping task, but a
+  `try? await Task.sleep` silently swallows `CancellationError` — the task woke up anyway, its OWN
+  generation check still passed (nothing had bumped it), it pinged the now-dead connection, that
+  failed too, and `handleDisconnect` ran a SECOND time for the exact same drop: the backoff doubled
+  twice and a second, uncancelled reconnect timer replaced the first. Fixed: `generation += 1` is
+  now the very FIRST thing `handleDisconnect` does, before anything else is cancelled or
+  scheduled — every other in-flight task's generation check (ping loop, reconnect timer, resume
+  timeout) now correctly recognises it no longer speaks for the current connection. Every
+  `try? await Task.sleep` site also re-checks `Task.isCancelled` on waking (not just the generation
+  number), and `scheduleReconnect` cancels any existing `reconnectTask` before creating a new one.
+- **Item 2 (a failed send is not a refusal)**: a SEND failure for `session.resume` (the frame never
+  reached the server — the socket itself is broken) used to call the same function as an actual
+  refusal reply, dropping the session's prompts and blocking a retry for 30s even on a brand-new,
+  healthy connection. Fixed: a send failure now calls `handleDisconnect(error:)` (treated exactly
+  like any other dropped connection); `markAttachFailed` split into `markAttachRefused` (a real
+  error reply — drops the prompts, round-3 item 7) and `markAttachTimedOut` (no reply at all —
+  keeps them, only sets the retry pause).
+- **Item 3 (false problem line)**: `watch` called `recomputeProblem()` BEFORE its own attach-attempt
+  loop, and the stranded-count formula ("watched minus attached minus pending") counted a
+  brand-new id as stranded for the brief instant between being added to `watchedSessionIds` and
+  getting its OWN `attemptResumeIfEligible` call — flashing "Can't read requests for 1 agent" for
+  every new agent. Fixed: the formula now reads `watchedSessionIds.intersection(unattachedNotBefore
+  .keys)` — only ids with an ACTUAL recorded failure (set exclusively by `markAttachRefused`/
+  `markAttachTimedOut`) — and `recomputeProblem()` is called after the attach-attempt loop, not
+  before.
+- **Item 4 (expiry stops while offline)**: the deadline sweep (`expireOverdue`) was started in
+  `connect()` and cancelled in `handleDisconnect`, so a request that crossed its `deadline_at`
+  during a long drop kept its Allow button until the NEXT successful reconnect. Fixed:
+  `startExpirySweepLoopIfNeeded` now starts once from the first `watch()` call and is cancelled
+  only by `stop()` — entirely independent of the connection; `connect()`'s success path also calls
+  `expireOverdue(now:)` once immediately, so a prompt that already expired while offline (and is
+  kept, round-3 item 7) disappears the moment the socket is back, not up to
+  `expirySweepIntervalSeconds` later.
+- **Item 5 (subscription left behind)**: if an id left the watched set while its OWN
+  `session.resume` was still in flight, the eventual reply was silently discarded — the gateway
+  kept thinking this connection was subscribed to it. Fixed: `handleResumeReply`'s success path
+  now checks whether the id is still watched; if not, it sends the plain `session.detach` for the
+  subscription that reply just granted (`AnswerFrames.sessionDetach`, still never an `end_reason`)
+  instead of dropping it on the floor.
+- **Item 6 (`sendPing` double-invoke)**: `URLSessionWebSocketTask.sendPing`'s completion handler can
+  fire MORE than once when the socket dies mid-ping (an Apple API quirk) — a second `resume` of a
+  `CheckedContinuation` is a fatal error. Fixed: `firstCallOnlyContinuation<T>` wraps any
+  completion-handler API with a lock-guarded "only the first call counts" gate;
+  `URLSessionPromptConnection.ping()` goes through it instead of a bare
+  `withCheckedThrowingContinuation`.
+
 ### Who builds what (prompts lane)
 
 - `Core/Answer/PromptRules.swift` (tested, `PromptTests.swift`): pure prompt-dict ->
