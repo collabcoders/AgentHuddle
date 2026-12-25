@@ -1,4 +1,6 @@
 import Foundation
+import SwiftUI
+import Combine
 
 /// Navigation within the panel (D4: list -> group team -> agent detail), plus Settings.
 enum HuddleRoute: Equatable {
@@ -8,44 +10,142 @@ enum HuddleRoute: Equatable {
     case settings
 }
 
-/// The app's single source of truth. PM-owned: lanes read it and call its methods, never edit
-/// it — if a lane needs something this file doesn't expose, that is a scaffold defect to report,
-/// not a lane edit (xcode-project-from-linux skill, "parallel lanes on one Xcode repo").
+/// The app's single source of truth (PM-owned — lanes read/call it, never edit it; if a lane
+/// needs something new here, that's a scaffold defect to report, not a lane edit). Round 2
+/// (item B) rewires the feed loop, new-request/finished diffing, visible answer state, cross-off
+/// persistence, back navigation, request queueing, free text, list/team-level keys, stable
+/// per-agent colours, and an injected jump opener — all delegating to the pure `Core/Store/*`
+/// helpers so the decisions are unit-tested without AppKit/SwiftUI.
 @MainActor
 final class HuddleStore: ObservableObject {
     @Published var feed: HuddleFeed
     @Published var linkState: LinkState
     @Published var route: HuddleRoute = .list
-    @Published var dismissedIds: Set<String> = []
-    /// requestId -> questionId -> picked option labels / free text.
-    @Published var picks: [String: [String: [String]]] = [:]
-    @Published var denyNotes: [String: String] = [:]
-    @Published var soundOn = true
-    @Published var compact = false
+    @Published var soundOn: Bool { didSet { settings.soundOn = soundOn } }
+    @Published var compact: Bool { didSet { settings.compact = compact } }
+    /// id (group or agent) -> epoch seconds crossed off (B.4).
+    @Published var dismissedAt: [String: Double] { didSet { settings.dismissed = dismissedAt } }
+    /// requestId -> picked choices (a subset of that request's own `choices`).
+    @Published var picks: [String: Set<String>] = [:]
+    /// requestId -> free text typed into "Other answer…" (B.7).
+    @Published var otherAnswers: [String: String] = [:]
+    /// requestId -> visible answer-in-flight state (B.3): `sending`/`sent`/`alreadyAnswered`/`failed`.
+    @Published var answerOutcomes: [String: AnswerOutcome] = [:]
+    @Published private var focusedRequestIds: [String: String] = [:]
+    private var colorIndex: [String: Int] = [:]
 
     /// Set by the app delegate; calling it closes the popover (shell lane owns the real panel).
     var closePopover: () -> Void = {}
-    /// Set by the app delegate; called whenever a request starts needing attention.
+    /// Called once per request this store has never seen before (B.2).
     var onNewRequest: (HuddleRequest) -> Void = { _ in }
+    /// Called once per agent that went `.working` -> `.done`/`.failed` (B.2).
+    var onFinished: (HuddleAgent) -> Void = { _ in }
+    /// Set by the app delegate from its `SessionController` (item C's seam); `UI/Settings`
+    /// calls these, never `Core/Auth`/`App/Auth` directly.
+    var signInAction: () async -> Void = {}
+    var signOutAction: () -> Void = {}
 
+    private let settings: AppSettings
+    private let feedSource: FeedSource?
     private let responder: RequestResponder?
+    private let jumpOpener: (URL) -> Void
     private let now: () -> Double
+    private var panelOpen = false
+    private var timer: Timer?
+    private var pollTask: Task<Void, Never>?
 
-    init(responder: RequestResponder? = nil, now: @escaping () -> Double = { Date().timeIntervalSince1970 }) {
+    init(
+        settings: AppSettings = AppSettings(),
+        feedSource: FeedSource? = nil,
+        responder: RequestResponder? = nil,
+        jumpOpener: @escaping (URL) -> Void = { _ in },
+        now: @escaping () -> Double = { Date().timeIntervalSince1970 }
+    ) {
+        self.settings = settings
+        self.feedSource = feedSource
         self.responder = responder
+        self.jumpOpener = jumpOpener
         self.now = now
+        self.soundOn = settings.soundOn
+        self.compact = settings.compact
+        self.dismissedAt = settings.dismissed
         if let variant = DemoTeam.envVariant {
             feed = DemoTeam.feed(now: now(), variant: variant == "1" ? nil : variant)
             linkState = .demo
+        } else if settings.demoMode {
+            // Item A: a normal launch (no HUDDLE_DEMO, no saved dashboard URL yet) shows the
+            // demo team rather than an empty signed-out panel.
+            feed = DemoTeam.feed(now: now(), variant: nil)
+            linkState = .demo
         } else {
             feed = HuddleFeed(version: 1, generatedAt: now(), groups: [])
-            linkState = .signedOut
+            linkState = feedSource != nil ? .connecting : .signedOut
+        }
+        assignColors()
+    }
+
+    // MARK: - Feed loop (B.1, B.2)
+
+    func start() {
+        guard timer == nil, feedSource != nil else { return }
+        scheduleNextPoll()
+        poll()
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+        pollTask?.cancel()
+    }
+
+    func setPanelOpen(_ open: Bool) {
+        panelOpen = open
+        guard feedSource != nil else { return }
+        scheduleNextPoll()
+    }
+
+    func refreshNow() {
+        poll()
+    }
+
+    private func scheduleNextPoll() {
+        timer?.invalidate()
+        let interval = PollingRules.intervalSeconds(panelOpen: panelOpen)
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.poll() }
+        }
+    }
+
+    private func poll() {
+        guard let feedSource else { return }
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let newFeed = try await feedSource.fetch()
+                if Task.isCancelled { return }
+                await MainActor.run { self.applyNewFeed(newFeed) }
+            } catch {
+                if Task.isCancelled { return }
+                await MainActor.run { self.linkState = .failed(message: String(describing: error)) }
+            }
+        }
+    }
+
+    private func applyNewFeed(_ newFeed: HuddleFeed) {
+        let diff = FeedDiff.diff(old: feed, new: newFeed)
+        feed = newFeed
+        linkState = .live
+        assignColors()
+        for request in diff.newRequests { onNewRequest(request) }
+        for agentId in diff.finishedAgentIds {
+            if let agent = agent(agentId) { onFinished(agent) }
         }
     }
 
     // MARK: - Derived state
 
-    var visibleGroups: [HuddleGroup] { GroupingRules.orderedGroups(feed, dismissedIds: dismissedIds) }
+    var visibleGroups: [HuddleGroup] { GroupingRules.orderedGroups(feed, dismissedAt: dismissedAt) }
     var recentGroups: [HuddleGroup] { GroupingRules.recentGroups(visibleGroups, now: now()) }
     var doneEarlierGroups: [HuddleGroup] { GroupingRules.doneEarlierGroups(visibleGroups, now: now()) }
     var needsAttention: Bool { AttentionRules.needsAttention(feed) }
@@ -53,65 +153,201 @@ final class HuddleStore: ObservableObject {
     func group(_ id: String) -> HuddleGroup? { feed.groups.first { $0.id == id } }
     func agent(_ id: String) -> HuddleAgent? { feed.groups.flatMap(\.agents).first { $0.id == id } }
 
-    func teammates(of agent: HuddleAgent?) -> [HuddleAgent] {
-        guard let agent, let group = group(agent.groupId) else { return [] }
-        return group.agents
+    /// Read-only access to the injected clock, for row-age display (G: "rows show their age once
+    /// the feed is older than 30s", `LinkLineText.rowAge`).
+    var currentTime: Double { now() }
+
+    /// Bound by `UI/Settings/SettingsScreen.swift`; persisted via `AppSettings`.
+    var dashboardURL: String {
+        get { settings.dashboardURL }
+        set { settings.dashboardURL = newValue }
     }
 
-    // MARK: - Navigation
+    /// Visible members of `agent`'s own group (B.4: the team screen hides crossed-off members).
+    func teammates(of agent: HuddleAgent?) -> [HuddleAgent] {
+        guard let agent, let group = group(agent.groupId) else { return [] }
+        return GroupingRules.visibleAgents(group, dismissedAt: dismissedAt)
+    }
+
+    func visibleAgents(in group: HuddleGroup) -> [HuddleAgent] {
+        GroupingRules.visibleAgents(group, dismissedAt: dismissedAt)
+    }
+
+    // MARK: - Navigation (B.5)
 
     func openGroup(_ group: HuddleGroup) { route = .team(groupId: group.id) }
     func openAgent(_ agent: HuddleAgent) { route = .agent(agentId: agent.id) }
     func openSettings() { route = .settings }
-    func back() { route = .list }
 
-    // MARK: - Row actions (D7)
+    /// From an agent: to its team, unless that group has only one member (then straight to the
+    /// list — there is no team screen worth showing).
+    func back() {
+        guard case .agent(let agentId) = route, let agent = agent(agentId), let group = group(agent.groupId) else {
+            route = .list
+            return
+        }
+        route = NavigationRules.backFromAgentGoesToList(groupMemberCount: group.agents.count) ? .list : .team(groupId: group.id)
+    }
 
-    func dismiss(_ agent: HuddleAgent) { dismissedIds.insert(agent.id) }
+    // MARK: - Cross off (B.4)
 
-    /// Jump to the agent's Slack thread. No-op stub: the feed/shell lanes wire the real
-    /// `NSWorkspace.open(agent's slackUrl / its group's slackUrl)`.
-    func jump(to agent: HuddleAgent) {}
+    func dismiss(_ group: HuddleGroup) {
+        dismissedAt[group.id] = now()
+    }
 
-    // MARK: - Requests (D6)
+    func dismiss(_ agent: HuddleAgent) {
+        dismissedAt[agent.id] = now()
+        if case .agent(let agentId) = route, agentId == agent.id { back() }
+    }
+
+    // MARK: - Colours (B.9)
+
+    /// Stable per-agent colour across list/team/detail; a group row uses its PM's colour
+    /// (`GroupRow` passes the PM's id).
+    func robotColor(for id: String) -> Color {
+        let index = colorIndex[id] ?? (Color.robotIndex(for: id) % Color.robotPalette.count)
+        return Color.robotPalette[index]
+    }
+
+    private func assignColors() {
+        let visibleIds = GroupingRules.recentGroups(GroupingRules.orderedGroups(feed, dismissedAt: dismissedAt), now: now())
+            .flatMap(\.agents).map(\.id)
+        colorIndex = ColorAssignment.assign(
+            visibleIds: visibleIds, existing: colorIndex, hash: { Color.robotIndex(for: $0) }, paletteSize: Color.robotPalette.count
+        )
+    }
+
+    // MARK: - Requests: queue (B.6), free text (B.7), answers (B.3)
+
+    func focusedRequest(for agent: HuddleAgent) -> HuddleRequest? {
+        QueueRules.focusedRequest(for: agent, focusedId: focusedRequestIds[agent.id])
+    }
+
+    func queuePosition(of request: HuddleRequest, in agent: HuddleAgent) -> (index: Int, count: Int) {
+        QueueRules.position(of: request, in: agent)
+    }
+
+    func moveInQueue(_ agent: HuddleAgent, by delta: Int) {
+        guard let current = focusedRequest(for: agent) else { return }
+        focusedRequestIds[agent.id] = QueueRules.moveInQueue(current: current, agent: agent, by: delta)
+    }
+
+    func picks(for request: HuddleRequest) -> Set<String> { picks[request.id] ?? [] }
+    func otherAnswer(for request: HuddleRequest) -> String { otherAnswers[request.id] ?? "" }
+    func setOtherAnswer(_ text: String, for request: HuddleRequest) { otherAnswers[request.id] = text }
+
+    func toggleChoice(_ request: HuddleRequest, _ choice: String) {
+        picks[request.id] = RequestRules.togglePick(picks[request.id] ?? [], multiSelect: request.multiSelect, choice: choice)
+    }
 
     func canSend(_ request: HuddleRequest) -> Bool {
-        RequestRules.canSend(request, picks: picks[request.id] ?? [:])
+        RequestRules.canSend(request, picks: picks[request.id] ?? [], otherAnswer: otherAnswers[request.id] ?? "")
     }
 
-    func toggleOption(_ request: HuddleRequest, _ question: HuddleQuestion, _ label: String) {
-        picks[request.id] = RequestRules.togglePick(picks[request.id] ?? [:], question: question, optionLabel: label)
+    func answerOutcome(for request: HuddleRequest) -> AnswerOutcome? { answerOutcomes[request.id] }
+
+    func allow(_ request: HuddleRequest) { respond(request, answer: .choice("once")) }
+    func deny(_ request: HuddleRequest) { respond(request, answer: .choice("deny")) }
+
+    func sendAnswers(_ request: HuddleRequest) {
+        guard canSend(request) else { return }
+        respond(request, answer: RequestRules.buildAnswer(request: request, picks: picks[request.id] ?? [], otherAnswer: otherAnswers[request.id] ?? ""))
     }
 
-    func allow(_ request: HuddleRequest) { respond(request, answer: .allow) }
-    func deny(_ request: HuddleRequest) { respond(request, answer: .deny(note: denyNotes[request.id])) }
-    func sendAnswers(_ request: HuddleRequest) { respond(request, answer: RequestRules.buildAnswer(picks: picks[request.id] ?? [:])) }
-
-    /// No-op unless a `RequestResponder` was injected (answer lane wires the real `AnswerSocket`).
+    /// No longer swallows errors with `try?` (B.3): `.sending` while in flight, `.sent(label)`
+    /// on success (the row keeps the label for 2s, video frame 9), `.failed(message)` on error
+    /// (the card and its picks stay so Johnny can retry). In demo mode (no `responder`) the
+    /// answer succeeds locally.
     private func respond(_ request: HuddleRequest, answer: RequestAnswer) {
-        guard let responder else { return }
-        Task { try? await responder.respond(to: request, with: answer) }
+        answerOutcomes[request.id] = .sending
+        guard let responder else {
+            applyAnsweredOutcome(request, answer: answer)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await responder.respond(to: request, with: answer)
+                await MainActor.run { self.applyAnsweredOutcome(request, answer: answer) }
+            } catch {
+                await MainActor.run { self.answerOutcomes[request.id] = .failed(message: String(describing: error)) }
+            }
+        }
     }
 
-    // MARK: - Keyboard
+    private func applyAnsweredOutcome(_ request: HuddleRequest, answer: RequestAnswer) {
+        answerOutcomes[request.id] = .sent(label: AnswerResultText.sentLabel(kind: request.kind, answer: answer))
+        removeRequestFromFeed(request)
+        picks[request.id] = nil
+        otherAnswers[request.id] = nil
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await MainActor.run { self?.answerOutcomes[request.id] = nil }
+        }
+    }
 
-    /// Pure dispatch for the keys the video shows (return/d/1-9); the shell lane's `KeyMonitor`
-    /// calls this for every keydown while the panel is focused.
+    private func removeRequestFromFeed(_ request: HuddleRequest) {
+        feed = HuddleFeed(version: feed.version, generatedAt: feed.generatedAt, groups: feed.groups.map { group in
+            HuddleGroup(id: group.id, title: group.title, slackUrl: group.slackUrl, agents: group.agents.map { agent in
+                guard agent.requests.contains(where: { $0.id == request.id }) else { return agent }
+                let remaining = agent.requests.filter { $0.id != request.id }
+                let newState: AgentState = remaining.isEmpty ? .working
+                    : (remaining[0].kind == .question ? .asksQuestion : .needsPermission)
+                return HuddleAgent(
+                    id: agent.id, groupId: agent.groupId, role: agent.role, title: agent.title,
+                    statusLine: agent.statusLine, state: newState, progress: agent.progress,
+                    steps: agent.steps, terminal: agent.terminal, slackUrl: agent.slackUrl,
+                    requests: remaining, updatedAt: now()
+                )
+            })
+        })
+    }
+
+    // MARK: - Keyboard (B.6, B.8)
+
+    /// The card opens inline in the list row (video frame 8), so keys act on the first visible
+    /// request when the route is `.list`/`.team`, not only `.agent`. Escape is not a request key
+    /// (left to the shell lane's panel-close handling).
     func handleKey(_ key: String) -> Bool {
-        guard case .agent(let agentId) = route, let agent = agent(agentId), let request = agent.requests.first else { return false }
+        guard let agent = activeAgentForKeys(), let request = focusedRequest(for: agent) else { return false }
         switch key {
+        case "left":
+            moveInQueue(agent, by: -1)
+            return true
+        case "right":
+            moveInQueue(agent, by: 1)
+            return true
         case "return":
             if request.kind == .question { sendAnswers(request) } else { allow(request) }
             return true
         case "d":
-            guard request.kind != .question else { return false }
+            guard request.kind == .permission else { return false }
             deny(request)
             return true
         default:
-            guard let index = RequestRules.optionIndex(forKey: key),
-                  let question = request.questions.first, index < question.options.count else { return false }
-            toggleOption(request, question, question.options[index].label)
+            guard let index = RequestRules.choiceIndex(forKey: key, choiceCount: request.choices.count) else { return false }
+            toggleChoice(request, request.choices[index])
             return true
         }
+    }
+
+    private func activeAgentForKeys() -> HuddleAgent? {
+        switch route {
+        case .agent(let agentId):
+            return agent(agentId)
+        case .list, .team:
+            return visibleGroups.flatMap(\.agents).first { !$0.requests.isEmpty }
+        case .settings:
+            return nil
+        }
+    }
+
+    // MARK: - Jump (B.10)
+
+    /// Opens the agent's own Slack thread, else its group's, through an injected opener so tests
+    /// and CI open nothing.
+    func jump(to agent: HuddleAgent) {
+        guard let urlString = agent.slackUrl ?? group(agent.groupId)?.slackUrl, let url = URL(string: urlString) else { return }
+        jumpOpener(url)
     }
 }

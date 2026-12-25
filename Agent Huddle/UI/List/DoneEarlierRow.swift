@@ -2,6 +2,7 @@ import SwiftUI
 
 /// The collapsed row for groups done more than an hour ago (D5). List lane owns this file.
 struct DoneEarlierRow: View {
+    @EnvironmentObject var store: HuddleStore
     let groups: [HuddleGroup]
     @State private var expanded = false
     @State private var hovering = false
@@ -14,7 +15,7 @@ struct DoneEarlierRow: View {
                 HStack(spacing: 8) {
                     HStack(spacing: -8) {
                         ForEach(groups.prefix(4), id: \.id) { group in
-                            MiniRobot(color: .robot(for: group.id)).scaleEffect(0.75)
+                            MiniRobot(color: store.robotColor(for: group.agents.first?.id ?? group.id)).scaleEffect(0.75)
                         }
                     }
                     Text("\(groups.count) done earlier")

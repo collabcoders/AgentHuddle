@@ -4,6 +4,21 @@ import SwiftUI
 /// `Components.swift` (`THIRD_PARTY_NOTICES.md`), retyped onto our contract (`HuddleAgent`,
 /// `HuddleProgress`, `StepKind`) in place of its `AgentSession`/`Step`. PM-owned and shared —
 /// lanes read these, never edit them.
+
+/// Set only by `SnapshotRunner` (round-2 item E) so offscreen renders are deterministic — a
+/// `phaseAnimator` captured mid-cycle would make two runs of the same screen differ by nothing
+/// but animation phase.
+private struct HuddleFreezeAnimationsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var huddleFreezeAnimations: Bool {
+        get { self[HuddleFreezeAnimationsKey.self] }
+        set { self[HuddleFreezeAnimationsKey.self] = newValue }
+    }
+}
+
 extension Color {
     static let huddleBackground = Color(red: 0.14, green: 0.14, blue: 0.15)
     static let huddleCard = Color.white.opacity(0.055)
@@ -40,6 +55,7 @@ struct RobotAvatar: View {
     var size: CGFloat = 28
     var active = false
     var dim = false
+    @Environment(\.huddleFreezeAnimations) private var freezeAnimations
 
     var body: some View {
         let w = size
@@ -56,6 +72,9 @@ struct RobotAvatar: View {
             }
             HStack(spacing: w * 0.28) { leg; leg }
         }
+        .phaseAnimator((active && !freezeAnimations) ? [0, -2] : [0]) { content, phase in
+            content.offset(y: phase)
+        } animation: { _ in .easeInOut(duration: 0.5) }
         .background(alignment: .bottom) {
             Ellipse().fill(Color.black.opacity(0.35))
                 .frame(width: w * 0.75, height: w * 0.1)
@@ -95,31 +114,34 @@ struct MiniRobot: View {
     }
 }
 
-/// An agent's progress bar: `N/M label`, `NN%`, or indeterminate (`HuddleProgress.displayString`).
+/// An agent's progress bar. Round 2 (item E): numbers lime, word faint (as in the MIT source);
+/// a row with real progress (`4/6 Scoring`) always shows it — it never repeats the state word
+/// (`needs permission`/`asks a question`) that already sits on the subtitle line above.
 struct ProgressRow: View {
     let agent: HuddleAgent
     var large = false
 
     var body: some View {
         HStack(spacing: 8) {
-            if let progress = agent.progress, let text = progress.displayString {
+            if let progress = agent.progress, progress.displayString != nil {
                 ProgressBar(fraction: fraction(progress))
-                label(text)
+                let (numbers, word) = numberAndWord(progress)
+                label(numbers: numbers, word: word)
             } else if agent.state == .working {
                 IndeterminateBar()
-                label("Working")
+                label(numbers: "", word: "Working")
             } else if agent.state == .needsPermission {
                 IndeterminateBar()
-                label("Needs permission")
+                label(numbers: "", word: "Needs permission")
             } else if agent.state == .asksQuestion {
                 IndeterminateBar()
-                label("Asks a question")
+                label(numbers: "", word: "Asks a question")
             } else if agent.state == .failed {
                 ProgressBar(fraction: 1, muted: true)
-                label("Failed")
+                label(numbers: "", word: "Failed")
             } else {
                 ProgressBar(fraction: 1, muted: true)
-                label(agent.state == .done ? "Done" : "Idle")
+                label(numbers: "", word: agent.state == .done ? "Done" : "Idle")
             }
         }
     }
@@ -134,12 +156,27 @@ struct ProgressRow: View {
         return 0
     }
 
-    private func label(_ text: String) -> some View {
-        Text(text)
-            .font(.system(size: large ? 12 : 11, weight: .medium))
-            .foregroundStyle(Color.huddleLime)
-            .monospacedDigit()
-            .fixedSize()
+    private func numberAndWord(_ progress: HuddleProgress) -> (numbers: String, word: String) {
+        if let completed = progress.completed, let total = progress.total {
+            return ("\(completed)/\(total)", progress.label ?? "")
+        }
+        if let percent = progress.percent {
+            return ("\(percent)%", "")
+        }
+        return ("", "")
+    }
+
+    private func label(numbers: String, word: String) -> some View {
+        HStack(spacing: 3) {
+            if !numbers.isEmpty {
+                Text(numbers).foregroundStyle(Color.huddleLime).monospacedDigit()
+            }
+            if !word.isEmpty {
+                Text(word).foregroundStyle(Color.huddleFaint)
+            }
+        }
+        .font(.system(size: large ? 12 : 11, weight: .medium))
+        .fixedSize()
     }
 }
 
@@ -161,11 +198,17 @@ struct ProgressBar: View {
 }
 
 struct IndeterminateBar: View {
+    @Environment(\.huddleFreezeAnimations) private var freezeAnimations
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.1))
-                Capsule().fill(Color.huddleLime).frame(width: geo.size.width * 0.3)
+                Capsule().fill(Color.huddleLime)
+                    .frame(width: geo.size.width * 0.3)
+                    .phaseAnimator(freezeAnimations ? [0] : [0, 1]) { content, phase in
+                        content.offset(x: geo.size.width * 0.7 * phase)
+                    } animation: { _ in .easeInOut(duration: 1.1) }
             }
             .clipShape(Capsule())
         }
@@ -216,6 +259,55 @@ struct PillButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
+    }
+}
+
+/// Inline editable note / free-text field (round-2 item E): collapsed to a tappable placeholder
+/// until focused or non-empty. Used by the requests lane's "Other answer…" and "Deny, with a
+/// reason" (if it adds one) and by Settings. Ported from the MIT `RequestPanels.swift:124-156`.
+struct NoteField: View {
+    let placeholder: String
+    @Binding var text: String
+    let onSubmit: () -> Void
+    @State private var editing = false
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Group {
+            if editing || !text.isEmpty {
+                TextField(placeholder, text: $text)
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .onSubmit(onSubmit)
+                    .onChange(of: focused) { _, isFocused in
+                        if !isFocused, text.isEmpty { editing = false }
+                    }
+                    .onAppear { focused = editing }
+            } else {
+                Text(placeholder)
+                    .foregroundStyle(Color.huddleFaint)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { editing = true }
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.huddleInset))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.huddleStroke))
+    }
+}
+
+/// The faint keyboard-shortcut hint line under a request card (round-2 item E). Ported from the
+/// MIT `RequestPanels.swift:158-166`.
+struct KeyHints: View {
+    let hints: [String]
+
+    var body: some View {
+        Text(hints.joined(separator: "   "))
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.28))
     }
 }
 

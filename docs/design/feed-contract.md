@@ -6,15 +6,22 @@ documents it for the Python feed lane and gives the one full worked example that
 test (`Agent HuddleTests/ContractTests.swift testFeedContractFixtureDecodes`) decodes verbatim.
 Keep this file and that test's embedded fixture string in sync — if one changes, change both.
 
+Round 2 (PM review `scaffold-round2.md` item D): `HuddleRequest`'s shape below was rewritten to
+match the real gateway wire instead of an invented one. Every field is cited to the gateway
+source that defines it (`/opt/hermes`, read-only — never import or call the running gateway from
+this app).
+
 ## Rules
 
 - All keys are `snake_case`. All times are epoch seconds as a JSON number (`Double` in Swift).
 - `version` is always `1` today; a future incompatible shape bumps it.
-- Unknown enum strings (`role`, `state`, `kind` inside a step, a step's own `state`, a request's
-  `kind`) must never fail decoding: the Swift side falls back to a safe case
+- Unknown enum strings (`role`, `state`, a step's own `kind`/`state`, a request's `kind`) must
+  never fail decoding: the Swift side falls back to a safe case
   (`AgentRole.other`, `AgentState.idle`, `StepKind.other`, `StepState.pending`,
-  `RequestKind.question`) rather than throwing. The Python side is free to send a kind/state it
-  invented; old app versions degrade gracefully instead of losing the whole feed.
+  `RequestKind.unknown`) rather than throwing. The Python side is free to send a kind/state it
+  invented; old app versions degrade gracefully instead of losing the whole feed. Round 2: an
+  unrecognised `RequestKind` decodes as `.unknown`, NOT `.question` — a `.question` fallback
+  would let the user "answer" something the gateway never asked.
 - `agents` within a group are ordered PM first, then developers/reviewers.
 - A `HuddleRequest`'s `id` is the gateway's own `prompt_id` — reuse it verbatim so an answer can
   be sent back on the exact prompt the gateway is waiting on.
@@ -65,27 +72,33 @@ TerminalSnapshot
   command: String
   output: String    -- capped and secret-redacted before it ever leaves the VPS
 
-HuddleRequest
-  id: String                    -- the gateway's prompt_id
+HuddleRequest  -- shape matches CanonicalPendingPrompt
+               -- (/opt/hermes/tui_gateway/contracts/canonical_sessions.py:127-156) and what
+               -- gateway/session_pending_controls.py::register / register_clarify (lines
+               -- 47-101) actually publish. Nothing here is invented.
+  id: String                      -- the gateway's own prompt_id (session_pending_controls.py:53,91)
   agent_id: String
-  kind: "permission" | "question"
-  summary: String                -- "Bash: <command>" for permission; the question text otherwise
+  kind: "permission" | "question" | "unknown"
+  summary: String                 -- the redacted command for permission (line 61), or the
+                                   -- question text for question (line 93)
   detail: String?
-  questions: [HuddleQuestion]     -- populated for kind == "question"
+  choices: [String]                -- CanonicalPendingPrompt.choices verbatim (canonical_sessions.py:131).
+                                   -- Permission: action tokens, always ["once", "deny"] plus
+                                   -- "session" / "always" when each is allowed
+                                   -- (session_pending_controls.py:54-58). Question: the actual
+                                   -- answer option strings (register_clarify, line 94). Empty
+                                   -- for an open-ended question (free text only).
+  question: String?                -- the clarify prompt's own `question` (canonical_sessions.py:139);
+                                   -- nil for permission (the command IS the thing to approve)
+  multi_select: Bool               -- the clarify prompt's own `multi_select` (canonical_sessions.py:140);
+                                   -- always false for permission
+  has_jobs: Bool                   -- true when the prompt carries `jobs` (canonical_sessions.py:138,
+                                   -- a batched schedule card). This app never builds the `include`
+                                   -- answer such a card needs (session_pending_controls.py:166-181),
+                                   -- so a `has_jobs` card offers only Deny and "In Slack", never Allow.
   session_id: String?
   execution_generation: Int?
   created_at: Double
-
-HuddleQuestion
-  id: String
-  header: String?                -- the video's "HOOK" tag; nil if none
-  text: String
-  options: [QuestionOption]
-  multi_select: Bool
-
-QuestionOption
-  label: String
-  detail: String?
 ```
 
 ## One full example
@@ -141,7 +154,10 @@ needs permission:
               "kind": "permission",
               "summary": "Bash: npx hyperframes render . -o out.mp4",
               "detail": null,
-              "questions": [],
+              "choices": ["once", "deny", "session", "always"],
+              "question": null,
+              "multi_select": false,
+              "has_jobs": false,
               "session_id": "session-abc",
               "execution_generation": 2,
               "created_at": 1766668790.0

@@ -32,10 +32,12 @@ struct DetailScreen: View {
     @EnvironmentObject var store: HuddleStore
     let agent: HuddleAgent
 
+    private var request: HuddleRequest? { store.focusedRequest(for: agent) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .center, spacing: 12) {
-                RobotAvatar(color: .robot(for: agent.id), size: 34, active: agent.state == .working)
+                RobotAvatar(color: store.robotColor(for: agent.id), size: 34, active: agent.state == .working)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(agent.title).font(.system(size: 14, weight: .semibold)).lineLimit(2)
                     Text(DetailText.headerSubtitle(for: agent))
@@ -44,7 +46,7 @@ struct DetailScreen: View {
                     ProgressRow(agent: agent, large: true).padding(.top, 5)
                 }
             }
-            if let request = agent.requests.first {
+            if let request {
                 RequestCard(request: request, agent: agent)
             }
             if !store.compact {
@@ -56,6 +58,10 @@ struct DetailScreen: View {
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.huddleCard))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.huddleStroke, lineWidth: 1))
+        .overlay(
+            // Round-2 item E: the lime outline on detail too, not only the list.
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(request == nil ? Color.huddleStroke : Color.huddleLime.opacity(0.75), lineWidth: 1)
+        )
     }
 }

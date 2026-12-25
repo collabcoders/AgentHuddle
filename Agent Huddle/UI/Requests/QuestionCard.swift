@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// "asks a question" card (D6): header tag, question text, single/multi-select options, Send.
-/// Requests lane owns this file.
+/// "asks a question" card (D6): question text, single/multi-select choices, free text, Send.
+/// Requests lane owns this file. Round 2: operates on `HuddleRequest.choices`/`question`/
+/// `multiSelect` directly (one request = one question, matching the real gateway wire, item D)
+/// — there is no more per-question sub-object or per-option detail text.
 struct QuestionCard: View {
     @EnvironmentObject var store: HuddleStore
     let request: HuddleRequest
@@ -9,57 +11,55 @@ struct QuestionCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(request.questions, id: \.id) { question in
-                questionView(question)
+            Text(request.question ?? request.summary)
+                .font(.system(size: 13, weight: .semibold))
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(request.choices.enumerated()), id: \.offset) { index, choice in
+                choiceRow(choice, number: index + 1)
             }
+            NoteField(
+                placeholder: "Other answer…",
+                text: Binding(get: { store.otherAnswer(for: request) }, set: { store.setOtherAnswer($0, for: request) }),
+                onSubmit: { store.sendAnswers(request) }
+            )
             HStack(spacing: 6) {
                 PillButton(title: "Send", primary: true) { store.sendAnswers(request) }
                     .disabled(!store.canSend(request))
                     .opacity(store.canSend(request) ? 1 : 0.5)
                 PillButton(title: "Type in Slack") { store.jump(to: agent) }
             }
+            KeyHints(hints: keyHints)
         }
     }
 
-    @ViewBuilder
-    private func questionView(_ question: HuddleQuestion) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let header = question.header, !header.isEmpty {
-                Text(header.uppercased())
-                    .font(.system(size: 9.5, weight: .bold))
-                    .tracking(0.5)
-                    .foregroundStyle(Color.black.opacity(0.85))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color.huddleLime))
-            }
-            Text(question.text)
-                .font(.system(size: 13, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
-            ForEach(question.options, id: \.label) { option in
-                optionRow(question, option)
-            }
-        }
+    private var keyHints: [String] {
+        var hints: [String] = []
+        if !request.choices.isEmpty { hints.append("1–\(min(request.choices.count, 9)) Pick") }
+        hints.append("↩ Send")
+        if store.queuePosition(of: request, in: agent).count > 1 { hints.append("← → Switch") }
+        hints.append("Esc Close")
+        return hints
     }
 
-    private func optionRow(_ question: HuddleQuestion, _ option: QuestionOption) -> some View {
-        let picked = store.picks[request.id]?[question.id]?.contains(option.label) ?? false
+    private func choiceRow(_ choice: String, number: Int) -> some View {
+        let picked = store.picks(for: request).contains(choice)
         return Button {
-            store.toggleOption(request, question, option.label)
+            store.toggleChoice(request, choice)
         } label: {
             HStack(alignment: .top, spacing: 8) {
-                Image(systemName: indicator(question.multiSelect, picked))
+                Image(systemName: indicator(picked))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(picked ? Color.huddleLime : Color.huddleFaint)
                     .padding(.top, 1)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(option.label).font(.system(size: 12, weight: .medium))
-                    if let detail = option.detail, !detail.isEmpty {
-                        Text(detail).font(.system(size: 11)).foregroundStyle(Color.huddleDim)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                Text(choice).font(.system(size: 12, weight: .medium))
                 Spacer(minLength: 0)
+                if number <= 9 {
+                    Text("\(number)")
+                        .font(.system(size: 10, weight: .medium, design: .rounded))
+                        .foregroundStyle(Color.huddleFaint)
+                        .frame(width: 16, height: 16)
+                        .background(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.white.opacity(0.15)))
+                }
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -70,8 +70,8 @@ struct QuestionCard: View {
         .buttonStyle(.plain)
     }
 
-    private func indicator(_ multi: Bool, _ picked: Bool) -> String {
-        if multi { return picked ? "checkmark.square.fill" : "square" }
+    private func indicator(_ picked: Bool) -> String {
+        if request.multiSelect { return picked ? "checkmark.square.fill" : "square" }
         return picked ? "circle.fill" : "circle"
     }
 }

@@ -8,14 +8,15 @@ struct GroupRow: View {
     let group: HuddleGroup
     @State private var hovering = false
 
-    private var pm: HuddleAgent? { group.agents.first }
-    private var requestingAgent: HuddleAgent? { group.agents.first { !$0.requests.isEmpty } }
+    private var visibleAgents: [HuddleAgent] { store.visibleAgents(in: group) }
+    private var pm: HuddleAgent? { visibleAgents.first }
+    private var requestingAgent: HuddleAgent? { visibleAgents.first { !$0.requests.isEmpty } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 10) {
                 RobotAvatar(
-                    color: .robot(for: group.id), size: 26,
+                    color: store.robotColor(for: pm?.id ?? group.id), size: 26,
                     active: pm?.state == .working,
                     dim: requestingAgent == nil && pm?.state != .working
                 )
@@ -25,6 +26,11 @@ struct GroupRow: View {
                         Text(RowText.memberCountBadge(group))
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(Color.huddleDim)
+                        if let pm, let age = LinkLineText.rowAge(updatedAt: pm.updatedAt, now: store.currentTime) {
+                            Text(age)
+                                .font(.system(size: 9.5, weight: .medium))
+                                .foregroundStyle(Color.huddleFaint)
+                        }
                     }
                     Text(RowText.groupSubtitle(for: group))
                         .font(.system(size: 11.5, weight: requestingAgent == nil ? .regular : .medium))
@@ -38,12 +44,12 @@ struct GroupRow: View {
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 0) {
                     IconButton(symbol: "arrow.up.forward", help: "Jump to Slack") { if let pm { store.jump(to: pm) } }
-                    IconButton(symbol: "xmark", help: "Cross off") { if let pm { store.dismiss(pm) } }
+                    IconButton(symbol: "xmark", help: "Cross off") { store.dismiss(group) }
                 }
                 .offset(x: 4, y: -4)
                 .opacity(hovering ? 1 : 0)
             }
-            if let requestingAgent, let request = requestingAgent.requests.first {
+            if let requestingAgent, let request = store.focusedRequest(for: requestingAgent) {
                 RequestCard(request: request, agent: requestingAgent)
             }
         }

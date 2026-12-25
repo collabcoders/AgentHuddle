@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// Settings screen (D9): dashboard URL + sign-in/retry, and the link state line (D12: nothing
-/// silent). Auth lane owns this file and `Core/Auth`/`App/Auth`.
+/// silent). Auth lane owns this file and `Core/Auth`/`App/Auth`. Round 2: the URL persists via
+/// `HuddleStore.dashboardURL` (-> `AppSettings`), and Sign in/out calls
+/// `store.signInAction`/`signOutAction` (the `SessionController` seam the app delegate wires).
 struct SettingsHeader: View {
     @EnvironmentObject var store: HuddleStore
 
@@ -19,7 +21,11 @@ struct SettingsHeader: View {
 
 struct SettingsScreen: View {
     @EnvironmentObject var store: HuddleStore
-    @State private var dashboardURL = ""
+    @State private var signingIn = false
+
+    private var urlBinding: Binding<String> {
+        Binding(get: { store.dashboardURL }, set: { store.dashboardURL = $0 })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -27,7 +33,7 @@ struct SettingsScreen: View {
                 .font(.system(size: 10, weight: .semibold))
                 .tracking(0.6)
                 .foregroundStyle(Color.huddleFaint)
-            TextField("https://…", text: $dashboardURL)
+            TextField("https://…", text: urlBinding)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
                 .padding(.horizontal, 9)
@@ -35,20 +41,36 @@ struct SettingsScreen: View {
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color.huddleInset))
             linkStateLine
             PillButton(title: signInTitle, primary: true) {
-                // no-op stub: the auth lane wires the real PKCE sign-in / sign-out / retry.
+                if isSignedIn {
+                    store.signOutAction()
+                } else {
+                    signingIn = true
+                    Task {
+                        await store.signInAction()
+                        signingIn = false
+                    }
+                }
             }
+            .disabled(signingIn)
+            .opacity(signingIn ? 0.6 : 1)
         }
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.huddleCard))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.huddleStroke, lineWidth: 1))
     }
 
-    private var signInTitle: String {
+    private var isSignedIn: Bool {
         switch store.linkState {
-        case .signedOut, .demo: return "Sign in"
-        case .failed: return "Retry"
-        case .connecting, .live, .stale: return "Sign out"
+        case .connecting, .live, .stale: return true
+        case .demo, .signedOut, .failed: return false
         }
+    }
+
+    private var signInTitle: String {
+        if signingIn { return "Signing in…" }
+        if isSignedIn { return "Sign out" }
+        if case .failed = store.linkState { return "Retry" }
+        return "Sign in"
     }
 
     @ViewBuilder
@@ -63,7 +85,7 @@ struct SettingsScreen: View {
         case .live:
             Text("Connected").font(.system(size: 11)).foregroundStyle(Color.huddleLime)
         case .stale(let since):
-            Text("Stale since \(Int(since))").font(.system(size: 11)).foregroundStyle(Color.huddleDim)
+            Text("Stale (last update \(Int(store.currentTime - since))s ago)").font(.system(size: 11)).foregroundStyle(Color.huddleDim)
         case .failed(let message):
             Text(message).font(.system(size: 11)).foregroundStyle(Color.red.opacity(0.85))
         }

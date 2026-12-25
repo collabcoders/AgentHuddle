@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import SwiftUI
 
@@ -14,13 +15,16 @@ struct AgentHuddleApp {
 }
 
 /// Menu-bar entry point: a status item + a transient popover holding `HuddleRoot`. No Dock icon
-/// (`LSUIElement` in Info.plist + `.accessory` here). Ported minimum from the MIT reference's
-/// `main.swift`: click opens/closes the popover and the demo team list shows (`HUDDLE_DEMO=1`).
-/// Hotkey, notifications, sound and focus are real call sites into `App/Shell` stubs the shell
-/// lane fills in.
+/// (`LSUIElement` in Info.plist + `.accessory` here). Round 2 (item C): `showAttention` never
+/// steals keyboard focus and never yanks Johnny off a request he's already looking at; it opens
+/// the LIST (D4's inline card), not the detail screen; the real ⌃⌥A hotkey constants; the status
+/// item is the MIT `robotGlyph` template image (lime when attention is needed); real services
+/// (`KeychainTokenStore`/`FeedClient`/`AnswerSocket`) are constructed from `AppSettings` once
+/// demo mode is off and a dashboard URL is saved.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let store = HuddleStore()
+    private(set) var store: HuddleStore!
+    private var sessionController: SessionController!
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var cancellables = Set<AnyCancellable>()
@@ -42,10 +46,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        let settings = AppSettings()
+        let tokenStore = KeychainTokenStore()
+        let sessionController = SessionController(tokenStore: tokenStore, settings: settings)
+        self.sessionController = sessionController
+
+        if !settings.demoMode, !settings.dashboardURL.isEmpty, let baseURL = URL(string: settings.dashboardURL) {
+            let feedClient = FeedClient(baseURL: baseURL, transport: URLSessionTransport()) { [sessionController] in
+                try await sessionController.validAccessToken()
+            }
+            let answerSocket = AnswerSocket()
+            store = HuddleStore(settings: settings, feedSource: feedClient, responder: answerSocket, jumpOpener: BrowserOpener.open)
+        } else {
+            store = HuddleStore(settings: settings, jumpOpener: BrowserOpener.open)
+        }
+        sessionController.onStateChange = { [weak self] state in self?.store.linkState = state }
+        store.signInAction = { [sessionController] in await sessionController.signIn() }
+        store.signOutAction = { [sessionController] in sessionController.signOut() }
+
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.title = "🤖"
         statusItem.button?.target = self
         statusItem.button?.action = #selector(togglePopover)
+        statusItem.button?.imagePosition = .imageLeading
 
         let host = NSHostingController(rootView: HuddleRoot().environmentObject(store))
         host.sizingOptions = .preferredContentSize
@@ -56,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         store.closePopover = { [weak self] in self?.popover.performClose(nil) }
         store.onNewRequest = { [weak self] request in self?.showAttention(for: request) }
+        store.onFinished = { [weak self] agent in self?.handleFinished(agent) }
         notifier = Notifier(store: store) { [weak self] agentId in self?.openFromNotification(agentId: agentId) }
 
         store.objectWillChange
@@ -66,8 +89,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             .store(in: &cancellables)
         updateButton()
+        store.start()
 
-        hotKey = HotKey(keyCode: 0, modifiers: 0) { [weak self] in
+        // The real ⌃⌥A constants (D2); `HotKey`'s own Carbon registration is the shell lane's.
+        hotKey = HotKey(keyCode: kVK_ANSI_A, modifiers: controlKey | optionKey) { [weak self] in
             DispatchQueue.main.async { self?.togglePopover() }
         }
         keyMonitor.start { [weak self] event in
@@ -81,35 +106,87 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let button = statusItem.button else { return }
         if !popover.isShown { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
         PanelFocus.focus(popover)
+        store.setPanelOpen(popover.isShown)
     }
 
+    /// D2: never takes keyboard focus (no `PanelFocus.focus` here) and never changes the screen
+    /// if Johnny is already looking at an open request. D11: when the menu bar is hidden
+    /// (a full-screen app is in front), notify only — never open the panel then.
     private func showAttention(for request: HuddleRequest) {
-        guard let agent = store.agent(request.agentId) else { return }
-        if !NSMenu.menuBarVisible() {
+        guard NSMenu.menuBarVisible() else {
             notifier?.notify(request)
+            return
         }
-        store.route = .agent(agentId: agent.id)
+        Sound.playAttention()
+        if popover.isShown {
+            if !isCurrentlyShowingAnOpenRequest() { store.route = .list }
+            return
+        }
+        // Opens the LIST with the asking row expanded inline (D4/video frame 8) — never the
+        // detail screen.
+        store.route = .list
         guard let button = statusItem.button else { return }
-        if !popover.isShown {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        store.setPanelOpen(true)
+    }
+
+    private func handleFinished(_ agent: HuddleAgent) {
+        Sound.playAttention()
+        notifier?.notifyFinished(agent)
+    }
+
+    /// `.list`/`.team` always show their matching requests inline (D4), so only `.agent` needs
+    /// an explicit check for whether it's still showing an open request.
+    private func isCurrentlyShowingAnOpenRequest() -> Bool {
+        switch store.route {
+        case .list, .team:
+            return true
+        case .agent(let agentId):
+            return store.agent(agentId)?.requests.isEmpty == false
+        case .settings:
+            return false
         }
-        PanelFocus.focus(popover)
     }
 
     @objc private func togglePopover() {
         guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)
+            store.setPanelOpen(false)
         } else {
             popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
             PanelFocus.focus(popover)
+            store.setPanelOpen(true)
         }
     }
 
     private func updateButton() {
         guard let button = statusItem.button else { return }
         let count = store.recentGroups.count
-        button.title = count > 0 ? "🤖 \(count)" : "🤖"
+        button.image = robotGlyph(alert: store.needsAttention)
+        button.title = count > 0 ? " \(count)" : ""
+        button.contentTintColor = store.needsAttention ? NSColor(red: 0.85, green: 0.96, blue: 0.36, alpha: 1) : nil
+    }
+
+    /// Ported verbatim from the MIT reference's `main.swift` (`oss-ref/Sources/AgentHuddle/main.swift:170-188`).
+    private func robotGlyph(alert: Bool) -> NSImage {
+        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            NSColor.black.setFill()
+            let body = NSBezierPath(roundedRect: NSRect(x: 2, y: 1, width: 12, height: 11), xRadius: 2.5, yRadius: 2.5)
+            body.fill()
+            NSColor.clear.setFill()
+            NSGraphicsContext.current?.compositingOperation = .clear
+            NSBezierPath(rect: NSRect(x: 5, y: 4, width: 1.8, height: 3)).fill()
+            NSBezierPath(rect: NSRect(x: 9.2, y: 4, width: 1.8, height: 3)).fill()
+            NSBezierPath(rect: NSRect(x: 6, y: 8.6, width: 4, height: 1.2)).fill()
+            NSGraphicsContext.current?.compositingOperation = .sourceOver
+            NSColor.black.setFill()
+            NSBezierPath(rect: NSRect(x: 4.5, y: 12, width: 2, height: 3)).fill()
+            NSBezierPath(rect: NSRect(x: 9.5, y: 12, width: 2, height: 3)).fill()
+            return true
+        }
+        image.isTemplate = true
+        return image
     }
 
     private func keyName(for event: NSEvent) -> String {

@@ -3,13 +3,19 @@ import SwiftUI
 
 /// Renders the judged-by-eye screens OFFSCREEN (no window shown, no status item) to 2x PNGs and
 /// exits 0, or non-zero if any PNG is missing or blank. Launch with
-/// `HUDDLE_SNAPSHOT_DIR=<dir>`. Each screen gets its own fresh `HuddleStore` so no screen's
-/// state leaks into another's PNG. `@MainActor`: `DispatchQueue`/`Task` closures are NOT
-/// automatically main-actor-isolated even when they run on the main queue, so every static func
-/// here must be explicitly isolated to touch `HuddleStore`/AppKit from inside the `Task` below.
+/// `HUDDLE_SNAPSHOT_DIR=<dir>`. Each screen gets its own fresh `HuddleStore` (built on a
+/// throwaway `UserDefaults` suite — round-2 item A: CI/snapshots never touch Johnny's real
+/// defaults) so no screen's state leaks into another's PNG. `@MainActor`: `DispatchQueue`/`Task`
+/// closures are NOT automatically main-actor-isolated even when they run on the main queue, so
+/// every static func here must be explicitly isolated to touch `HuddleStore`/AppKit from inside
+/// the `Task` below.
 @MainActor
 enum SnapshotRunner {
-    static let screenNames = ["list", "team", "detail", "permission", "question", "queue", "long", "empty", "settings"]
+    /// Round-2 item F.2: four screens added to the original nine.
+    static let screenNames = [
+        "list", "team", "detail", "permission", "question", "queue", "long", "empty", "settings",
+        "permission-detail", "team-request", "settings-connected", "link-failed",
+    ]
 
     static func run(outputDir: String) {
         Task { @MainActor in
@@ -24,10 +30,22 @@ enum SnapshotRunner {
 
     private static func renderOne(name: String, outputDir: String) -> Bool {
         let store = storeFor(screen: name)
-        let root = HuddleRoot(solidBackground: true).environmentObject(store)
+        // Freeze `phaseAnimator` (RobotAvatar bounce, IndeterminateBar sweep, item E) so two
+        // runs of the same screen render identically.
+        let root = HuddleRoot(solidBackground: true).environmentObject(store).environment(\.huddleFreezeAnimations, true)
         let host = NSHostingController(rootView: root)
-        host.view.frame = NSRect(x: 0, y: 0, width: 340, height: 560)
+        host.sizingOptions = [.preferredContentSize]
+
+        // Size to content (item F.2: no black/white bands): lay out once at a nominal height to
+        // let SwiftUI report its ideal height for the fixed 340pt width, then resize to that.
+        let width: CGFloat = 340
+        host.view.frame = NSRect(x: 0, y: 0, width: width, height: 1)
         host.view.layoutSubtreeIfNeeded()
+        var height = host.view.fittingSize.height
+        if !height.isFinite || height < 60 || height > 2000 { height = 560 }
+        host.view.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        host.view.layoutSubtreeIfNeeded()
+
         guard let rep = host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds) else { return false }
         rep.pixelsWide = Int(host.view.bounds.width * 2)
         rep.pixelsHigh = Int(host.view.bounds.height * 2)
@@ -39,11 +57,34 @@ enum SnapshotRunner {
         } catch {
             return false
         }
-        return (try? Data(contentsOf: url))?.isEmpty == false
+        return !isBlank(rep)
+    }
+
+    /// "Blank" means decoded pixels are all one colour, not an empty file (round-2 item F.3) —
+    /// samples a grid of pixels across the bitmap rather than reading every one. Internal (not
+    /// private) so `SnapshotRunnerTests` can exercise it directly against a solid bitmap.
+    static func isBlank(_ rep: NSBitmapImageRep) -> Bool {
+        guard rep.pixelsWide > 0, rep.pixelsHigh > 0, let first = rep.colorAt(x: 0, y: 0) else { return true }
+        let stepX = max(1, rep.pixelsWide / 24)
+        let stepY = max(1, rep.pixelsHigh / 24)
+        for x in stride(from: 0, to: rep.pixelsWide, by: stepX) {
+            for y in stride(from: 0, to: rep.pixelsHigh, by: stepY) {
+                guard let color = rep.colorAt(x: x, y: y) else { continue }
+                if !colorsApproximatelyEqual(color, first) { return false }
+            }
+        }
+        return true
+    }
+
+    static func colorsApproximatelyEqual(_ a: NSColor, _ b: NSColor) -> Bool {
+        guard let a = a.usingColorSpace(.deviceRGB), let b = b.usingColorSpace(.deviceRGB) else { return false }
+        return abs(a.redComponent - b.redComponent) < 0.02
+            && abs(a.greenComponent - b.greenComponent) < 0.02
+            && abs(a.blueComponent - b.blueComponent) < 0.02
     }
 
     private static func storeFor(screen: String) -> HuddleStore {
-        let store = HuddleStore()
+        let store = HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()))
         let now = Date().timeIntervalSince1970
         switch screen {
         case "list", "empty":
@@ -56,16 +97,34 @@ enum SnapshotRunner {
             store.feed = DemoTeam.feed(now: now, variant: nil)
             if let agent = store.feed.groups.first?.agents.first { store.route = .agent(agentId: agent.id) }
         case "permission", "question", "queue", "long":
+            // Item F.1: the attention variants show the full list (as the video does), with the
+            // request inline on its matching row — not a list collapsed to one group.
             store.feed = DemoTeam.feed(now: now, variant: screen)
-            if let agent = store.feed.groups.flatMap(\.agents).first(where: { !$0.requests.isEmpty }) {
-                store.route = .agent(agentId: agent.id)
-            }
+            store.route = .list
+        case "permission-detail":
+            store.feed = DemoTeam.feed(now: now, variant: "permission")
+            if let agent = requestingAgent(in: store.feed) { store.route = .agent(agentId: agent.id) }
+        case "team-request":
+            store.feed = DemoTeam.feed(now: now, variant: "question")
+            if let agent = requestingAgent(in: store.feed) { store.route = .team(groupId: agent.groupId) }
         case "settings":
             store.feed = DemoTeam.feed(now: now, variant: nil)
             store.route = .settings
+        case "settings-connected":
+            store.feed = DemoTeam.feed(now: now, variant: nil)
+            store.route = .settings
+            store.linkState = .live
+        case "link-failed":
+            store.feed = DemoTeam.feed(now: now, variant: nil)
+            store.route = .list
+            store.linkState = .failed(message: "Could not reach the dashboard")
         default:
             store.route = .list
         }
         return store
+    }
+
+    private static func requestingAgent(in feed: HuddleFeed) -> HuddleAgent? {
+        feed.groups.flatMap(\.agents).first { !$0.requests.isEmpty }
     }
 }

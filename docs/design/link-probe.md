@@ -48,6 +48,26 @@ sign-in attempted.
    team is auto-approved today. The card is built and shown in demo data; it fires for real only
    if that setting changes.
 
+## Sign-in facts (round-2 PM review item D, for the auth lane)
+
+Read-only, from `hermes_cli/dashboard_auth/routes.py` (named in "Proven" above). Exact request/
+reply shapes the auth lane's `PKCE`/`SessionController`/`TokenStore` must match:
+
+- `GET /auth/native/authorize` needs query params `code_challenge`, `code_challenge_method=S256`,
+  `redirect_uri` (http, an IP literal — `127.0.0.1`, never a hostname — and no fragment) and
+  `state` (a CSRF token the app generates and must verify on the callback).
+- The callback (the app's loopback listener) receives `code` and `state` as query params; the
+  app must reject a callback whose `state` doesn't match the one it sent.
+- `POST /auth/native/token` takes `code` + `code_verifier` (the PKCE pair). The reply has
+  `access_token`, `refresh_token`, `expires_at`, `provider` and `user_id`, and sometimes
+  `login_id` — `Core/Contract/StoredSession.swift` stores exactly these fields.
+- `POST /auth/native/refresh` takes `refresh_token` + `provider`.
+- `POST /auth/native/logout` takes `login_id`, `token`, `access_token`.
+- `PKCE.authorizeURL` (`Core/Auth/PKCE.swift`) already builds the query string above, including
+  `state`. `PKCE.challenge(for:)` still `throws` (`PKCEError.challengeNotImplemented`) — it must
+  not silently return the verifier unchanged, which looked finished and was cryptographically
+  wrong; the auth lane replaces it with a real SHA-256 (CryptoKit, Mac-only).
+
 ## Rules for whoever builds the link
 
 - Never try to pass the gate without Johnny's sign-in (no cookie or token harvesting, no

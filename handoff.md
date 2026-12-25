@@ -11,6 +11,52 @@
 
 ## Log
 
+## 2026-12-25 — scaffold round 2 — items A, B, C, E, F, G (App/UI layer + docs + claims)
+- What changed: `App/AppSettings.swift` (NEW, item A): `UserDefaults`-backed, injectable suite;
+  `demoMode` defaults TRUE until a dashboard URL is saved, so `Tools/run-app.sh`'s normal launch
+  now shows the demo team (previously an empty signed-out panel — the bug this review opened
+  with). `App/HuddleStore.swift` rewritten (item B): a real feed loop (`start`/`stop`/
+  `setPanelOpen`/`refreshNow`, `PollingRules` 3s/10s), `FeedDiff`-based new-request/finished
+  events, visible `AnswerOutcome` (`sending`/`sent(label)`/`alreadyAnswered`/`failed`) replacing
+  the old `try?`-swallowed `respond`, `dismiss(group:)`/`dismiss(agent:)` as one `[String:
+  Double]` (id -> time crossed off, `GroupingRules` rewritten to match), `back()` using
+  `NavigationRules` (single-member group -> list, else -> team), `QueueRules`-backed
+  `focusedRequest`/`moveInQueue`, `otherAnswers` free text, list/team-level `handleKey`,
+  `ColorAssignment`-backed `robotColor(for:)` stable across list/team/detail, and an injected
+  `jumpOpener` (`store.jump(to:)` never opens anything in tests/CI). `App/AgentHuddleApp.swift`
+  rewritten (item C): `showAttention` never calls `PanelFocus.focus` and never changes the route
+  if already showing an open request; opens the LIST (not detail); real ⌃⌥A constants
+  (`kVK_ANSI_A`, `controlKey | optionKey`); the MIT `robotGlyph` template image (lime tint on
+  attention) replaces the emoji; constructs `KeychainTokenStore`/`FeedClient`/`AnswerSocket` from
+  `AppSettings` once demo mode is off and a URL is saved, via the new `App/Auth/SessionController.swift`
+  seam (`signIn`/`signOut`/`validAccessToken() async throws`, owned by the auth lane).
+  `App/Feed/URLSessionTransport.swift` (NEW, feed lane claim extended in claims.json): a real
+  `HTTPTransport` over `URLSession`. `UI/Components.swift` (item E): restored the MIT
+  `phaseAnimator` bounce/sweep, frozen via a new `huddleFreezeAnimations` environment key only
+  `SnapshotRunner` sets; `ProgressRow` numbers lime / word faint, never repeats the state word
+  once real progress exists; added `NoteField`/`KeyHints` (ported from the MIT
+  `RequestPanels.swift`). `UI/HuddleRoot.swift` (item G): one link line under the header for
+  `signedOut`/`stale`/`failed` with one button, from the new `Core/Store/LinkLineText.swift`.
+  `UI/List`, `UI/Detail`, `UI/Requests`, `UI/Settings` updated for the new contract (`choices`/
+  `question`/`multiSelect`/`hasJobs`, no more `HuddleQuestion`), `store.robotColor(for:)`, the
+  lime outline now on team/detail too, hidden crossed-off members, `AnswerOutcomeLine`, a
+  `.unknown`-kind card with only "In Slack". `App/SnapshotRunner.swift` rewritten (item F): four
+  new screens (`permission-detail`, `team-request`, `settings-connected`, `link-failed`), sizes
+  each PNG to its actual content (`NSHostingController.fittingSize`, two-pass layout) instead of
+  a fixed 340x560, and a real pixel-sampling blank check (`isBlank`, proven in
+  `SnapshotRunnerTests.swift`, guarded `#if canImport(HuddleCore)` so it only compiles/runs on
+  Mac). `docs/design/feed-contract.md`/`answer-path.md` updated to match item D's contract
+  rewrite (committed in the prior round-2 commit); `docs/design/link-probe.md` gained the
+  sign-in facts section. `claims.json` updated: feed lane's claim extended to `App/Feed/`.
+- Current state: `bash Tools/test.sh` 68/68, `bash Tools/test-server.sh` 3/3,
+  `gen_xcodeproj.py` 60 app + 11 test files (was 49+9), `pbxcheck.py` clean, `harness doctor
+  --save` unchanged (still 68). Nothing built on a Mac since this batch — next step is push +
+  dispatch CI on the new head.
+- Next steps: push, dispatch CI, read jobs/logs/test-count, fix any round found, download the
+  13 snapshots to `agent-huddle-work/snapshots/scaffold2/` and look at them next to
+  `docs/reference/sheet.jpg`, then write the A-G report.
+- Blockers: none.
+
 ## 2026-12-25 — scaffold dev round 2 — item D (contract) + B's pure Store helpers + E's StatusText
 - What changed (PM review `scaffold-round2.md` @ 9e5c423): read `/opt/hermes/tui_gateway/contracts/canonical.py`
   (`ClarifyRespondParams`), `canonical_sessions.py` (`CanonicalApprovalParams`,

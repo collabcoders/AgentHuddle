@@ -22,6 +22,8 @@
 - 2026-12-25 — Feed rows are built deterministically from files the team already writes; no model call produces a row.
 - 2026-12-25 — Dashboard URL is a setting typed in the app's GUI and saved locally; nothing about his instance is committed.
 - 2026-12-25 — Built-in demo team (`HUDDLE_DEMO=1` and a Settings toggle) so every screen is judgeable before the link lands and CI can open the app.
+- 2026-12-25 (round 2) — `HuddleRequest`'s answer contract (`choices`/`question`/`multiSelect`/`hasJobs`, `RequestAnswer.choice`/`.multiChoice`, the `approval.respond`/`clarify.respond` frames) matches the real gateway verbatim, grepped read-only from `/opt/hermes` (never import/call the running gateway): `tui_gateway/contracts/canonical.py` (`ClarifyRespondParams`, `PromptResponseResult`), `canonical_sessions.py` (`CanonicalApprovalParams`, `CanonicalPendingPrompt`), `gateway/session_pending_controls.py` (choices construction, the respond dispatcher), `approval/clarify_gateway.py` (multi-select JSON-array-string encoding). Citations with file:line live in `docs/design/feed-contract.md`/`answer-path.md`. The round-1 contract had invented `allow`/`note`/`answers` fields the gateway would have refused.
+- 2026-12-25 (round 2) — `AppSettings` (`UserDefaults`, injectable suite) makes `demoMode` default TRUE until a dashboard URL is saved, so a normal `Tools/run-app.sh` launch shows the demo team instead of an empty signed-out panel; `HUDDLE_DEMO` still wins when set. CI/snapshots always construct `AppSettings` on a throwaway suite (`AppSettings.throwawaySuite()`), never `.standard` — Johnny's real defaults are never touched by a build or a snapshot render.
 
 ## Conventions
 - Branch / push policy: one branch, `main`; standing push to `main`. No `dev` branch.
@@ -35,40 +37,47 @@
 
 ## Environment & how-to
 - Run: `bash Tools/run-app.sh` (Mac, builds + opens `Agent Huddle.xcodeproj`'s app target).
-  `.vscode/launch.json`/`tasks.json` run the same script. `HUDDLE_DEMO=1` (or no sign-in yet)
-  shows the built-in demo team; `HUDDLE_DEMO=permission|question|queue|long|empty` picks a
-  variant (`Core/Demo/DemoTeam.swift`). `HUDDLE_SNAPSHOT_DIR=<dir>` renders the judged screens
-  offscreen to PNGs and exits; `HUDDLE_CI_HEADLESS=1` is the CI-only "stay alive, show nothing"
-  mode (no status item, no popover) — never use it outside CI.
-- Test (scaffold built 2026-12-25, verified green on this box):
+  `.vscode/launch.json`/`tasks.json` run the same script. A normal launch (no `HUDDLE_DEMO`, no
+  dashboard URL saved yet) shows the demo team (`AppSettings.demoMode` defaults true, round 2
+  item A) — `HUDDLE_DEMO=1` still forces it; `HUDDLE_DEMO=permission|question|queue|long|empty`
+  picks a variant (`Core/Demo/DemoTeam.swift`). `HUDDLE_SNAPSHOT_DIR=<dir>` renders the judged
+  screens offscreen to PNGs and exits; `HUDDLE_CI_HEADLESS=1` is the CI-only "stay alive, show
+  nothing" mode (no status item, no popover, no `HuddleStore`/`AppSettings` even constructed) —
+  never use it outside CI.
+- Test (scaffold built 2026-12-25, round 2 same day — verified green on this box):
   `bash Tools/test.sh` — Core package tests on Linux/Mac (`swift test --package-path
-  Tools/CorePackage`), ends with `SUMMARY: <n> passed, <m> failed`; 17/17 at scaffold landing.
-  `bash Tools/test-server.sh` — Python tests for `Server/huddle/dashboard` (auto-creates
-  `Tools/.server-venv` with fastapi/httpx/pytest if the system python lacks them); 3/3 at
-  scaffold landing. `bash Tools/test.sh`/`test-server.sh` + `python3 Tools/gen_xcodeproj.py &&
-  git diff --exit-code -- '*.pbxproj'` are the Linux-side gates; `build` (xcodebuild) is
-  `platform.build: darwin` in `.harness.json` and only runs for real in CI on Johnny's Mac.
+  Tools/CorePackage`), ends with `SUMMARY: <n> passed, <m> failed`; 68/68 after round 2 (was
+  17 at round-1 landing). `bash Tools/test-server.sh` — Python tests for
+  `Server/huddle/dashboard` (auto-creates `Tools/.server-venv` with fastapi/httpx/pytest if the
+  system python lacks them); 3/3. `bash Tools/test.sh`/`test-server.sh` + `python3
+  Tools/gen_xcodeproj.py && git diff --exit-code -- '*.pbxproj'` are the Linux-side gates;
+  `build` (xcodebuild) is `platform.build: darwin` in `.harness.json` and only runs for real in
+  CI on Johnny's Mac.
 - Linux Swift toolchain: `/opt/data/.local/swift/swift-6.0.3-RELEASE-debian12/usr/bin`,
   `LD_LIBRARY_PATH=/opt/data/.local/swift/shimlib`.
 - Deploy: none (runs from Xcode / `Tools/run-app.sh` on his Mac).
-- Verified commands (this box, 2026-12-25): `bash Tools/test.sh` (17 passed), `bash
-  Tools/test-server.sh` (3 passed), `python3 Tools/gen_xcodeproj.py` (unchanged/written,
-  self-checks clean), `python3 /opt/data/skills/.../pbxcheck.py` (0 dangling refs, 0 missing file
-  refs), `harness doctor --save` (test PASS, server PASS, build FAIL as a committed
-  `known_failure` — darwin-only, not runnable on this Linux box). Not yet verified: any real
-  Xcode build/test/launch on a Mac (next: the first CI run on `MacBook-Pro-agenthuddle`).
+- Verified commands (this box, 2026-12-25 round 2): `bash Tools/test.sh` (68 passed), `bash
+  Tools/test-server.sh` (3 passed), `python3 Tools/gen_xcodeproj.py` (60 app + 11 test files,
+  self-checks clean), `pbxcheck.py` (0 dangling refs, 0 missing file refs), `harness doctor
+  --save` (test/server PASS, build FAIL as the committed `known_failure` — darwin-only). Round-1
+  CI (run 51796548385) was green on a Mac build; round 2 re-verifies CI on the new head after
+  this landing.
 - Repo layout: `Agent Huddle/Core/**` (Foundation-only, compiled by both the app target and
-  `Tools/CorePackage`, module `HuddleCore`): `Contract/` (the feed's wire types —
-  `docs/design/feed-contract.md` is the JSON doc), `Demo/DemoTeam.swift` (deterministic
-  `HUDDLE_DEMO` feed), `Presentation/` (RowText/DetailText, list/detail lanes),
-  `Rules/` (RequestRules/AttentionRules/GroupingRules, requests/shell/feed lanes), `Auth/` (PKCE
-  maths, auth lane), `Feed/` (client+staleness, feed lane), `Answer/` (`/api/ws` frame building,
-  answer lane). `Agent Huddle/App/**` + `Agent Huddle/UI/**`: SwiftUI/AppKit (`HuddleStore`,
-  `AgentHuddleApp`/`AppDelegate`, `SnapshotRunner` are PM-owned; `App/Shell`, `App/Auth`,
-  `App/Answer`, `UI/List`, `UI/Detail`, `UI/Requests`, `UI/Settings` are per-lane stubs;
-  `UI/HuddleRoot.swift` + `UI/Components.swift` are shared/PM-owned, ported from the MIT source).
-  `Agent HuddleTests/**`: one suite, dual import (`HuddleCore` on Linux / `@testable import
-  Agent_Huddle` in Xcode). `Server/huddle/dashboard/`: the VPS feed plugin (stub feed today).
+  `Tools/CorePackage`, module `HuddleCore`): `Contract/` (the feed's wire types, incl.
+  `StoredSession` — `docs/design/feed-contract.md` is the JSON doc), `Demo/DemoTeam.swift`
+  (deterministic `HUDDLE_DEMO` feed), `Presentation/` (`StatusText` shared + `RowText`/
+  `DetailText`, list/detail lanes), `Rules/` (`RequestRules`/`AttentionRules`/`GroupingRules`,
+  requests/shell/feed lanes), `Auth/` (PKCE maths, auth lane), `Feed/` (client+staleness, feed
+  lane), `Answer/` (`/api/ws` frame building, answer lane), `Store/` (NEW round 2, PM-owned:
+  `PollingRules`/`FeedDiff`/`QueueRules`/`ColorAssignment`/`NavigationRules`/`AnswerOutcome`/
+  `LinkLineText` — the pure helpers only `HuddleStore` calls). `Agent Huddle/App/**` +
+  `Agent Huddle/UI/**`: SwiftUI/AppKit (`AppSettings`, `HuddleStore`, `AgentHuddleApp`/
+  `AppDelegate`, `SnapshotRunner` are PM-owned; `App/Shell`, `App/Auth` incl. `SessionController`,
+  `App/Answer`, `App/Feed` (NEW, feed lane), `UI/List`, `UI/Detail`, `UI/Requests`, `UI/Settings`
+  are per-lane; `UI/HuddleRoot.swift` + `UI/Components.swift` are shared/PM-owned, ported from
+  the MIT source). `Agent HuddleTests/**`: one suite, dual import (`HuddleCore` on Linux /
+  `@testable import Agent_Huddle` in Xcode); `SnapshotRunnerTests.swift` is guarded
+  `#if canImport(HuddleCore)` (empty) / `#else` (real AppKit test, Mac only). `Server/huddle/dashboard/`: the VPS feed plugin (stub feed today).
 - Dashboard facts measured 2026-12-25: `/api/status` public, `auth_flows` = cookie + native_pkce, providers drain-secret + nous, version 1.1.0; every other path 401 without sign-in (real and bogus alike).
 - Team data on the VPS the feed reads: `/opt/data/cache/delegation/live/<deleg>/manifest.json` + `task-N.log` (`PROGRESS: NN% — step` lines), `/opt/data/dev-team/harness/runs/`, swarm boards, `/opt/data/cache/progress`, `/opt/data/sessions/sessions.json`, `/opt/data/dev-team/registry.md` (channel → project).
 - Dashboard plugins already on this box that overlap the feed: `founder-os` (`/roster`, `/stats`, `/feed`, `/conductor`, websocket `/events`; source `/opt/data/projects/founder-os`), `org-console` (`/org`), `harness` (`/runs`). The feed lane reads these FIRST and reuses or extends one where it fits (Johnny: extend the surface that exists before adding one); a new `huddle` plugin only for what none of them returns.
@@ -80,6 +89,9 @@
 - Agent logs can contain tokens: the feed caps log tails and redacts secrets before returning them.
 - `hermes config set plugins.enabled` replaces the whole list: read the current list and append.
 - Another public app has the same name (the MIT one this look comes from). Ours has its own bundle id, so both can be installed side by side.
+- A `DispatchQueue`/bare `Task` closure is NOT automatically main-actor-isolated even when it runs on the main queue — `SnapshotRunner`'s round-1 bug (18 compile errors) came from this; mark the whole type `@MainActor` and use `Task { @MainActor in ... }` for any delay, never `DispatchQueue.main.asyncAfter` inside an `@MainActor` type that touches `HuddleStore`.
+- `xcodebuild`'s `build-for-testing`/`test-without-building` need an explicit `-derivedDataPath` matching whatever later step (an "App opens" check, `Tools/run-app.sh`) expects to find the built product at — the default DerivedData location is NOT `.build/xcode/...`.
+- The real gateway's wire never matches a guess: before inventing a contract shape, grep `/opt/hermes` (read-only) for the actual `Params`/`Result` pydantic models and the handler that builds the dict it publishes.
 
 ## People / integrations / external context
 - Johnny's Mac: `/Users/jarguelles/Documents/AgentHuddle` (repos are siblings under Documents). Apple Silicon, macOS 27.2, Xcode 27.2.

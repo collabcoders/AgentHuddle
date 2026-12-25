@@ -11,12 +11,36 @@ struct HuddleRoot: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            linkLine
             scroll { content }
         }
         .frame(width: 340)
         .background(solidBackground ? Color.huddleBackground : Color.clear)
         .foregroundStyle(Color.white)
         .environment(\.colorScheme, .dark)
+    }
+
+    /// D12 / round-2 item G: one line under the header when signed out, stale or failed, with
+    /// one button ("Sign in"/"Retry") — pure text from `Core/Store/LinkLineText.swift`. Hidden on
+    /// the Settings screen itself (which already shows the same connection state).
+    @ViewBuilder
+    private var linkLine: some View {
+        if store.route != .settings, let text = LinkLineText.line(for: store.linkState) {
+            HStack(spacing: 8) {
+                Text(text)
+                    .font(.system(size: 11))
+                    .foregroundStyle(store.linkState == .signedOut ? Color.huddleDim : Color.red.opacity(0.85))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                Spacer(minLength: 4)
+                if let buttonLabel = LinkLineText.buttonLabel(for: store.linkState) {
+                    PillButton(title: buttonLabel) { store.openSettings() }
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.huddleInset)
+        }
     }
 
     @ViewBuilder

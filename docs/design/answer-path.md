@@ -1,61 +1,91 @@
 # Answer path — how an Allow/Deny/Send gets back to the gateway
 
-Scaffold status: unproven (`docs/design/link-probe.md` items 2 and 3). This document is the
-shape the answer lane implements against; `Core/Answer/AnswerFrames.swift` already builds these
-frames from a `RequestAnswer` (real code, real tests pending from the answer lane).
+Round 2 (PM review `scaffold-round2.md` item D): the frames below were rewritten to match the
+real gateway contract (`/opt/hermes`, read-only — never import or call the running gateway).
+The round-1 version of this document invented `allow`/`note`/`answers` fields that the gateway
+would have refused; every shape here is cited to its source.
 
 ## Wire
 
 The gateway keeps an open-prompt table per session (`gateway/session_pending_controls.py`) and
 publishes `clarify.request` / `approval.request` events over the dashboard's `/api/ws` socket.
 Hermes Desktop answers on the same socket with the RPC methods `clarify.respond` /
-`approval.respond`. Agent Huddle does the same thing as a second client.
+`approval.respond`. Agent Huddle does the same thing as a second client. Every JSON-RPC request
+needs its own `id`; the reply is `{status: "resolved" | "already_resolved", prompt_id}`
+(`PromptResponseResult`, `/opt/hermes/tui_gateway/contracts/canonical.py:498-500`).
 
 ### `approval.respond` (a `.permission` `HuddleRequest`)
 
+Params = `CanonicalApprovalParams`
+(`/opt/hermes/tui_gateway/contracts/canonical_sessions.py:397-402`, registered as
+`approval.respond` at line 443):
+
 ```json
 {
   "jsonrpc": "2.0",
+  "id": 7,
   "method": "approval.respond",
   "params": {
-    "prompt_id": "<HuddleRequest.id>",
     "session_id": "<HuddleRequest.sessionId>",
     "execution_generation": "<HuddleRequest.executionGeneration>",
-    "allow": true,
-    "note": null
+    "prompt_id": "<HuddleRequest.id>",
+    "choice": "once"
   }
 }
 ```
 
-`allow: false` + a non-null `note` is Deny with the optional explanation (D6).
+`choice` must be one of the prompt's own `HuddleRequest.choices` — there is no `allow` boolean
+and no free-text `note`. `"deny"` is always present in `choices`
+(`gateway/session_pending_controls.py:54`), so Deny is simply picking that token; Allow is
+`"once"` (or `"session"`/`"always"` when offered). A prompt that lists `jobs`
+(`HuddleRequest.hasJobs`) also needs `include` (the 1-based job indices to keep,
+`session_pending_controls.py:166-181`) on an allow — this app never builds `include`, so such a
+card offers only Deny and "In Slack", never Allow.
 
 ### `clarify.respond` (a `.question` `HuddleRequest`)
 
+Params = `ClarifyRespondParams` (`/opt/hermes/tui_gateway/contracts/canonical.py:491-495`):
+
 ```json
 {
   "jsonrpc": "2.0",
+  "id": 8,
   "method": "clarify.respond",
   "params": {
-    "prompt_id": "<HuddleRequest.id>",
     "session_id": "<HuddleRequest.sessionId>",
     "execution_generation": "<HuddleRequest.executionGeneration>",
-    "answers": { "<question id>": ["<picked option label or free text>", "..."] }
+    "prompt_id": "<HuddleRequest.id>",
+    "answer": "once"
   }
 }
 ```
 
+`answer` is ONE string — never a dictionary of question-id -> answers (a clarify prompt is
+always a single question, `CanonicalPendingPrompt.question`/`multi_select`,
+`canonical_sessions.py:139-140`; a multi-question `AskUserQuestion` call without `clarify_batch`
+becomes several separate prompts, each with its own `prompt_id` —
+`canonical_sessions.py:324-326`). An empty `answer` is the gateway's own documented skip
+(`gateway/session_pending_controls.py:155-156`) — this app never sends that automatically.
+Multi-select answers are a JSON-array-string of the picked labels, in pick order, de-duplicated
+— exactly `approval/clarify_gateway.py::_coerce_multi_select_text`'s own encoding
+(lines 217-234), e.g. `"[\"staging\", \"prod\"]"`. `AnswerFrames.encodeMultiSelect` builds this.
+
 ## Who builds what
 
-- `Core/Answer/AnswerFrames.swift` (done, tested on Linux by the scaffold's call sites — the
-  answer lane adds its own `AnswerTests.swift` suite): pure `RequestAnswer` -> JSON-frame mapping.
-- `App/Answer/AnswerSocket.swift` (stub): the answer lane adds the real
-  `URLSessionWebSocketTask` connection to `wss://<dashboard>/api/ws`, auth (Bearer token from
-  `TokenStore`), reconnect-with-backoff, and matching responses back to the request that sent
-  them.
-- `App/HuddleStore.swift` already calls into a `RequestResponder` for `allow`/`deny`/
-  `sendAnswers` — the answer lane's `AnswerSocket` is the real implementation passed in at
-  launch (currently `HuddleStore()`'s default `responder: nil`, a deliberate no-op until the
-  lane wires it up).
+- `Core/Answer/AnswerFrames.swift` (done, tested on Linux — `Agent HuddleTests/AnswerTests.swift`):
+  pure `RequestAnswer` -> JSON-frame mapping, validating `session_id`/`execution_generation`
+  first (`AnswerFrameError.missingSessionId`/`.missingExecutionGeneration` — never sent as `""`
+  or `0`).
+- `App/Answer/AnswerSocket.swift` (stub, builds and validates the real frame + allocates the
+  JSON-RPC `id` today): the answer lane adds the real `URLSessionWebSocketTask` connection to
+  `wss://<dashboard>/api/ws`, auth (Bearer token from `SessionController.validAccessToken()`),
+  reconnect-with-backoff, and matching `{status, prompt_id}` replies back to the request that
+  sent them by the `id` this file already assigns.
+- `App/HuddleStore.swift`'s `respond(_:answer:)` sets a per-request `AnswerOutcome`
+  (`Core/Store/AnswerOutcome.swift`): `.sending` while in flight, `.sent(label)` on success (the
+  row keeps the label 2s, video frame 9's "Allowed ✓"), `.failed(message)` on error (the card and
+  its picks stay so Johnny can retry — `respond` no longer swallows errors with `try?`). In demo
+  mode (no `responder` injected) an answer succeeds locally.
 
 ## Unproven until the answer lane exercises it
 

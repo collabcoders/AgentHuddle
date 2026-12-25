@@ -12,7 +12,7 @@ struct DetailHeader: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 4) {
                     ForEach(store.teammates(of: agent), id: \.id) { other in
-                        MiniRobot(color: .robot(for: other.id), selected: other.id == agent?.id)
+                        MiniRobot(color: store.robotColor(for: other.id), selected: other.id == agent?.id)
                             .onTapGesture { store.openAgent(other) }
                     }
                 }

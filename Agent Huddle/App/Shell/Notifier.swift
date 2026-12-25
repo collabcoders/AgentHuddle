@@ -16,6 +16,11 @@ final class Notifier {
         // no-op stub
     }
 
+    /// Finished-agent notification (round-2 item C: "`Notifier.notify` for both events").
+    func notifyFinished(_ agent: HuddleAgent) {
+        // no-op stub
+    }
+
     func removeAnswered() {
         // no-op stub
     }
