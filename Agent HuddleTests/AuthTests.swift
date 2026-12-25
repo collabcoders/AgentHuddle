@@ -900,6 +900,19 @@ final class LoopbackListenerTests: XCTestCase {
         XCTAssertEqual(code, "real")
     }
 
+    func testErrorParamWithWrongStateDoesNotEndSignIn() async throws {
+        // Round-3 item 4: `state` is checked BEFORE `error` — a page that merely hits this port
+        // with an `error` param but the wrong (or no) `state` must not end the sign-in either.
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "expected")
+        let (_, wrongStatus) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=anything&state=wrong")!)
+        XCTAssertEqual(wrongStatus, 200) // still gets the closing page
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=real&state=expected")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(timeout: 5)
+        XCTAssertEqual(code, "real")
+    }
+
     func testStopBeforeWaitForCallbackStartsStillEndsIt() async throws {
         let listener = LoopbackListener()
         try await listener.bind(expectedState: "s")
@@ -920,16 +933,16 @@ final class LoopbackListenerTests: XCTestCase {
         XCTAssertEqual(code, "early")
     }
 
-    func testProviderErrorEndsSignIn() async throws {
+    func testProviderErrorWithMatchingStateIsAFixedSentenceNeverURLText() async throws {
         let listener = LoopbackListener()
         try await listener.bind(expectedState: "xyz")
         async let waiting = listener.waitForCallback(timeout: 5)
-        _ = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=access_denied&state=xyz")!)
+        _ = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=some_attacker_text&state=xyz")!)
         do {
             _ = try await waiting
-            XCTFail("expected a provider error")
+            XCTFail("expected a spoofedError")
         } catch {
-            XCTAssertEqual(error as? LoopbackError, .provider("access_denied"))
+            XCTAssertEqual(error as? LoopbackError, .spoofedError)
         }
     }
 }

@@ -18,8 +18,13 @@ enum LoopbackError: Error, Equatable, Sendable {
     case bindFailed
     /// The callback's `state` didn't match what this sign-in sent — CSRF/stale-link protection.
     case stateMismatch
-    /// The provider sent back an `error` query param (e.g. the user denied/cancelled upstream).
     case provider(String)
+    /// Round-3 item 4: the real server never sends `error` to the loopback redirect — it answers
+    /// 400 itself (`routes.py:487`). A callback with a MATCHING `state` and an `error` query
+    /// param can therefore only be a spoofed hit (some other page that guessed or leaked the
+    /// state), never a genuine provider error — the one sentence this maps to is always fixed,
+    /// never the query string's own (attacker-controlled) text.
+    case spoofedError
     case timedOut
     /// `stop()` was called (cancelling, or a second sign-in started) while a callback was pending.
     case cancelled
@@ -206,14 +211,19 @@ final class LoopbackListener: LoopbackListening {
         for item in components.queryItems ?? [] where item.value != nil {
             values[item.name] = item.value
         }
-        if let error = values["error"] {
-            respond(connection, thenFinish: .failure(LoopbackError.provider(error)))
-            return
-        }
+        // Round-3 item 4: check `state` FIRST for every callback, including one with `error` set
+        // — the old order let ANY page that merely hit this port (no state needed at all) end
+        // the sign-in and show its own URL text in the app.
         guard let state = values["state"], state == expectedState else {
             // Round-2 item 1: wrong/missing state gets the SAME page (never reveals which
             // outcome) but must NOT end the sign-in — could be a stray or replayed hit.
             respondWithoutFinishing(connection)
+            return
+        }
+        if values["error"] != nil {
+            // The real server never sends `error` here (`routes.py:487` answers 400 itself) —
+            // this can only be spoofed. One fixed sentence; never the query string's own text.
+            respond(connection, thenFinish: .failure(LoopbackError.spoofedError))
             return
         }
         guard let code = values["code"] else {

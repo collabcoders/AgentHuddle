@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 20:33 — auth lane (round 3): item 4 — state checked before error, fixed sentence
+- What changed: `LoopbackListener.handle` now checks `state` FIRST for every callback, including
+  one with an `error` query param — the old order let ANY page that merely hit this port (no
+  matching `state` needed at all) end the sign-in and show its own URL text in the app. Added
+  `LoopbackError.spoofedError` (the real server never sends `error` to the loopback redirect —
+  it answers 400 itself, `routes.py:487` — so a matching-`state` hit with `error` set can only be
+  spoofed); `SessionController.message(for:)` maps it to one fixed sentence, never the query
+  string's own text. `.provider(String)` is kept only for "missing code" (an internal fixed
+  string this app wrote itself, never from the URL).
+- Tests (Mac-only, not in the Linux-visible 205): renamed `testProviderErrorEndsSignIn` ->
+  `testProviderErrorWithMatchingStateIsAFixedSentenceNeverURLText` (now expects `.spoofedError`),
+  added `testErrorParamWithWrongStateDoesNotEndSignIn` (wrong state + `error` set still just gets
+  the page, a subsequent correct-state request still succeeds).
+- Current state: `bash Tools/test.sh` → 205 passed, 0 failed (unchanged — these are Mac-only).
+- Next steps: `r3-auth.md` items 5-7.
+- Blockers: none.
+
 ## 2026-12-25 20:27 — auth lane (round 3): item 3 — RedirectPolicy requires scheme and port too
 - What changed: `RedirectPolicy.mayFollow` now requires the SAME scheme and port, not just host
   — an https -> http redirect on the same host used to be allowed, which would carry the Bearer

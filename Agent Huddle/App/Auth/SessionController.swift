@@ -398,6 +398,8 @@ final class SessionController {
             return "That sign-in link didn't match this attempt. Try again."
         case LoopbackError.provider(let detail):
             return "Sign-in didn't complete: \(detail)."
+        case LoopbackError.spoofedError:
+            return "Sign-in didn't complete. Try again."
         case LoopbackError.timedOut:
             return "Sign-in timed out. Try again."
         case SessionTransportError.networkError:
