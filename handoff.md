@@ -11,6 +11,17 @@
 
 ## Log
 
+## 2026-12-25 14:12 — scaffold dev
+- What changed: `Core/Demo/DemoTeam.swift` — deterministic `HuddleFeed` builder from an injected
+  `now`, matching the MIT reference's `Demo.swift` variants via `HUDDLE_DEMO`
+  (unset/`1`/`permission`/`question`/`queue`/`long`/`empty`). Default variant: the four video-spec
+  rows verbatim, plus one failed group, one idle group, two groups done >1h ago (8 groups total,
+  PM first in every group). `DemoTeamTests.swift`: 10 tests, one per variant plus determinism.
+- Current state: `swift test --package-path Tools/CorePackage` green, 17/17.
+- Next steps: Presentation/Rules/Auth/Feed/Answer lane stub files + empty XCTestCase per lane,
+  then the App/UI layer, generated pbxproj, CI, docs, claims.json.
+- Blockers: none.
+
 ## 2026-12-25 14:05 — scaffold dev
 - What changed: Core contract types (`Agent Huddle/Core/Contract/*.swift`): AgentRole, AgentState,
   StepKind/StepState, HuddleStep, HuddleProgress, TerminalSnapshot, QuestionOption/HuddleQuestion,
