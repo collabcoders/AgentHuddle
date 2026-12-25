@@ -23,14 +23,18 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(kind, .other)
         let stepState = try decoder.decode(StepState.self, from: Data("\"paused\"".utf8))
         XCTAssertEqual(stepState, .pending)
-        let reqKind = try decoder.decode(RequestKind.self, from: Data("\"unknown\"".utf8))
-        XCTAssertEqual(reqKind, .question)
+        // Round 2 (PM review item D): an unrecognised request kind must decode as `.unknown`,
+        // never `.question` (that would let the user "answer" something the gateway never asked).
+        let reqKind = try decoder.decode(RequestKind.self, from: Data("\"mystery\"".utf8))
+        XCTAssertEqual(reqKind, .unknown)
     }
 
     func testKnownEnumStringsRoundTrip() throws {
         let decoder = JSONDecoder()
         XCTAssertEqual(try decoder.decode(AgentState.self, from: Data("\"needs_permission\"".utf8)), .needsPermission)
         XCTAssertEqual(try decoder.decode(AgentState.self, from: Data("\"asks_question\"".utf8)), .asksQuestion)
+        XCTAssertEqual(try decoder.decode(RequestKind.self, from: Data("\"permission\"".utf8)), .permission)
+        XCTAssertEqual(try decoder.decode(RequestKind.self, from: Data("\"question\"".utf8)), .question)
         let encoder = JSONEncoder()
         let json = String(data: try encoder.encode(AgentState.needsPermission), encoding: .utf8)
         XCTAssertEqual(json, "\"needs_permission\"")
@@ -52,8 +56,30 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(decoded, agent)
     }
 
+    /// Round 2 (item D): `HuddleRequest` gains `choices`/`question`/`multi_select`/`has_jobs`,
+    /// matching `CanonicalPendingPrompt`
+    /// (`/opt/hermes/tui_gateway/contracts/canonical_sessions.py:127-156`).
+    func testHuddleRequestSnakeCaseCodingKeysAndRoundTrip() throws {
+        let request = HuddleRequest(
+            id: "prompt-1", agentId: "agent-1", kind: .question, summary: "Pick one", detail: nil,
+            choices: ["A", "B"], question: "Pick one", multiSelect: true, hasJobs: false,
+            sessionId: "session-1", executionGeneration: 2, createdAt: 100
+        )
+        let data = try JSONEncoder().encode(request)
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(json["agent_id"] as? String, "agent-1")
+        XCTAssertEqual(json["multi_select"] as? Bool, true)
+        XCTAssertEqual(json["has_jobs"] as? Bool, false)
+        XCTAssertEqual(json["session_id"] as? String, "session-1")
+        XCTAssertEqual(json["execution_generation"] as? Int, 2)
+        XCTAssertEqual(json["created_at"] as? Double, 100)
+        XCTAssertEqual(json["choices"] as? [String], ["A", "B"])
+        let decoded = try JSONDecoder().decode(HuddleRequest.self, from: data)
+        XCTAssertEqual(decoded, request)
+    }
+
     func testRequestAnswerRoundTrips() throws {
-        let answers: [RequestAnswer] = [.allow, .deny(note: "not now"), .deny(note: nil), .answers(picks: ["q1": ["Lime"]])]
+        let answers: [RequestAnswer] = [.choice("once"), .choice("deny"), .choice(""), .multiChoice(["A", "B"]), .multiChoice([])]
         for answer in answers {
             let data = try JSONEncoder().encode(answer)
             let decoded = try JSONDecoder().decode(RequestAnswer.self, from: data)
@@ -68,6 +94,19 @@ final class ContractTests: XCTestCase {
             let decoded = try JSONDecoder().decode(LinkState.self, from: data)
             XCTAssertEqual(decoded, state)
         }
+    }
+
+    func testStoredSessionRoundTripsAndExpiry() throws {
+        let session = StoredSession(accessToken: "a", refreshToken: "r", expiresAt: 1000, provider: "nous", userId: "u1", loginId: "l1")
+        let data = try JSONEncoder().encode(session)
+        let json = try JSONSerialization.jsonObject(with: data) as! [String: Any]
+        XCTAssertEqual(json["access_token"] as? String, "a")
+        XCTAssertEqual(json["user_id"] as? String, "u1")
+        XCTAssertEqual(json["login_id"] as? String, "l1")
+        let decoded = try JSONDecoder().decode(StoredSession.self, from: data)
+        XCTAssertEqual(decoded, session)
+        XCTAssertFalse(session.isExpired(now: 500))
+        XCTAssertTrue(session.isExpired(now: 999))
     }
 
     /// Same JSON as the one full example in `docs/design/feed-contract.md` — keep both in sync.
@@ -117,7 +156,10 @@ final class ContractTests: XCTestCase {
                   "kind": "permission",
                   "summary": "Bash: npx hyperframes render . -o out.mp4",
                   "detail": null,
-                  "questions": [],
+                  "choices": ["once", "deny", "session", "always"],
+                  "question": null,
+                  "multi_select": false,
+                  "has_jobs": false,
                   "session_id": "session-abc",
                   "execution_generation": 2,
                   "created_at": 1766668790.0
@@ -138,7 +180,11 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(feed.groups.count, 1)
         XCTAssertEqual(feed.groups[0].agents.first?.role, .pm)
         XCTAssertEqual(feed.groups[0].agents.last?.state, .needsPermission)
-        XCTAssertEqual(feed.groups[0].agents.last?.requests.first?.kind, .permission)
+        let request = feed.groups[0].agents.last?.requests.first
+        XCTAssertEqual(request?.kind, .permission)
+        XCTAssertEqual(request?.choices, ["once", "deny", "session", "always"])
+        XCTAssertNil(request?.question)
+        XCTAssertEqual(request?.hasJobs, false)
         XCTAssertEqual(feed.groups[0].agents[0].progress?.displayString, "3/5 Drafting")
     }
 }

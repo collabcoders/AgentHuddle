@@ -39,6 +39,21 @@ final class DemoTeamTests: XCTestCase {
         XCTAssertEqual(doneOverHourAgo.count, 2)
     }
 
+    /// Round 2 (item F.1): members must NOT be a copy of their PM's progress/steps/terminal.
+    func testMembersHaveTheirOwnDistinctProgressAndStepsFromTheirPm() {
+        let feed = DemoTeam.feed(now: now, variant: nil)
+        for index in DemoTeam.videoRows.indices {
+            let group = feed.groups[index]
+            let pm = group.agents[0]
+            let member = group.agents[1]
+            XCTAssertNotEqual(pm.progress, member.progress, "group \(index)")
+            XCTAssertNotEqual(pm.steps, member.steps, "group \(index)")
+            XCTAssertNotEqual(pm.terminal, member.terminal, "group \(index)")
+            XCTAssertFalse(member.steps.isEmpty, "group \(index)")
+            XCTAssertNotNil(member.progress, "group \(index)")
+        }
+    }
+
     func testEveryGroupHasPmFirstAndAtLeastOneMember() {
         for variant in [nil, "1", "permission", "question", "queue", "long"] {
             let feed = DemoTeam.feed(now: now, variant: variant)
@@ -55,22 +70,34 @@ final class DemoTeamTests: XCTestCase {
         XCTAssertTrue(feed.groups.isEmpty)
     }
 
-    func testPermissionVariantHasOnePermissionRequest() {
+    /// Round 2 (item F.1): the attention variants must show the full four-row (well, 8-group)
+    /// list, not a list of one group — the video never collapses the list down to show a card.
+    func testAttentionVariantsShowTheFullEightGroupList() {
+        for variant in ["permission", "question", "queue", "long"] {
+            let feed = DemoTeam.feed(now: now, variant: variant)
+            XCTAssertEqual(feed.groups.count, 8, "variant \(variant)")
+        }
+    }
+
+    func testPermissionVariantHasOnePermissionRequestWithGatewayChoices() {
         let feed = DemoTeam.feed(now: now, variant: "permission")
         let requests = feed.groups.flatMap { $0.agents.flatMap(\.requests) }
         XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(requests[0].kind, .permission)
         XCTAssertTrue(requests[0].summary.hasPrefix("Bash:"))
+        XCTAssertTrue(requests[0].choices.contains("deny"))
+        XCTAssertNil(requests[0].question)
+        XCTAssertFalse(requests[0].hasJobs)
     }
 
-    func testQuestionVariantHasOneQuestionWithOptions() {
+    func testQuestionVariantHasOneQuestionWithChoices() {
         let feed = DemoTeam.feed(now: now, variant: "question")
         let requests = feed.groups.flatMap { $0.agents.flatMap(\.requests) }
         XCTAssertEqual(requests.count, 1)
         XCTAssertEqual(requests[0].kind, .question)
-        XCTAssertEqual(requests[0].questions.count, 1)
-        XCTAssertEqual(requests[0].questions[0].options.count, 3)
-        XCTAssertFalse(requests[0].questions[0].multiSelect)
+        XCTAssertNotNil(requests[0].question)
+        XCTAssertEqual(requests[0].choices.count, 3)
+        XCTAssertFalse(requests[0].multiSelect)
     }
 
     func testQueueVariantHasThreeQueuedRequests() {

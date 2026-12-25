@@ -2,14 +2,11 @@ import Foundation
 
 /// Pure text for list/team rows (list lane owns this file).
 public enum RowText {
-    /// The subtitle shown under a row's title: the open request kind if any, else status line.
+    /// The subtitle shown under a row's title: lower case, video-verbatim via `StatusText`
+    /// (`Core/Presentation/StatusText.swift`, round-2 item E) — the one place list and detail
+    /// share so the two screens can never disagree.
     public static func subtitle(for agent: HuddleAgent) -> String {
-        if let request = agent.requests.first {
-            return request.kind == .question ? "Asks a question" : "Needs permission"
-        }
-        if agent.state == .done { return "Done · waiting for you" }
-        if agent.state == .failed { return "Failed" }
-        return agent.statusLine
+        StatusText.subtitle(for: agent)
     }
 
     /// The group row's own subtitle: its PM's subtitle (PM is first per the `HuddleGroup` contract).

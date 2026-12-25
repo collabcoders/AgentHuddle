@@ -2,8 +2,10 @@ import Foundation
 
 /// Pure text for the detail screen (detail lane owns this file).
 public enum DetailText {
+    /// Lower case, video-verbatim via `StatusText` (round-2 item E) — the same source `RowText`
+    /// uses.
     public static func headerSubtitle(for agent: HuddleAgent) -> String {
-        RowText.subtitle(for: agent)
+        StatusText.subtitle(for: agent)
     }
 
     /// One plain line per step for the checklist (the real checklist UI picks its own icon from

@@ -11,6 +11,52 @@
 
 ## Log
 
+## 2026-12-25 — scaffold dev round 2 — item D (contract) + B's pure Store helpers + E's StatusText
+- What changed (PM review `scaffold-round2.md` @ 9e5c423): read `/opt/hermes/tui_gateway/contracts/canonical.py`
+  (`ClarifyRespondParams`), `canonical_sessions.py` (`CanonicalApprovalParams`,
+  `CanonicalPendingPrompt`), `gateway/session_pending_controls.py`, `approval/clarify_gateway.py`
+  (read-only, never touched the running gateway). Rewrote the contract to match:
+  `HuddleRequest` gains `choices: [String]`, `question: String?`, `multiSelect: Bool`,
+  `hasJobs: Bool`; dropped the invented `questions: [HuddleQuestion]` (the real wire is one
+  request = one question, or none). Deleted `QuestionOption`/`HuddleQuestion` (no longer map to
+  anything real). `RequestKind` gains `.unknown` (unrecognised kind strings now decode there,
+  never `.question` — a `.question` fallback would let the user "answer" something invented).
+  `RequestAnswer` collapsed to `.choice(String)` / `.multiChoice([String])` (Allow/Deny are both
+  just picking one of the prompt's own `choices`; no more separate deny-note state).
+  `AnswerFrames` rewritten to the real `approval.respond`/`clarify.respond` shapes (`session_id`,
+  `execution_generation`, `prompt_id`, `choice`/`answer`, a JSON-RPC `id`); missing
+  `session_id`/`execution_generation` now `throw` (`AnswerFrameError`) instead of silently
+  sending `""`/`0`. Multi-select answer is the gateway's own JSON-array-string encoding
+  (`AnswerFrames.encodeMultiSelect`, matches `approval/clarify_gateway.py:217-234`). New
+  `Core/Contract/StoredSession.swift` (access/refresh token, expiry, provider, user_id, login_id)
+  replaces the three-value tuple `TokenStore` used. `PKCE.authorizeURL` gains `state`;
+  `PKCE.challenge(for:)` now `throws` (`PKCEError.challengeNotImplemented`) instead of returning
+  the verifier unchanged (that looked finished and was cryptographically wrong).
+  `FeedClient.tokenProvider` is now `async throws -> String`. `RequestRules` (requests lane) and
+  `GroupingRules` (feed lane) rewritten onto the new shapes; `GroupingRules`'s dismissal is now
+  one `[String: Double]` (id -> time crossed off) covering both groups and agents, with the
+  return-when-working-or-has-a-request rule (item B.4, tested). New PM-owned `Core/Store/`:
+  `PollingRules`, `FeedDiff`, `QueueRules`, `ColorAssignment` (ported from the MIT
+  `HuddleStore.assignColors`), `NavigationRules`, `AnswerOutcome`/`AnswerResultText`,
+  `LinkLineText` — the pure helpers `App/HuddleStore.swift` needs for items B/G (not written yet
+  this commit). New `Core/Presentation/StatusText.swift` (item E): the one lower-case,
+  video-verbatim source (`needs permission`, `asks a question`) `RowText` and `DetailText` both
+  now delegate to. `DemoTeam` rewritten: attention variants (`permission`/`question`/`queue`/
+  `long`) now return the full 8-group list with the request attached to the matching row (item
+  F.1), and every member gets its own distinct steps/terminal/progress instead of a copy of its
+  PM's.
+- Current state: `bash Tools/test.sh` 68/68 (was 17), `harness doctor --save` updated
+  `baseline.tests` 17 -> 68, `build` still the one committed `known_failure` (darwin-only). Every
+  new/changed Core file has real tests (`ContractTests`, `DemoTeamTests`, `AnswerTests`,
+  `AuthTests`, `RequestRulesTests`, `FeedTests`, `RowTextTests`, `DetailTextTests`, new
+  `StoreRulesTests`). Nothing in App/UI updated yet — this commit is Core-only, so the app does
+  not compile against it yet on a Mac (next commits: `App/HuddleStore.swift` rewrite, then
+  App/UI call sites).
+- Next steps: B (HuddleStore rewiring), A (AppSettings + demo-by-default), C (AppDelegate), E
+  (Components look fixes), G (link line in HuddleRoot), F (snapshot variants + sizing + blank
+  check), then docs/claims/CI.
+- Blockers: none.
+
 ## 2026-12-25 16:25 — scaffold dev — CI GREEN (run 51796147442, head 41cd78e)
 - CI result: `build-test` job SUCCEEDED on `MacBook-Pro-agenthuddle`. Build: `** TEST BUILD
   SUCCEEDED **`. Test: `Executed 17 tests, with 0 failures` (matches `baseline.tests: 17` — the

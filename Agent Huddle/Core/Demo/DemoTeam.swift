@@ -2,7 +2,10 @@ import Foundation
 
 /// Deterministic demo data (D10) so every screen can be judged without a live VPS connection,
 /// and so CI can open the app. Mirrors the MIT reference's `Demo.swift` variants (`HUDDLE_DEMO`):
-/// `1` (default/unset), `permission`, `question`, `queue`, `long`, `empty`.
+/// `1` (default/unset), `permission`, `question`, `queue`, `long`, `empty`. Round 2 (item F.1):
+/// the attention variants show the FULL four-row list (as the video does — frames 8/10 expand a
+/// row inline, they never collapse the list to one group), with each member keeping its OWN
+/// steps/terminal/progress rather than a copy of its PM's.
 public enum DemoTeam {
     /// One row of the reference video's four groups (`docs/reference/video-spec.md`), verbatim.
     public struct VideoRow {
@@ -22,8 +25,8 @@ public enum DemoTeam {
     ]
 
     /// Reads `HUDDLE_DEMO` from the environment (nil when the app isn't in demo mode at all;
-    /// callers treat nil the same as any other unset-variant value — the shell lane decides
-    /// whether demo mode is active via a separate Settings toggle / nil check).
+    /// `App/AppSettings.swift` decides whether demo mode is active otherwise — it defaults TRUE
+    /// until a dashboard URL is saved, round-2 item A).
     public static var envVariant: String? {
         ProcessInfo.processInfo.environment["HUDDLE_DEMO"]
     }
@@ -31,27 +34,28 @@ public enum DemoTeam {
     /// Builds the demo feed for one `HUDDLE_DEMO` variant. `variant` nil or `"1"` = the full
     /// base team (four video rows + failed + idle + two done-over-an-hour-ago).
     public static func feed(now: Double, variant: String?) -> HuddleFeed {
+        let base = baseGroups(now: now)
         switch variant {
         case "empty":
             return HuddleFeed(version: 1, generatedAt: now, groups: [])
         case "permission":
-            return HuddleFeed(version: 1, generatedAt: now, groups: [permissionGroup(now: now)])
+            return HuddleFeed(version: 1, generatedAt: now, groups: attaching([permissionRequest(now: now)], toGroupAt: 2, in: base))
         case "question":
-            return HuddleFeed(version: 1, generatedAt: now, groups: [questionGroup(now: now)])
+            return HuddleFeed(version: 1, generatedAt: now, groups: attaching([questionRequest(now: now)], toGroupAt: 1, in: base))
         case "queue":
-            return HuddleFeed(version: 1, generatedAt: now, groups: [queueGroup(now: now)])
+            return HuddleFeed(version: 1, generatedAt: now, groups: attaching(queueRequests(now: now), toGroupAt: 0, in: base))
         case "long":
-            return HuddleFeed(version: 1, generatedAt: now, groups: [longCommandGroup(now: now)])
+            return HuddleFeed(version: 1, generatedAt: now, groups: attaching([longRequest(now: now)], toGroupAt: 3, in: base))
         default:
-            return HuddleFeed(version: 1, generatedAt: now, groups: baseGroups(now: now))
+            return HuddleFeed(version: 1, generatedAt: now, groups: base)
         }
     }
 
-    // MARK: - Base team (variant "1" / unset)
+    // MARK: - Base team (variant "1" / unset / every attention variant's starting point)
 
     private static func baseGroups(now: Double) -> [HuddleGroup] {
         var groups = videoRows.enumerated().map { index, row in
-            workingGroup(id: "demo-video-\(index)", row: row, now: now)
+            workingGroup(index: index, row: row, now: now)
         }
         groups.append(failedGroup(now: now))
         groups.append(idleGroup(now: now))
@@ -60,12 +64,16 @@ public enum DemoTeam {
         return groups
     }
 
-    private static func workingGroup(id: String, row: VideoRow, now: Double) -> HuddleGroup {
+    private static func workingGroup(index: Int, row: VideoRow, now: Double) -> HuddleGroup {
+        let id = "demo-video-\(index)"
+        let profile = memberProfiles[index % memberProfiles.count]
         let pm = pmAgent(id: "\(id)-pm", groupId: id, title: row.title, statusLine: row.statusLine,
                          completed: row.completed, total: row.total, label: row.label, now: now)
-        let dev = memberAgent(id: "\(id)-dev-1", groupId: id, role: .developer, title: "Dev 1",
-                               statusLine: "Implementing", state: .working,
-                               progress: HuddleProgress(completed: row.completed, total: row.total, label: row.label, percent: nil), now: now)
+        let dev = HuddleAgent(
+            id: "\(id)-dev-1", groupId: id, role: .developer, title: profile.title, statusLine: profile.statusLine,
+            state: .working, progress: profile.progress, steps: profile.steps, terminal: profile.terminal,
+            slackUrl: nil, requests: [], updatedAt: now
+        )
         return HuddleGroup(id: id, title: row.title, slackUrl: "https://slack.example/archives/\(id)", agents: [pm, dev])
     }
 
@@ -93,77 +101,70 @@ public enum DemoTeam {
         return HuddleGroup(id: id, title: title, slackUrl: "https://slack.example/archives/\(id)", agents: [pm])
     }
 
-    // MARK: - Attention variants
+    // MARK: - Attaching a request onto an existing base group's developer (F.1)
 
-    private static func permissionGroup(now: Double) -> HuddleGroup {
-        let id = "demo-permission"
-        let request = HuddleRequest(
-            id: "demo-perm-1", agentId: "\(id)-dev-1", kind: .permission,
-            summary: "Bash: npx hyperframes render . -o out.mp4", detail: nil, questions: [],
+    /// Returns `groups` with `requests` attached to the developer (`agents[1]`) of
+    /// `groups[groupIndex]`, its state/status line updated to match the first request's kind.
+    private static func attaching(_ requests: [HuddleRequest], toGroupAt groupIndex: Int, in groups: [HuddleGroup]) -> [HuddleGroup] {
+        var groups = groups
+        let group = groups[groupIndex]
+        var agents = group.agents
+        var dev = agents[1]
+        let newState: AgentState = (requests.first?.kind == .question) ? .asksQuestion : .needsPermission
+        dev = HuddleAgent(
+            id: dev.id, groupId: dev.groupId, role: dev.role, title: dev.title,
+            statusLine: newState == .asksQuestion ? "asks a question" : "needs permission",
+            state: newState, progress: dev.progress, steps: dev.steps, terminal: dev.terminal,
+            slackUrl: dev.slackUrl, requests: requests, updatedAt: requests.first?.createdAt ?? dev.updatedAt
+        )
+        agents[1] = dev
+        groups[groupIndex] = HuddleGroup(id: group.id, title: group.title, slackUrl: group.slackUrl, agents: agents)
+        return groups
+    }
+
+    // MARK: - Requests (shape matches `CanonicalPendingPrompt`, item D)
+
+    private static func permissionRequest(now: Double) -> HuddleRequest {
+        HuddleRequest(
+            id: "demo-perm-1", agentId: "demo-video-2-dev-1", kind: .permission,
+            summary: "Bash: npx hyperframes render . -o out.mp4", detail: nil,
+            choices: ["once", "deny", "session", "always"], question: nil, multiSelect: false, hasJobs: false,
             sessionId: "demo-session-1", executionGeneration: 1, createdAt: now
         )
-        let dev = memberAgent(id: "\(id)-dev-1", groupId: id, role: .developer, title: "Dev 1",
-                               statusLine: "needs permission", state: .needsPermission, progress: nil, now: now, requests: [request])
-        let pm = pmAgent(id: "\(id)-pm", groupId: id, title: "Idea Scout", statusLine: "Scoring 140 videos",
-                         completed: 4, total: 6, label: "Scoring", now: now)
-        return HuddleGroup(id: id, title: "Idea Scout", slackUrl: "https://slack.example/archives/\(id)", agents: [pm, dev])
     }
 
-    private static func questionGroup(now: Double) -> HuddleGroup {
-        let id = "demo-question"
-        let question = HuddleQuestion(
-            id: "demo-q-1", header: "HOOK", text: "Which hook should I use?",
-            options: [
-                QuestionOption(label: "The pain one", detail: nil),
-                QuestionOption(label: "The number one", detail: nil),
-                QuestionOption(label: "The question one", detail: nil),
-            ],
-            multiSelect: false
-        )
-        let request = HuddleRequest(
-            id: "demo-question-1", agentId: "\(id)-dev-1", kind: .question,
-            summary: question.text, detail: nil, questions: [question],
+    private static func questionRequest(now: Double) -> HuddleRequest {
+        HuddleRequest(
+            id: "demo-question-1", agentId: "demo-video-1-dev-1", kind: .question,
+            summary: "Which hook should I use?", detail: nil,
+            choices: ["The pain one", "The number one", "The question one"],
+            question: "Which hook should I use?", multiSelect: false, hasJobs: false,
             sessionId: "demo-session-2", executionGeneration: 1, createdAt: now
         )
-        let dev = memberAgent(id: "\(id)-dev-1", groupId: id, role: .developer, title: "Dev 1",
-                               statusLine: "asks a question", state: .asksQuestion, progress: nil, now: now, requests: [request])
-        let pm = pmAgent(id: "\(id)-pm", groupId: id, title: "Breakdown reel", statusLine: "Reading the transcript",
-                         completed: 2, total: 5, label: "Watching", now: now)
-        return HuddleGroup(id: id, title: "Breakdown reel", slackUrl: "https://slack.example/archives/\(id)", agents: [pm, dev])
     }
 
-    private static func queueGroup(now: Double) -> HuddleGroup {
-        let id = "demo-queue"
+    private static func queueRequests(now: Double) -> [HuddleRequest] {
         let commands = ["docker compose up -d postgres", "npm run test:integration", "rm -rf .cache/jest"]
-        let requests = commands.enumerated().map { index, command in
+        return commands.enumerated().map { index, command in
             HuddleRequest(
-                id: "demo-queue-\(index)", agentId: "\(id)-dev-1", kind: .permission,
-                summary: "Bash: \(command)", detail: nil, questions: [],
+                id: "demo-queue-\(index)", agentId: "demo-video-0-dev-1", kind: .permission,
+                summary: "Bash: \(command)", detail: nil, choices: ["once", "deny", "session", "always"],
+                question: nil, multiSelect: false, hasJobs: false,
                 sessionId: "demo-session-3", executionGeneration: 1, createdAt: now - Double(commands.count - index)
             )
         }
-        let dev = memberAgent(id: "\(id)-dev-1", groupId: id, role: .developer, title: "Dev 1",
-                               statusLine: "needs permission", state: .needsPermission, progress: nil, now: now, requests: requests)
-        let pm = pmAgent(id: "\(id)-pm", groupId: id, title: "Polish · Watch Videos", statusLine: "Rendering animations",
-                         completed: 5, total: 7, label: "Animations", now: now)
-        return HuddleGroup(id: id, title: "Polish · Watch Videos", slackUrl: "https://slack.example/archives/\(id)", agents: [pm, dev])
     }
 
-    private static func longCommandGroup(now: Double) -> HuddleGroup {
-        let id = "demo-long"
+    private static func longRequest(now: Double) -> HuddleRequest {
         let command = """
         cd /Users/demo/projects/notes-app && rm -rf .vitest node_modules/.cache && git add -A && git commit -q -m "fix: quit works on the first try when a note has unsaved changes and the window is pinned on top" && git push origin HEAD:refs/heads/feature/very-long-branch-name-for-quit-dialog-fix --force-with-lease
         """
-        let request = HuddleRequest(
-            id: "demo-long-1", agentId: "\(id)-dev-1", kind: .permission,
-            summary: "Bash: \(command)", detail: "Commit and push the quit fix", questions: [],
+        return HuddleRequest(
+            id: "demo-long-1", agentId: "demo-video-3-dev-1", kind: .permission,
+            summary: "Bash: \(command)", detail: "Commit and push the quit fix",
+            choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
             sessionId: "demo-session-4", executionGeneration: 1, createdAt: now
         )
-        let dev = memberAgent(id: "\(id)-dev-1", groupId: id, role: .developer, title: "Dev 1",
-                               statusLine: "needs permission", state: .needsPermission, progress: nil, now: now, requests: [request])
-        let pm = pmAgent(id: "\(id)-pm", groupId: id, title: "Cheat sheet · Tokens", statusLine: "Writing the draft",
-                         completed: 3, total: 5, label: "Drafting", now: now)
-        return HuddleGroup(id: id, title: "Cheat sheet · Tokens", slackUrl: "https://slack.example/archives/\(id)", agents: [pm, dev])
     }
 
     // MARK: - Agent builders
@@ -175,22 +176,11 @@ public enum DemoTeam {
         HuddleAgent(
             id: id, groupId: groupId, role: .pm, title: title, statusLine: statusLine, state: state,
             progress: (completed == nil && total == nil) ? nil : HuddleProgress(completed: completed, total: total, label: label, percent: nil),
-            steps: demoSteps(prefix: id), terminal: demoTerminal(), slackUrl: nil, requests: [], updatedAt: now
+            steps: pmSteps(prefix: id), terminal: pmTerminal(), slackUrl: nil, requests: [], updatedAt: now
         )
     }
 
-    private static func memberAgent(
-        id: String, groupId: String, role: AgentRole, title: String, statusLine: String,
-        state: AgentState, progress: HuddleProgress?, now: Double, requests: [HuddleRequest] = []
-    ) -> HuddleAgent {
-        HuddleAgent(
-            id: id, groupId: groupId, role: role, title: title, statusLine: statusLine, state: state,
-            progress: progress, steps: demoSteps(prefix: id), terminal: demoTerminal(), slackUrl: nil,
-            requests: requests, updatedAt: now
-        )
-    }
-
-    private static func demoSteps(prefix: String) -> [HuddleStep] {
+    private static func pmSteps(prefix: String) -> [HuddleStep] {
         [
             HuddleStep(id: "\(prefix)-s1", kind: .read, label: "Read final-cut-transcript.md", state: .done),
             HuddleStep(id: "\(prefix)-s2", kind: .edit, label: "Write style-sheet.md", state: .done),
@@ -201,7 +191,63 @@ public enum DemoTeam {
         ]
     }
 
-    private static func demoTerminal() -> TerminalSnapshot {
+    private static func pmTerminal() -> TerminalSnapshot {
         TerminalSnapshot(command: "npx hyperframes render . -o 03-huddle.mp4", output: "rendering frame 84/139…")
     }
+
+    /// One distinct member profile per video row index — NOT a copy of the PM's steps/terminal/
+    /// progress (round-2 item F.1).
+    private struct MemberProfile {
+        let title: String
+        let statusLine: String
+        let steps: [HuddleStep]
+        let terminal: TerminalSnapshot
+        let progress: HuddleProgress
+    }
+
+    private static let memberProfiles: [MemberProfile] = [
+        MemberProfile(
+            title: "Dev 1", statusLine: "Building the CapCut project",
+            steps: [
+                HuddleStep(id: "m0-s1", kind: .terminal, label: "Render 01-hook.mp4", state: .done),
+                HuddleStep(id: "m0-s2", kind: .terminal, label: "Render 02-problem.mp4", state: .done),
+                HuddleStep(id: "m0-s3", kind: .other, label: "Import clips into CapCut", state: .running),
+                HuddleStep(id: "m0-s4", kind: .other, label: "Lay out the timeline", state: .pending),
+            ],
+            terminal: TerminalSnapshot(command: "capcut-cli import ./renders --project huddle.ccp", output: "imported 9/12 clips…"),
+            progress: HuddleProgress(completed: 12, total: 20, label: "Renders", percent: nil)
+        ),
+        MemberProfile(
+            title: "Dev 1", statusLine: "Watching clip 3 of 5",
+            steps: [
+                HuddleStep(id: "m1-s1", kind: .read, label: "Read clip-01.mp4 transcript", state: .done),
+                HuddleStep(id: "m1-s2", kind: .read, label: "Read clip-02.mp4 transcript", state: .done),
+                HuddleStep(id: "m1-s3", kind: .web, label: "Watch clip-03.mp4", state: .running),
+                HuddleStep(id: "m1-s4", kind: .edit, label: "Write breakdown-notes.md", state: .pending),
+            ],
+            terminal: TerminalSnapshot(command: "ffplay clip-03.mp4 -vf \"select=eq(n\\,840)\"", output: "frame 840/2100…"),
+            progress: HuddleProgress(completed: nil, total: nil, label: nil, percent: 45)
+        ),
+        MemberProfile(
+            title: "Dev 1", statusLine: "Scoring batch 2 of 3",
+            steps: [
+                HuddleStep(id: "m2-s1", kind: .search, label: "Pull batch 2 candidates", state: .done),
+                HuddleStep(id: "m2-s2", kind: .agent, label: "Score batch 2 (LLM pass)", state: .running),
+                HuddleStep(id: "m2-s3", kind: .edit, label: "Write scores.csv", state: .pending),
+            ],
+            terminal: TerminalSnapshot(command: "python score.py --batch 2 --in ideas/", output: "scored 80/140 ideas…"),
+            progress: HuddleProgress(completed: 80, total: 140, label: "Scored", percent: nil)
+        ),
+        MemberProfile(
+            title: "Dev 1", statusLine: "Writing section 2 of 4",
+            steps: [
+                HuddleStep(id: "m3-s1", kind: .read, label: "Read token-pricing.md", state: .done),
+                HuddleStep(id: "m3-s2", kind: .edit, label: "Write section 1: Pricing", state: .done),
+                HuddleStep(id: "m3-s3", kind: .edit, label: "Write section 2: Context windows", state: .running),
+                HuddleStep(id: "m3-s4", kind: .edit, label: "Write section 3: Caching", state: .pending),
+            ],
+            terminal: TerminalSnapshot(command: "wc -w cheat-sheet.md", output: "612 cheat-sheet.md"),
+            progress: HuddleProgress(completed: 2, total: 4, label: "Sections", percent: nil)
+        ),
+    ]
 }

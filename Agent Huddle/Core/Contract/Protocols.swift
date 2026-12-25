@@ -11,11 +11,11 @@ public protocol RequestResponder: Sendable {
     func respond(to request: HuddleRequest, with answer: RequestAnswer) async throws
 }
 
-/// Where PKCE tokens live (`App/Auth`'s Keychain-backed store on the Mac; an in-memory fake in
-/// tests). Plain tuple, not a named struct, so this file (Contract) never depends on a type the
-/// auth lane owns.
+/// Where the native sign-in session lives (`App/Auth`'s Keychain-backed store on the Mac; an
+/// in-memory fake in tests). One Codable `StoredSession` (Contract, not a lane-owned type), per
+/// PM review item D: a bare tuple lost `provider`/`user_id`/`login_id`, which refresh/logout need.
 public protocol TokenStore: Sendable {
-    func load() -> (accessToken: String, refreshToken: String, expiresAt: Double)?
-    func save(accessToken: String, refreshToken: String, expiresAt: Double)
+    func load() -> StoredSession?
+    func save(_ session: StoredSession)
     func clear()
 }
