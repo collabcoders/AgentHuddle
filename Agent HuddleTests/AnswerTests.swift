@@ -77,4 +77,263 @@ final class AnswerTests: XCTestCase {
             XCTAssertEqual($0 as? AnswerFrameError, .unsupportedCombination)
         }
     }
+
+    // MARK: - Handshake (round 3: session.resume, gateway.ready, reply matching)
+
+    func testSessionResumeShapeMatchesCanonicalResumeParams() {
+        let frame = AnswerFrames.sessionResume(sessionId: "s1", rpcId: 4)
+        XCTAssertEqual(frame["jsonrpc"] as? String, "2.0")
+        XCTAssertEqual(frame["id"] as? Int, 4)
+        XCTAssertEqual(frame["method"] as? String, "session.resume")
+        let params = frame["params"] as? [String: Any]
+        XCTAssertEqual(params?["session_id"] as? String, "s1")
+    }
+
+    func testIsGatewayReadyRecognisesTheUnsolicitedReadyEvent() {
+        let ready: [String: Any] = ["jsonrpc": "2.0", "method": "event",
+                                     "params": ["type": "gateway.ready", "skin_etag": "x"]]
+        XCTAssertTrue(AnswerFrames.isGatewayReady(ready))
+        XCTAssertFalse(AnswerFrames.isGatewayReady(["jsonrpc": "2.0", "method": "event",
+                                                     "params": ["type": "clarify.request"]]))
+        XCTAssertFalse(AnswerFrames.isGatewayReady(["jsonrpc": "2.0", "id": 1, "result": [:]]))
+    }
+
+    func testMatchedReplySkipsUnrelatedFramesAndMatchesByRpcId() {
+        let event: [String: Any] = ["jsonrpc": "2.0", "method": "event", "params": ["type": "clarify.request"]]
+        XCTAssertNil(AnswerFrames.matchedReply(rpcId: 7, in: event))
+        let otherReply: [String: Any] = ["jsonrpc": "2.0", "id": 3, "result": ["status": "resolved", "prompt_id": "p1"]]
+        XCTAssertNil(AnswerFrames.matchedReply(rpcId: 7, in: otherReply))
+        let mine: [String: Any] = ["jsonrpc": "2.0", "id": 7, "result": ["status": "resolved", "prompt_id": "p1"]]
+        guard case .result(let result) = AnswerFrames.matchedReply(rpcId: 7, in: mine) else {
+            return XCTFail("expected a matched result")
+        }
+        XCTAssertEqual(result["status"] as? String, "resolved")
+    }
+
+    func testMatchedReplyReadsTheGatewaysOwnErrorReason() {
+        let refusal: [String: Any] = ["jsonrpc": "2.0", "id": 9,
+                                       "error": ["code": 4001, "message": "stale_generation"]]
+        guard case .error(let reason) = AnswerFrames.matchedReply(rpcId: 9, in: refusal) else {
+            return XCTFail("expected a matched error")
+        }
+        XCTAssertEqual(reason, "stale_generation")
+    }
+
+    func testReceiptReadsResolvedAndAlreadyResolvedNeverGuessesAnythingElse() {
+        XCTAssertEqual(AnswerFrames.receipt(from: ["status": "resolved", "prompt_id": "p1"]), .resolved)
+        XCTAssertEqual(AnswerFrames.receipt(from: ["status": "already_resolved", "prompt_id": "p1"]), .alreadyResolved)
+        XCTAssertNil(AnswerFrames.receipt(from: ["status": "something_new", "prompt_id": "p1"]))
+        XCTAssertNil(AnswerFrames.receipt(from: [:]))
+    }
 }
+
+#if canImport(HuddleCore)
+// Linux: `AnswerSocket` is an App-layer type (`URLSessionWebSocketTask`), not part of the
+// Linux-compiled `HuddleCore` package (like `SnapshotRunnerTests`); this suite only runs via
+// Xcode on macOS.
+#else
+import Foundation
+
+/// A scripted fake `AnswerConnection`: `send` looks up a reaction for the frame's `method` and
+/// queues the matching reply under the SAME frame `id` (never a hardcoded id — `AnswerSocket`'s
+/// rpc-id counter is shared across concurrent `respond` calls, so a fixed id would not survive
+/// `testTwoAnswersAtTheSameTimeDoNotCrossWire`). `leadingEvents` are returned before any reaction,
+/// simulating unrelated activity arriving first.
+final class FakeAnswerConnection: AnswerConnection, @unchecked Sendable {
+    enum Reaction {
+        case ok, resolved, alreadyResolved
+        case error(String)
+        /// The reply never comes, and the socket drops right after this send (the NEXT `receive`
+        /// throws) — distinct from `.never`, where the socket stays open but silent.
+        case drop
+        /// No reply is ever queued and the connection never drops on its own: exercises
+        /// `AnswerSocket`'s own 10s-in-production (shortened in tests) reply timeout.
+        case never
+    }
+
+    private(set) var sentFrames: [[String: Any]] = []
+    private(set) var closed = false
+    private var pendingEvents: [[String: Any]]
+    private var failNextReceive = false
+    private let repliesByMethod: [String: Reaction]
+    private let lock = NSLock()
+
+    init(leadingEvents: [[String: Any]] = [], repliesByMethod: [String: Reaction]) {
+        self.pendingEvents = leadingEvents
+        self.repliesByMethod = repliesByMethod
+    }
+
+    func send(_ frame: [String: Any]) async throws {
+        lock.lock()
+        defer { lock.unlock() }
+        sentFrames.append(frame)
+        guard let method = frame["method"] as? String, let id = frame["id"] as? Int,
+              let reaction = repliesByMethod[method] else { return }
+        switch reaction {
+        case .ok:
+            pendingEvents.append(["jsonrpc": "2.0", "id": id, "result": ["session_id": "s1"]])
+        case .resolved:
+            pendingEvents.append(["jsonrpc": "2.0", "id": id, "result": ["status": "resolved", "prompt_id": "p1"]])
+        case .alreadyResolved:
+            pendingEvents.append(["jsonrpc": "2.0", "id": id, "result": ["status": "already_resolved", "prompt_id": "p1"]])
+        case .error(let reason):
+            pendingEvents.append(["jsonrpc": "2.0", "id": id, "error": ["code": 4001, "message": reason]])
+        case .drop:
+            failNextReceive = true
+        case .never:
+            break
+        }
+    }
+
+    func receive() async throws -> [String: Any] {
+        while true {
+            lock.lock()
+            if !pendingEvents.isEmpty {
+                let frame = pendingEvents.removeFirst()
+                lock.unlock()
+                return frame
+            }
+            if failNextReceive {
+                failNextReceive = false
+                lock.unlock()
+                throw URLError(.networkConnectionLost)
+            }
+            lock.unlock()
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    func close() async {
+        lock.lock(); closed = true; lock.unlock()
+    }
+}
+
+/// Hands out `connections` in order, one per `connect(to:)` call (answer lane's "connect on
+/// demand" — one fresh connection per attempt, including the one retry).
+final class FakeAnswerTransport: AnswerTransport, @unchecked Sendable {
+    private var connections: [FakeAnswerConnection]
+    private(set) var connectCount = 0
+    private let lock = NSLock()
+
+    init(connections: [FakeAnswerConnection]) {
+        self.connections = connections
+    }
+
+    func connect(to url: URL) async throws -> AnswerConnection {
+        lock.lock()
+        defer { lock.unlock() }
+        connectCount += 1
+        guard !connections.isEmpty else { throw URLError(.cannotConnectToHost) }
+        return connections.removeFirst()
+    }
+}
+
+/// `AnswerSocket`'s real wire behaviour against a scripted fake transport (answer lane): every
+/// case the brief names — resolved, already resolved, refused, timeout, dropped before and after
+/// sending, events arriving first, two answers at once.
+final class AnswerSocketTests: XCTestCase {
+    private func permissionRequest(sessionId: String? = "s1", generation: Int? = 2) -> HuddleRequest {
+        HuddleRequest(id: "p1", agentId: "a1", kind: .permission, summary: "Bash: x", detail: nil,
+                      choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
+                      sessionId: sessionId, executionGeneration: generation, createdAt: 0)
+    }
+
+    private func questionRequest() -> HuddleRequest {
+        HuddleRequest(id: "q1", agentId: "a1", kind: .question, summary: "Pick", detail: nil,
+                      choices: ["A", "B"], question: "Pick", multiSelect: false, hasJobs: false,
+                      sessionId: "s1", executionGeneration: 2, createdAt: 0)
+    }
+
+    private func socket(_ transport: AnswerTransport, timeoutSeconds: UInt64 = 1) -> AnswerSocket {
+        AnswerSocket(baseURL: URL(string: "https://dash.example.com")!, tokenProvider: { "tok" },
+                     transport: transport, replyTimeoutSeconds: timeoutSeconds)
+    }
+
+    func testResolvedAnswerReturnsAnswerReceiptResolved() async throws {
+        let connection = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "approval.respond": .resolved])
+        let transport = FakeAnswerTransport(connections: [connection])
+        let receipt = try await socket(transport).respond(to: permissionRequest(), with: .choice("once"))
+        XCTAssertEqual(receipt, .resolved)
+        XCTAssertTrue(connection.closed)
+        XCTAssertEqual(connection.sentFrames.map { $0["method"] as? String }, ["session.resume", "approval.respond"])
+    }
+
+    func testAlreadyResolvedAnswerReturnsAlreadyResolved() async throws {
+        let connection = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "clarify.respond": .alreadyResolved])
+        let transport = FakeAnswerTransport(connections: [connection])
+        let receipt = try await socket(transport).respond(to: questionRequest(), with: .choice("A"))
+        XCTAssertEqual(receipt, .alreadyResolved)
+    }
+
+    func testRefusedAnswerSurfacesThePlainReasonNotTheAmbiguousMessage() async throws {
+        let connection = FakeAnswerConnection(repliesByMethod: [
+            "session.resume": .ok, "approval.respond": .error("stale_generation"),
+        ])
+        let transport = FakeAnswerTransport(connections: [connection])
+        do {
+            _ = try await socket(transport).respond(to: permissionRequest(), with: .choice("once"))
+            XCTFail("expected a refusal")
+        } catch {
+            XCTAssertEqual(error.localizedDescription,
+                           "This request has moved on since it was shown. Reopen it and try again.")
+        }
+        XCTAssertEqual(transport.connectCount, 1, "a definite refusal reply is not retried")
+    }
+
+    func testTimeoutWaitingForTheAnswersReplyNeverRetriesAndSaysCheckSlack() async throws {
+        let connection = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "approval.respond": .never])
+        let transport = FakeAnswerTransport(connections: [connection])
+        do {
+            _ = try await socket(transport, timeoutSeconds: 1).respond(to: permissionRequest(), with: .choice("once"))
+            XCTFail("expected a timeout")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The answer may not have arrived. Check Slack.")
+        }
+        XCTAssertEqual(transport.connectCount, 1, "never retries once the answer frame was sent")
+    }
+
+    func testConnectionDroppedBeforeSendingRetriesOnceThenSucceeds() async throws {
+        let failing = FakeAnswerConnection(repliesByMethod: ["session.resume": .drop])
+        let good = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "approval.respond": .resolved])
+        let transport = FakeAnswerTransport(connections: [failing, good])
+        let receipt = try await socket(transport).respond(to: permissionRequest(), with: .choice("once"))
+        XCTAssertEqual(receipt, .resolved)
+        XCTAssertEqual(transport.connectCount, 2, "exactly one retry")
+    }
+
+    func testConnectionDroppedAfterSendingNeverRetries() async throws {
+        let connection = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "approval.respond": .drop])
+        let transport = FakeAnswerTransport(connections: [connection])
+        do {
+            _ = try await socket(transport).respond(to: permissionRequest(), with: .choice("once"))
+            XCTFail("expected an afterSend failure")
+        } catch {
+            XCTAssertEqual(error.localizedDescription, "The answer may not have arrived. Check Slack.")
+        }
+        XCTAssertEqual(transport.connectCount, 1, "never retries once the answer frame was sent")
+    }
+
+    func testEventsArrivingFirstAreSkippedNeverMistakenForTheReply() async throws {
+        let connection = FakeAnswerConnection(
+            leadingEvents: [
+                ["jsonrpc": "2.0", "method": "event", "params": ["type": "gateway.ready"]],
+                ["jsonrpc": "2.0", "method": "event", "params": ["type": "clarify.request"]],
+            ],
+            repliesByMethod: ["session.resume": .ok, "approval.respond": .resolved])
+        let transport = FakeAnswerTransport(connections: [connection])
+        let receipt = try await socket(transport).respond(to: permissionRequest(), with: .choice("once"))
+        XCTAssertEqual(receipt, .resolved)
+    }
+
+    func testTwoAnswersAtTheSameTimeDoNotCrossWire() async throws {
+        let connectionA = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "approval.respond": .resolved])
+        let connectionB = FakeAnswerConnection(repliesByMethod: ["session.resume": .ok, "approval.respond": .alreadyResolved])
+        let transport = FakeAnswerTransport(connections: [connectionA, connectionB])
+        let shared = socket(transport)
+        async let first = shared.respond(to: permissionRequest(), with: .choice("once"))
+        async let second = shared.respond(to: permissionRequest(), with: .choice("deny"))
+        let (receiptA, receiptB) = try await (first, second)
+        XCTAssertEqual(Set([receiptA, receiptB]), Set([AnswerReceipt.resolved, .alreadyResolved]))
+    }
+}
+#endif
