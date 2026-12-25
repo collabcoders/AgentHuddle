@@ -21,6 +21,12 @@ final class RequestRulesTests: XCTestCase {
                       sessionId: "s", executionGeneration: 1, createdAt: 0)
     }
 
+    private func permissionRequest(choices: [String], hasJobs: Bool) -> HuddleRequest {
+        HuddleRequest(id: "p1", agentId: "a1", kind: .permission, summary: "Bash: rm -rf /tmp/x", detail: nil,
+                      choices: choices, question: nil, multiSelect: false, hasJobs: hasJobs,
+                      sessionId: "s", executionGeneration: 1, createdAt: 0)
+    }
+
     func testCanSendRequiresAPickOrFreeTextForChoiceQuestions() {
         let request = choiceRequest(choices: ["A", "B"])
         XCTAssertFalse(RequestRules.canSend(request, picks: [], otherAnswer: ""))
@@ -34,11 +40,23 @@ final class RequestRulesTests: XCTestCase {
         XCTAssertTrue(RequestRules.canSend(request, picks: [], otherAnswer: "a free answer"))
     }
 
+    func testCanSendRequiresMoreThanWhitespaceEvenWithChoicesPresent() {
+        let request = choiceRequest(choices: ["A", "B"])
+        XCTAssertFalse(RequestRules.canSend(request, picks: [], otherAnswer: "   \n\t "))
+    }
+
     func testCanSendIsFalseForPermissionRequests() {
         let request = HuddleRequest(id: "r3", agentId: "a1", kind: .permission, summary: "Bash: x", detail: nil,
                                      choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
                                      sessionId: "s", executionGeneration: 1, createdAt: 0)
         XCTAssertFalse(RequestRules.canSend(request, picks: ["once"], otherAnswer: ""))
+    }
+
+    func testCanSendIgnoresAPickNoLongerInChoices() {
+        let request = choiceRequest(choices: ["A", "B"])
+        XCTAssertFalse(RequestRules.canSend(request, picks: ["Z"], otherAnswer: ""))
+        XCTAssertTrue(RequestRules.canSend(request, picks: ["Z"], otherAnswer: "still works"))
+        XCTAssertTrue(RequestRules.canSend(request, picks: ["Z", "A"], otherAnswer: ""))
     }
 
     func testBuildAnswerSingleSelectPrefersFreeTextOverPick() {
@@ -51,6 +69,18 @@ final class RequestRulesTests: XCTestCase {
         let request = choiceRequest(choices: ["A", "B", "C"], multiSelect: true)
         let answer = RequestRules.buildAnswer(request: request, picks: ["C", "A"], otherAnswer: "extra")
         XCTAssertEqual(answer, .multiChoice(["A", "C", "extra"]))
+    }
+
+    func testBuildAnswerDropsAPickNoLongerInChoicesSingleSelect() {
+        let request = choiceRequest(choices: ["A", "B"])
+        XCTAssertEqual(RequestRules.buildAnswer(request: request, picks: ["Z"], otherAnswer: ""), .choice(""))
+        XCTAssertEqual(RequestRules.buildAnswer(request: request, picks: ["Z", "A"], otherAnswer: ""), .choice("A"))
+    }
+
+    func testBuildAnswerDropsAPickNoLongerInChoicesMultiSelect() {
+        let request = choiceRequest(choices: ["A", "B", "C"], multiSelect: true)
+        let answer = RequestRules.buildAnswer(request: request, picks: ["Z", "C", "A"], otherAnswer: "")
+        XCTAssertEqual(answer, .multiChoice(["A", "C"]))
     }
 
     func testTogglePickSingleSelectReplaces() {
@@ -71,5 +101,48 @@ final class RequestRulesTests: XCTestCase {
         XCTAssertNil(RequestRules.choiceIndex(forKey: "4", choiceCount: 3))
         XCTAssertNil(RequestRules.choiceIndex(forKey: "0", choiceCount: 3))
         XCTAssertNil(RequestRules.choiceIndex(forKey: "return", choiceCount: 3))
+    }
+
+    func testShowsAllowButtonRequiresOnceInChoicesAndNoJobs() {
+        XCTAssertTrue(RequestRules.showsAllowButton(permissionRequest(choices: ["once", "deny"], hasJobs: false)))
+        XCTAssertFalse(RequestRules.showsAllowButton(permissionRequest(choices: ["deny"], hasJobs: false)))
+        XCTAssertFalse(RequestRules.showsAllowButton(permissionRequest(choices: ["once", "deny"], hasJobs: true)))
+    }
+
+    func testShowsDenyButtonRequiresDenyInChoicesRegardlessOfJobs() {
+        XCTAssertTrue(RequestRules.showsDenyButton(permissionRequest(choices: ["once", "deny"], hasJobs: false)))
+        XCTAssertTrue(RequestRules.showsDenyButton(permissionRequest(choices: ["deny"], hasJobs: true)))
+        XCTAssertFalse(RequestRules.showsDenyButton(permissionRequest(choices: ["once"], hasJobs: false)))
+    }
+
+    func testJobsHintTextOnlyWhenHasJobs() {
+        XCTAssertEqual(RequestRules.jobsHintText(permissionRequest(choices: ["deny"], hasJobs: true)), "Pick the jobs in Slack")
+        XCTAssertNil(RequestRules.jobsHintText(permissionRequest(choices: ["once", "deny"], hasJobs: false)))
+    }
+
+    func testPermissionKeyHintsOmitKeysForAbsentButtons() {
+        let both = permissionRequest(choices: ["once", "deny"], hasJobs: false)
+        XCTAssertEqual(RequestRules.permissionKeyHints(both, queueCount: 1), ["↩ Allow", "D Deny", "Esc Close"])
+
+        let denyOnlyJobs = permissionRequest(choices: ["deny"], hasJobs: true)
+        XCTAssertEqual(RequestRules.permissionKeyHints(denyOnlyJobs, queueCount: 3), ["D Deny", "← → Switch", "Esc Close"])
+
+        let neither = permissionRequest(choices: [], hasJobs: true)
+        XCTAssertEqual(RequestRules.permissionKeyHints(neither, queueCount: 1), ["Esc Close"])
+    }
+
+    func testQuestionKeyHintsOmitPickHintWithNoOptions() {
+        let withChoices = choiceRequest(choices: ["A", "B", "C"])
+        XCTAssertEqual(RequestRules.questionKeyHints(withChoices, queueCount: 1), ["1–3 Pick", "↩ Send", "Esc Close"])
+
+        let openEnded = openEndedRequest()
+        XCTAssertEqual(RequestRules.questionKeyHints(openEnded, queueCount: 2), ["↩ Send", "← → Switch", "Esc Close"])
+    }
+
+    func testCommandIsLongDetectsWrapOrNewlines() {
+        XCTAssertFalse(RequestRules.commandIsLong("short command"))
+        XCTAssertTrue(RequestRules.commandIsLong(String(repeating: "x", count: 111)))
+        XCTAssertTrue(RequestRules.commandIsLong("one\ntwo\nthree\nfour"))
+        XCTAssertFalse(RequestRules.commandIsLong("one\ntwo\nthree"))
     }
 }

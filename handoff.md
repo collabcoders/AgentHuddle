@@ -11,6 +11,40 @@
 
 ## Log
 
+## 2026-12-25 — requests lane — permission card, question card, queue bar
+- What changed: `Core/Rules/RequestRules.swift` — fixed `canSend`/`buildAnswer` single-select to
+  drop a pick that is no longer in the prompt's own `choices` (multi-select already filtered this
+  way; single select used to trust `picks.first` blindly). Added `showsAllowButton`/
+  `showsDenyButton` (board contract 14:48:16: Allow needs `kind == .permission && !hasJobs &&
+  choices.contains("once")`, Deny needs `choices.contains("deny")`, independent of `hasJobs`),
+  `jobsHintText` ("Pick the jobs in Slack"), `permissionKeyHints`/`questionKeyHints` (omit a key
+  hint when its button/option isn't actually there), `commandIsLong` (3-line/110-char heuristic
+  ported from the MIT `CommandBlock`, now testable). `UI/Requests/PermissionCard.swift`: added the
+  `CommandBlock` sub-view (monospace, 3 lines collapsed, `Show all`/`Show less` scrolling inside
+  180pt, `Copy` via `NSPasteboard`, description from `request.detail` above when present); Allow/
+  Deny/hint/key-hints now read `RequestRules` instead of ad hoc `!hasJobs` checks; buttons disable
+  while `answerOutcome == .sending`. `UI/Requests/QuestionCard.swift`: lime `HOOK`-style header
+  tag from `request.detail` (uppercased); typing non-empty free text on a single-choice question
+  clears its pick, picking a single-choice option clears the free text (orchestrated here over
+  `HuddleStore`'s existing `picks`/`otherAnswers`/`toggleChoice`/`setOtherAnswer` API — that state
+  lives in `HuddleStore`, not this lane's files, so there's no new pure Core function for it);
+  `Send` stays at 0.55 opacity (not near-invisible) and disables while sending; key hints via
+  `RequestRules.questionKeyHints`. `UI/Requests/RequestCard.swift`: `AnswerOutcomeLine` — `.sending`
+  now shows a small `ProgressView` spinner next to "Sending…"; `.alreadyAnswered` recolored dim ->
+  lime to match `.sent` (brief: both are "one lime line"). `QueueBar.swift` unchanged — already
+  matched the brief (`index of count`, arrows via `store.moveInQueue`, only shown when
+  `count > 1`). `Core/Rules/RequestRules.swift`'s `togglePick`/`choiceIndex`/`buildAnswer`'s
+  multi-select path were already correct, untouched.
+- Current state: `bash Tools/test.sh` 78/78 (was 68 + this lane's 10 new tests: stale-pick
+  canSend/buildAnswer x2, whitespace-with-choices, the five new pure functions, `commandIsLong`).
+  `bash Tools/test-server.sh` 3/3 (untouched by this lane, re-run to confirm nothing regressed).
+  `swiftc -parse` clean on all four touched UI files. CI dispatch next.
+- Next steps: dispatch Mac CI on this branch head, confirm `Executed N tests` = 78 and green,
+  download snapshots and eyeball `permission`/`question`/`queue`/`long` next to
+  `docs/reference/sheet.jpg`.
+- Blockers: none. Footprint respected: only `Core/Rules/RequestRules.swift`,
+  `UI/Requests/*.swift`, `Agent HuddleTests/RequestRulesTests.swift`, this file.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.
