@@ -146,44 +146,44 @@ final class AuthTests: XCTestCase {
 
     func testButtonDecisionFirstLoadWithSessionShowsSignOut() {
         let decision = SettingsButtonRules.decision(linkState: .connecting, isSigningIn: false, signedInSignalActive: true)
-        XCTAssertEqual(decision, .init(title: "Sign out", isPrimary: false))
+        XCTAssertEqual(decision, .init(title: "Sign out", isPrimary: false, action: .signOut))
     }
 
     func testButtonDecisionFirstLoadWithoutSessionShowsSignIn() {
         let decision = SettingsButtonRules.decision(linkState: .connecting, isSigningIn: false, signedInSignalActive: false)
-        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true))
+        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true, action: .signIn))
     }
 
     func testButtonDecisionSignInRunningShowsCancelRegardlessOfSignedInSignal() {
         for signedIn in [true, false] {
             let decision = SettingsButtonRules.decision(linkState: .connecting, isSigningIn: true, signedInSignalActive: signedIn)
-            XCTAssertEqual(decision, .init(title: "Cancel", isPrimary: false))
+            XCTAssertEqual(decision, .init(title: "Cancel", isPrimary: false, action: .signOut))
         }
     }
 
     func testButtonDecisionSignInFailedShowsRetry() {
         let decision = SettingsButtonRules.decision(linkState: .failed(message: "x"), isSigningIn: false, signedInSignalActive: false)
-        XCTAssertEqual(decision, .init(title: "Retry", isPrimary: true))
+        XCTAssertEqual(decision, .init(title: "Retry", isPrimary: true, action: .signIn))
     }
 
     func testButtonDecisionFeedFailedWhileSignedInStillShowsSignOut() {
         let decision = SettingsButtonRules.decision(linkState: .failed(message: "x"), isSigningIn: false, signedInSignalActive: true)
-        XCTAssertEqual(decision, .init(title: "Sign out", isPrimary: false))
+        XCTAssertEqual(decision, .init(title: "Sign out", isPrimary: false, action: .signOut))
     }
 
     func testButtonDecisionSignedOutShowsSignIn() {
         let decision = SettingsButtonRules.decision(linkState: .signedOut, isSigningIn: false, signedInSignalActive: false)
-        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true))
+        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true, action: .signIn))
     }
 
     func testButtonDecisionLiveAndStaleAlwaysShowSignOut() {
         XCTAssertEqual(
             SettingsButtonRules.decision(linkState: .live, isSigningIn: false, signedInSignalActive: false),
-            .init(title: "Sign out", isPrimary: false)
+            .init(title: "Sign out", isPrimary: false, action: .signOut)
         )
         XCTAssertEqual(
             SettingsButtonRules.decision(linkState: .stale(since: 0), isSigningIn: false, signedInSignalActive: false),
-            .init(title: "Sign out", isPrimary: false)
+            .init(title: "Sign out", isPrimary: false, action: .signOut)
         )
     }
 
@@ -191,7 +191,27 @@ final class AuthTests: XCTestCase {
         // The demo switch is independent of a real session: showing demo data always offers
         // "Sign in" (to switch to live mode), never "Sign out", even if a session is on disk.
         let decision = SettingsButtonRules.decision(linkState: .demo, isSigningIn: false, signedInSignalActive: true)
-        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true))
+        XCTAssertEqual(decision, .init(title: "Sign in", isPrimary: true, action: .signIn))
+    }
+
+    func testButtonDecisionActionGroupsCancelWithSignOutAndRetryWithSignIn() {
+        // Round-3 item 7: `action` is what `SettingsScreen.buttonAction()` switches on now,
+        // never a `title` string comparison — "Cancel" and "Sign out" both mean `.signOut`
+        // (both already go through `SessionController.signOut()`); "Retry" and "Sign in" both
+        // mean `.signIn`.
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .connecting, isSigningIn: true, signedInSignalActive: false).action, .signOut
+        )
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .live, isSigningIn: false, signedInSignalActive: false).action, .signOut
+        )
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .failed(message: "x"), isSigningIn: false, signedInSignalActive: false).action,
+            .signIn
+        )
+        XCTAssertEqual(
+            SettingsButtonRules.decision(linkState: .signedOut, isSigningIn: false, signedInSignalActive: false).action, .signIn
+        )
     }
 }
 

@@ -102,21 +102,23 @@ struct SettingsScreen: View {
     }
 
     private func buttonAction() {
-        if buttonDecision.title == "Cancel" || buttonDecision.title == "Sign out" {
+        switch buttonDecision.action {
+        case .signOut:
             // Pressing "Cancel" mid sign-in just calls `store.signOutAction()` — exactly what
             // `SessionController.signOut()` already does (`listener?.stop()` ends the pending
             // loopback wait), so the real running attempt stays reachable no matter how many
             // times this view is torn down and rebuilt while it's in flight (round-2 item 5).
             store.signOutAction()
-            return
+        case .signIn:
+            saveURL()
+            guard urlError == nil else { return }
+            // Round-2 item 5: starting a real sign-in while "Show demo team" is on would
+            // otherwise leave both on at once — turn the switch off first (its own setter
+            // already calls `connectionChanged()`, so this alone flips the panel back to the
+            // real feed).
+            if store.demoMode { store.demoMode = false }
+            Task { await store.signInAction() }
         }
-        saveURL()
-        guard urlError == nil else { return }
-        // Round-2 item 5: starting a real sign-in while "Show demo team" is on would otherwise
-        // leave both on at once — turn the switch off first (its own setter already calls
-        // `connectionChanged()`, so this alone flips the panel back to the real feed).
-        if store.demoMode { store.demoMode = false }
-        Task { await store.signInAction() }
     }
 
     // MARK: - Link state line (D12: nothing silent)

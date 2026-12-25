@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-25 20:48 — auth lane (round 3): item 7 — Decision gets an action enum
+- What changed: `SettingsButtonRules.Decision` gained `action: Action` (`.signOut`/`.signIn`),
+  decoupled from the display `title`. `SettingsScreen.buttonAction()` now switches on `action`
+  instead of comparing `buttonDecision.title` against string literals ("Cancel", "Sign out").
+  "Cancel" and "Sign out" both map to `.signOut` (both already call
+  `SessionController.signOut()`); "Retry" and "Sign in" both map to `.signIn`.
+- Tests: added `action:` to all 8 existing `Decision` assertions; added
+  `testButtonDecisionActionGroupsCancelWithSignOutAndRetryWithSignIn` asserting the action
+  grouping directly.
+- Current state: `bash Tools/test.sh` → 206 passed, 0 failed (was 205, +1).
+- Next steps: all 7 `r3-auth.md` items done — `harness verify auth`, Mac CI on the final SHA,
+  `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 20:43 — auth lane (round 3): item 6 — run-app.sh ad hoc comment was wrong
 - What changed: the comment (and the echoed line) used to claim ad hoc signing was "a stable,
   consistent identity across rebuilds" — wrong: an ad hoc signature is derived from the binary's

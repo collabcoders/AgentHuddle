@@ -134,16 +134,28 @@ public enum PKCE {
 /// Linux-testable; neither signal type needs to exist here, only their current `Bool` value.
 public enum SettingsButtonRules {
     public struct Decision: Equatable, Sendable {
+        /// Round-3 item 7: what pressing the button should DO, decoupled from its display
+        /// `title` — `UI/Settings/SettingsScreen.swift` used to dispatch by comparing `title`
+        /// strings ("Cancel", "Sign out", …), which breaks silently the moment either string
+        /// changes. "Cancel" and "Sign out" share `.signOut` (both already go through
+        /// `SessionController.signOut()` today — round-2 item 5: `listener?.stop()` IS
+        /// "cancel"); "Retry" and "Sign in" share `.signIn`.
+        public enum Action: Equatable, Sendable {
+            case signOut
+            case signIn
+        }
         public let title: String
         public let isPrimary: Bool
-        public init(title: String, isPrimary: Bool) {
+        public let action: Action
+        public init(title: String, isPrimary: Bool, action: Action) {
             self.title = title
             self.isPrimary = isPrimary
+            self.action = action
         }
     }
 
     public static func decision(linkState: LinkState, isSigningIn: Bool, signedInSignalActive: Bool) -> Decision {
-        if isSigningIn { return Decision(title: "Cancel", isPrimary: false) }
+        if isSigningIn { return Decision(title: "Cancel", isPrimary: false, action: .signOut) }
         let isSignedIn: Bool
         switch linkState {
         case .live, .stale:
@@ -153,9 +165,9 @@ public enum SettingsButtonRules {
         case .demo, .signedOut:
             isSignedIn = false
         }
-        if isSignedIn { return Decision(title: "Sign out", isPrimary: false) }
-        if case .failed = linkState { return Decision(title: "Retry", isPrimary: true) }
-        return Decision(title: "Sign in", isPrimary: true)
+        if isSignedIn { return Decision(title: "Sign out", isPrimary: false, action: .signOut) }
+        if case .failed = linkState { return Decision(title: "Retry", isPrimary: true, action: .signIn) }
+        return Decision(title: "Sign in", isPrimary: true, action: .signIn)
     }
 }
 
