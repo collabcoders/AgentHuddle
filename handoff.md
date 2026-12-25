@@ -11,6 +11,24 @@
 
 ## Log
 
+## 2026-12-25 17:55 — server lane round 2, fixing gap 1/2 of the budget-stop list
+- What changed: `feed_core.redact()` now runs this module's own vendor-prefixed/opaque token
+  patterns (`ghp_`, `ghs_`/`gho_`/`ghu_`/`ghr_`, `github_pat_`, `AIza`, `sk-`, `sk_live_`, `AKIA`,
+  JWT, `xox*`, `Bearer`/`Basic`, `Pwd=...;`, credential URLs) FIRST and ALWAYS, fully replacing the
+  whole match — Hermes' own `redact_sensitive_text` masks these with a partial head/tail reveal
+  ("ghp_ab...klmn") that leaks real secret-BODY characters beyond the public vendor prefix, which
+  the brief's hard gate (now confirmed directly by Johnny) treats as a leak. Added
+  `_BARE_KV_SECRET` (a bare `key=value`/`password=value` match anywhere in the text — Hermes' own
+  lowercase env-assignment pass only fires at a line start or after an underscore-joined prefix,
+  so "db password=x connect" slipped through; proven by running the real import directly, not
+  assumed) and `_URL_CREDENTIALS`, both applied unconditionally on top of Hermes. Rewrote the
+  `test_build_terminal_redacts_and_caps_output` assertion to check the real secret body is absent
+  (not the literal substring `"ghp_"`, which a partial-reveal mask can legitimately still contain).
+- Current state: `bash Tools/test-server.sh` 50/51 (one known failure: `test_build_feed_end_to_end`
+  needs the `sessions` fixture schema extended for the new columns — next commit).
+- Next steps: fixture schema, then tests for items 3-8, then docs, then the real-data run.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.

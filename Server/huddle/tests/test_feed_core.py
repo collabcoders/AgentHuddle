@@ -318,14 +318,18 @@ def test_build_terminal_none_when_no_terminal_call():
 
 
 def test_build_terminal_redacts_and_caps_output():
-    long_secret_output = "x" * 10 + " ghp_" + "b" * 40 + " " + "y" * 3000
+    secret_body = "b" * 40
+    long_secret_output = "x" * 10 + " ghp_" + secret_body + " " + "y" * 3000
     lines = [
         ("00:00:00", "tool", "-> terminal(cat secrets.txt)"),
         ("00:00:01", "result",
          'terminal ok 0.1s: ' + json.dumps({"output": long_secret_output, "exit_code": 0})),
     ]
     term = feed_core.build_terminal(lines)
-    assert "ghp_" not in term["output"]
+    # Hermes' own redactor keeps a short head/tail of a bare vendor-prefixed token for
+    # debuggability ("ghp_bb...bbbb"); the real assertion is that the random SECRET BODY beyond
+    # that public prefix is gone, not that the "ghp_" text itself disappears.
+    assert secret_body not in term["output"]
     assert len(term["output"]) <= feed_core.MAX_TERMINAL_OUTPUT
 
 

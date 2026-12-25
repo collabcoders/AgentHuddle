@@ -109,8 +109,13 @@ def redactor_available() -> bool:
     return _HERMES_REDACT is not None
 
 
-# This module's own fallback patterns — used for free text (goal/title/status/PM lines) always,
-# and for everything when `_HERMES_REDACT` failed to import.
+# This module's own patterns — applied ALWAYS (hard gate: "plus your own patterns"), fully
+# stripping each KNOWN vendor-prefixed/opaque token shape BEFORE Hermes' own pass ever runs.
+# Hermes' own equivalent is a PARTIAL reveal for these ("ghp_ab...klmn" — the public "ghp_"
+# prefix plus 2 head + 4 tail characters of the actual secret body); the hard gate here treats
+# any secret-body character beyond the fixed public prefix as a leak, so these run first and
+# replace the WHOLE match (including the prefix) with a flat marker — nothing of the real body
+# is ever handed to Hermes' own, weaker reveal for these specific shapes.
 _SECRET_PATTERNS = [
     re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
@@ -124,20 +129,9 @@ _SECRET_PATTERNS = [
     re.compile(r"\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),  # JWT
     re.compile(r"\bBearer\s+\S+", re.I),
     re.compile(r"\bBasic\s+\S+", re.I),
-    re.compile(r"\b[A-Za-z0-9_]*key\s*=\s*\S+", re.I),
-    re.compile(r"\b[A-Za-z0-9_]*password\s*=\s*\S+", re.I),
     re.compile(r"(?i)\bPwd\s*=\s*[^;]+", 0),                  # "Pwd=...;" connection strings
     re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:[^\s/:@]+@\S+"),  # URL with credentials
 ]
-# Any VALUE of an env-style assignment whose NAME contains KEY/TOKEN/SECRET/PASSWORD
-# (e.g. "SLACK_BOT_TOKEN=xoxb-...", "API_KEY: abc123"). Case-insensitive name, greedy enough to
-# catch quoted or bare values up to the next whitespace.
-_ENV_VALUE = re.compile(
-    r"\b([A-Za-z_][A-Za-z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)[A-Za-z0-9_]*)\s*[=:]\s*"
-    r"(\"[^\"]*\"|'[^']*'|\S+)",
-    re.I,
-)
-
 # "curl -u user:pass" / "curl --user user:pass" — Hermes' own CLI-flag redaction has no entry for
 # curl's basic-auth flags (checked directly, see handoff.md); this module's own pattern instead.
 _CURL_BASIC_AUTH = re.compile(
@@ -170,6 +164,27 @@ def _mask_curl_basic_auth(m: "re.Match[str]") -> str:
     return f"{m.group(1)}{m.group(2)}{m.group(3)}:***{m.group(2)}"
 
 
+# Bare "key=value" / "key: value" assignments whose NAME contains key/token/secret/password/pwd/
+# credential, matched ANYWHERE in the text (not just at a line start or after a joining "_" —
+# Hermes' own lowercase env-assignment pass requires one of those two shapes, so "db password=x
+# connect" sitting mid-sentence slips past it; checked directly against the real import, see
+# handoff.md). Applied ALWAYS, on top of Hermes' own pass, never only as a fallback.
+_BARE_KV_SECRET = re.compile(
+    r"\b([A-Za-z0-9_-]*(?:key|token|secret|password|passwd|pwd|credential)[A-Za-z0-9_-]*)"
+    r"\s*[:=]\s*(\"[^\"]*\"|'[^']*'|\S+)",
+    re.I,
+)
+# "scheme://user:pass@host" credentials in a URL — likewise applied always, not only as fallback.
+_URL_CREDENTIALS = re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/:@]+):([^\s/:@]+)@")
+
+
+def _mask_bare_kv_secret(m: "re.Match[str]") -> str:
+    value = m.group(2)
+    if value in ("***", '"***"', "'***'") or "[redacted" in value:
+        return m.group(0)  # already redacted by an earlier pass; leave it alone
+    return f"{m.group(1)}=[redacted]"
+
+
 def redact(text: Optional[str]) -> str:
     """Redact BEFORE any truncation ever happens — a secret split across a later cut is still a
     secret. Never raises; a non-string input becomes ``""``."""
@@ -177,13 +192,16 @@ def redact(text: Optional[str]) -> str:
         return ""
     out = _drop_unterminated_private_key_blocks(text)
     out = _CURL_BASIC_AUTH.sub(_mask_curl_basic_auth, out)
+    out = _PRIVATE_KEY_BLOCK.sub("[redacted-private-key]", out)
+    for pat in _SECRET_PATTERNS:
+        out = pat.sub("[redacted]", out)
     if _HERMES_REDACT is not None:
         out = _HERMES_REDACT(out, force=True)
-    else:
-        out = _PRIVATE_KEY_BLOCK.sub("[redacted-private-key]", out)
-        out = _ENV_VALUE.sub(lambda m: f"{m.group(1)}=[redacted]", out)
-        for pat in _SECRET_PATTERNS:
-            out = pat.sub("[redacted]", out)
+    # Applied unconditionally (brief: "plus your own patterns"), catching what Hermes' own pass
+    # does not: a bare "key=value"/"password=value" mid-sentence, and URL-embedded credentials
+    # that survived the coarser whole-URL pattern above (e.g. a scheme this module doesn't know).
+    out = _BARE_KV_SECRET.sub(_mask_bare_kv_secret, out)
+    out = _URL_CREDENTIALS.sub(r"\1\2:***@", out)
     return out
 
 
