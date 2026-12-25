@@ -203,3 +203,290 @@ final class PromptTests: XCTestCase {
         XCTAssertNil(PromptRules.resumeOutcome(result: ["session_id": "s1"], askedSessionId: "s1", receivedAt: 1))
     }
 }
+
+#if canImport(HuddleCore)
+// Linux: `PromptWatcher` is an App-layer type (`URLSessionWebSocketTask`), not part of the
+// Linux-compiled `HuddleCore` package (like `AnswerSocketTests`); this suite only runs via Xcode
+// on macOS.
+#else
+import Foundation
+
+/// A scripted fake `PromptConnection`: `send` inspects `session.resume`/`session.detach` frames
+/// and queues a reply under the SAME frame id (`PromptWatcher`'s rpc-id counter is shared across
+/// concurrent attaches, so a fixed id would not survive the two-sessions tests); `pushEvent`
+/// injects an `approval.request`/`clarify.request`/`*.settled` frame as if the gateway sent it
+/// unprompted, and `simulateServerDrop` makes a subsequent `receive()` fail, as a real dropped
+/// socket would.
+final class FakePromptConnection: PromptConnection, @unchecked Sendable {
+    enum ResumeBehavior {
+        /// `liveSessionId` nil means "same as asked" (the common, uncompressed case).
+        case ok(liveSessionId: String? = nil, subscriptionId: String = "sub-1", prompts: [[String: Any]] = [])
+        case refused(reason: String = "invalid_params")
+        /// Never replies: `session.resume` was sent but nothing answers it — the resume timeout.
+        case never
+    }
+
+    private let lock = NSLock()
+    private var resumeBehaviors: [String: ResumeBehavior]
+    private var pendingFrames: [[String: Any]] = []
+    private(set) var sentFrames: [[String: Any]] = []
+    private var dropped = false
+    private(set) var closeCount = 0
+
+    init(resumeBehaviors: [String: ResumeBehavior] = [:]) {
+        self.resumeBehaviors = resumeBehaviors
+    }
+
+    func send(_ frame: [String: Any]) async throws {
+        lock.lock()
+        defer { lock.unlock() }
+        sentFrames.append(frame)
+        guard frame["method"] as? String == "session.resume", let id = frame["id"] as? Int,
+              let params = frame["params"] as? [String: Any], let sessionId = params["session_id"] as? String,
+              let behavior = resumeBehaviors[sessionId] else { return }
+        switch behavior {
+        case .ok(let liveSessionId, let subscriptionId, let prompts):
+            pendingFrames.append([
+                "jsonrpc": "2.0", "id": id,
+                "result": ["session_id": liveSessionId ?? sessionId, "subscription_id": subscriptionId, "prompts": prompts],
+            ])
+        case .refused(let reason):
+            pendingFrames.append(["jsonrpc": "2.0", "id": id, "error": ["code": -1, "message": reason]])
+        case .never:
+            break
+        }
+    }
+
+    func receive() async throws -> [String: Any] {
+        while true {
+            lock.lock()
+            if !pendingFrames.isEmpty {
+                let frame = pendingFrames.removeFirst()
+                lock.unlock()
+                return frame
+            }
+            if dropped {
+                lock.unlock()
+                throw URLError(.networkConnectionLost)
+            }
+            lock.unlock()
+            try await Task.sleep(nanoseconds: 2_000_000)
+        }
+    }
+
+    func close() async {
+        lock.lock(); dropped = true; closeCount += 1; lock.unlock()
+    }
+
+    /// Test-only: queues an unprompted event frame, as the gateway's fanout would deliver one.
+    func pushEvent(_ frame: [String: Any]) {
+        lock.lock(); pendingFrames.append(frame); lock.unlock()
+    }
+
+    /// Test-only: makes the NEXT `receive()` fail, as a dropped socket would — distinct from
+    /// `close()`, which is what `PromptWatcher` itself calls when it gives the connection up.
+    func simulateServerDrop() {
+        lock.lock(); dropped = true; lock.unlock()
+    }
+
+    func sentMethods() -> [String] {
+        lock.lock(); defer { lock.unlock() }
+        return sentFrames.compactMap { $0["method"] as? String }
+    }
+}
+
+/// Hands out `connections` in order, one per `connect(to:)` — `PromptWatcher` reconnects by
+/// opening a brand new connection, never reusing a dropped one.
+final class FakePromptTransport: PromptTransport, @unchecked Sendable {
+    private let lock = NSLock()
+    private var connections: [FakePromptConnection]
+    private(set) var connectCount = 0
+
+    init(connections: [FakePromptConnection]) {
+        self.connections = connections
+    }
+
+    func connect(to url: URL) async throws -> PromptConnection {
+        lock.lock()
+        defer { lock.unlock() }
+        connectCount += 1
+        guard !connections.isEmpty else { throw URLError(.cannotConnectToHost) }
+        return connections.removeFirst()
+    }
+}
+
+private func eventFrame(type: String, sessionId: String, payload: [String: Any]) -> [String: Any] {
+    ["jsonrpc": "2.0", "method": "event", "params": ["type": type, "session_id": sessionId, "payload": payload]]
+}
+
+private func approvalPayload(id: String, command: String = "ls") -> [String: Any] {
+    ["kind": "approval", "prompt_id": id, "command": command, "choices": ["once", "deny"]]
+}
+
+private struct WaitTimedOut: Error {}
+
+/// `PromptWatcher`'s real socket behaviour against a scripted fake transport (brief item 7): a
+/// prompt already open at attach, one arriving later, one settled elsewhere, two sessions with one
+/// refused, reconnect, detach without a reason, and the compression id mapping both ways.
+final class PromptWatcherTests: XCTestCase {
+    private func watcher(_ transport: FakePromptTransport, minReconnectDelaySeconds: UInt64 = 0) -> PromptWatcher {
+        PromptWatcher(
+            baseURL: URL(string: "https://dash.example.com")!, tokenProvider: { "tok-secret" },
+            transport: transport, minReconnectDelaySeconds: minReconnectDelaySeconds,
+            maxReconnectDelaySeconds: 1, resumeTimeoutSeconds: 1
+        )
+    }
+
+    /// Polls `collected` (set by `onChange`) until `predicate` passes or `timeout`, so a test
+    /// never races the watcher's own background tasks.
+    private func waitFor(
+        timeout: TimeInterval = 2, file: StaticString = #filePath, line: UInt = #line, _ predicate: @escaping () -> Bool
+    ) async throws {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !predicate() {
+            if Date() > deadline {
+                XCTFail("condition never became true in time", file: file, line: line)
+                throw WaitTimedOut()
+            }
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    func testPromptAlreadyOpenAtAttachIsReportedImmediately() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        subject.stop()
+    }
+
+    func testPromptArrivingLaterIsReported() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: ["s1": .ok()])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { connection.sentMethods().contains("session.resume") }
+        XCTAssertNil(latest["s1"]?.first, "nothing open yet")
+        connection.pushEvent(eventFrame(type: "approval.request", sessionId: "s1", payload: approvalPayload(id: "p2")))
+        try await waitFor { latest["s1"]?.map(\.id) == ["p2"] }
+        subject.stop()
+    }
+
+    func testSettledElsewhereRemovesItFromThePicture() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        // "Settled elsewhere": answered from Slack, not from this app — just an unsolicited event.
+        connection.pushEvent(eventFrame(type: "approval.settled", sessionId: "s1", payload: ["prompt_id": "p1"]))
+        try await waitFor { latest["s1"]?.isEmpty == true }
+        subject.stop()
+    }
+
+    func testTwoSessionsOneRefusedDoesNotStopTheOther() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: [
+            "s1": .refused(), "s2": .ok(prompts: [approvalPayload(id: "p1")]),
+        ])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1", "s2"])
+        try await waitFor { latest["s2"]?.map(\.id) == ["p1"] }
+        XCTAssertNil(latest["s1"], "a refusal for s1 never surfaces as an error and never blocks s2")
+        subject.stop()
+    }
+
+    func testReconnectsAndReAttachesEverythingStillWatched() async throws {
+        let first = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let second = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p2")])])
+        let transport = FakePromptTransport(connections: [first, second])
+        let subject = watcher(transport)
+        var problems: [String?] = []
+        subject.onProblem = { problems.append($0) }
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        first.simulateServerDrop()
+        try await waitFor { transport.connectCount == 2 }
+        try await waitFor { latest["s1"]?.map(\.id) == ["p2"] }
+        XCTAssertTrue(problems.contains { $0 != nil }, "a dropped socket reports a plain sentence while reconnecting")
+        if case .some(let lastProblem) = problems.last {
+            XCTAssertNil(lastProblem, "and clears it once re-attached")
+        } else {
+            XCTFail("onProblem was never called")
+        }
+        subject.stop()
+    }
+
+    func testDroppingAWatchedSessionDetachesWithoutAnEndReason() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: ["s1": .ok(subscriptionId: "sub-7")])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { connection.sentMethods().contains("session.resume") }
+        subject.watch(sessionIds: [])  // s1 drops out of the watched set
+        try await waitFor { connection.sentMethods().contains("session.detach") }
+        let detachFrame = connection.sentFrames.first { $0["method"] as? String == "session.detach" }
+        let params = try XCTUnwrap(detachFrame?["params"] as? [String: Any])
+        XCTAssertEqual(params["session_id"] as? String, "s1")
+        XCTAssertEqual(params["subscription_id"] as? String, "sub-7")
+        XCTAssertEqual(Set(params.keys), ["session_id", "subscription_id"], "never an end_reason")
+        subject.stop()
+    }
+
+    /// Brief item 1: "the reply may name another session id than asked (compression): keep the
+    /// mapping so prompts land on the row that asked" — both an event tagged with the RESOLVED id,
+    /// and the `HuddleRequest.sessionId` the UI/answerer sees, must point back to the ASKED id.
+    func testCompressionIdMappingLandsOnTheRowThatAsked() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: ["s1": .ok(liveSessionId: "s1-resolved")])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { connection.sentMethods().contains("session.resume") }
+        // The gateway tags the event with ITS OWN resolved id, never the one that was asked.
+        connection.pushEvent(eventFrame(type: "approval.request", sessionId: "s1-resolved", payload: approvalPayload(id: "p1")))
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        XCTAssertEqual(latest["s1"]?.first?.sessionId, "s1", "tagged with the ASKED id, for answering")
+        XCTAssertNil(latest["s1-resolved"], "never surfaced under the gateway's own resolved id")
+        subject.stop()
+    }
+
+    func testTokensNeverAppearInOnProblem() async throws {
+        struct FakeTokenError: Error, LocalizedError {
+            var errorDescription: String? { "token abc123SECRET expired" }
+        }
+        let subject = PromptWatcher(
+            baseURL: URL(string: "https://dash.example.com")!,
+            tokenProvider: { throw FakeTokenError() },
+            transport: FakePromptTransport(connections: []), minReconnectDelaySeconds: 0, maxReconnectDelaySeconds: 1,
+            resumeTimeoutSeconds: 1
+        )
+        var problems: [String?] = []
+        subject.onProblem = { problems.append($0) }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { !problems.isEmpty }
+        guard let firstProblemCall = problems.first else { return XCTFail("onProblem was never called") }
+        let message = try XCTUnwrap(firstProblemCall)
+        XCTAssertFalse(message.contains("abc123SECRET"), "never echoes the raw error text")
+        subject.stop()
+    }
+
+    func testStopClosesTheConnectionAndNeverReconnectsAfter() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: ["s1": .ok()])
+        let transport = FakePromptTransport(connections: [connection])
+        let subject = watcher(transport)
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { connection.sentMethods().contains("session.resume") }
+        subject.stop()
+        try await waitFor { connection.closeCount > 0 }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(transport.connectCount, 1, "stop() never reconnects")
+    }
+}
+#endif

@@ -17,6 +17,26 @@
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
 
+## 2026-12-25 — lane `prompts` — step 5: PromptWatcherTests (brief item 7, Mac-only)
+- What changed: `Agent HuddleTests/PromptTests.swift` — added a second `#if canImport(HuddleCore)
+  / #else` block (same pattern as `AnswerTests.swift`'s `AnswerSocketTests`): `FakePromptConnection`
+  (scripted `session.resume`/`session.detach` replies keyed by the frame's own rpc id so concurrent
+  attaches never cross wires, `pushEvent` for unprompted frames, `simulateServerDrop` vs `close()`
+  kept distinct) and `FakePromptTransport`, then `PromptWatcherTests` covering every brief item 7
+  case: prompt already open at attach, one arriving later, one settled elsewhere (an unsolicited
+  `*.settled` event, as if answered from Slack), two sessions with one refused (the other still
+  gets through, no error bubbles), reconnect (a dropped connection gets a fresh one, re-attaches,
+  `onProblem` reports then clears), detach without a reason (exact `{session_id,
+  subscription_id}` only), and the compression id mapping both ways (an event tagged with the
+  gateway's own resolved id still lands under the ASKED id, which is also what the built
+  `HuddleRequest.sessionId` carries). Plus item 6: tokens never leak into `onProblem`.
+- Current state: `swiftc -parse` clean. `bash Tools/test.sh` 203/203 (Mac-only suite, like
+  `AnswerSocketTests`, doesn't build under the Linux `HuddleCore` package — will show once Mac CI
+  runs). 10 new Mac-only tests.
+- Next steps: `docs/design/answer-path.md` (what attaching itself does, file:line, PromptWatcher
+  section), then `harness verify prompts`, then Mac CI dispatch.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — step 4: fix askedSessionId(forLive:) in the recovered PromptWatcher
 - What changed: `App/Answer/PromptWatcher.swift` (committed as `9f37252` wip after the budget
   stop) — `askedSessionId(forLive:)` had a dead/confused first branch
