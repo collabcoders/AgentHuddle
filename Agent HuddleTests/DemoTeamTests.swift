@@ -285,4 +285,15 @@ final class DemoTeamTests: XCTestCase {
         XCTAssertTrue(RequestRules.allowBlockedByUnseenCommand(command, expanded: false))
         XCTAssertFalse(RequestRules.allowBlockedByUnseenCommand(command, expanded: true), "Show all must unblock it")
     }
+
+    // MARK: PM review second follow-up item 2 — `very-long`'s detail proves the description scroll
+
+    func testVeryLongVariantDetailHasMoreThanSixLinesWithWhyAndRunsOn() {
+        let feed = DemoTeam.feed(now: now, variant: "very-long")
+        let detail = feed.groups.flatMap { $0.agents.flatMap(\.requests) }.first?.detail ?? ""
+        let lineCount = detail.split(separator: "\n", omittingEmptySubsequences: false).count
+        XCTAssertGreaterThan(lineCount, 6, "must exceed DescriptionBlock's 6-line scroll threshold")
+        XCTAssertTrue(detail.contains("Why:"))
+        XCTAssertTrue(detail.contains("Runs on:"))
+    }
 }

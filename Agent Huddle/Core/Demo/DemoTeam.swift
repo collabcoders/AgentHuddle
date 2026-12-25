@@ -218,16 +218,28 @@ public enum DemoTeam {
         )
     }
 
-    /// PM review (safety follow-up item 3): a command with MORE than `CommandBlock`'s 10-line
-    /// collapse default (14 real lines, not just a long single line like `longRequest` above) —
-    /// proves Allow actually stays blocked until "Show all", not merely that the card shows the
-    /// control. Same agent as `longRequest` (Cheat sheet · Tokens's developer publishing a
-    /// release checklist).
+    /// PM review (safety follow-up item 3, and second follow-up item 2): a command with MORE
+    /// than `CommandBlock`'s 10-line collapse default (14 real lines, not just a long single
+    /// line like `longRequest` above) — proves Allow actually stays blocked until "Show all",
+    /// not merely that the card shows the control. Same agent as `longRequest` (Cheat sheet ·
+    /// Tokens's developer publishing a release checklist). `detail` is 7 lines (`Why:`/`Runs
+    /// on:` and more — the shape `prompts`'s lane puts in `detail` for a real tool call), past
+    /// `DescriptionBlock`'s 6-line scroll threshold, so this snapshot also proves the
+    /// description's own silent-cut fix (no `lineLimit` anywhere, scrolls instead).
     private static func veryLongRequest(now: Double) -> HuddleRequest {
         let command = (1...14).map { "echo \"step \($0) of the release checklist\" && sleep 1" }.joined(separator: "\n")
+        let detail = [
+            "Run the 14-step release checklist",
+            "Why: ship notes must go out before midnight",
+            "Runs on: demo-mac-mini (ci-runner-3)",
+            "Owner: release-bot",
+            "Retries: 2 remaining",
+            "Logs: /var/log/release-checklist.log",
+            "Notify: #ship-alerts on completion",
+        ].joined(separator: "\n")
         return HuddleRequest(
             id: "demo-verylong-1", agentId: "demo-video-3-dev-1", kind: .permission,
-            summary: command, detail: "Run the 14-step release checklist",
+            summary: command, detail: detail,
             choices: ["once", "deny"], question: nil, multiSelect: false, hasJobs: false,
             sessionId: "demo-session-4", executionGeneration: 1, createdAt: now
         )

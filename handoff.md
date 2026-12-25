@@ -11,6 +11,32 @@
 
 ## Log
 
+## 2026-12-25 20:17 — look lane, PM review #2 items 1b/1c/2/3 wired (all 3 items done)
+- What changed: `PermissionCard.swift`:
+  - `CommandBlock`: non-expanded branch now applies `.lineLimit` ONLY when `commandIsLong` is
+    true; when it's false, the text gets no line limit at all (item 1, "make a hidden cut
+    impossible").
+  - New `DescriptionBlock` replaces the plain `Text(description).lineLimit(2)` — no line limit
+    ever, scrolls past 6 lines instead of silently cutting `Why:`/`Runs on:` (item 2; `prompts`
+    puts multi-line detail there for a real tool call).
+  - Item 3 (verified, NOT changed): `RequestCard.swift:28`'s `.id(request.id)` on the `Group`
+    wrapping `PermissionCard` already resets `commandExpanded` correctly when he switches via
+    the queue's arrow keys — standard SwiftUI `.id()` contract (changing it discards the whole
+    subtree's `@State`, including `PermissionCard`'s own). Documented at the `@State` site
+    itself with the exact line reference; left as-is. `commandExpanded` stays the single place
+    this state lives in `look`'s code (PM moves it into `HuddleStore` at the merge).
+  - `DemoTeam.swift`: `veryLongRequest`'s `detail` is now 7 lines (`Why:`/`Runs on:`/`Owner:`/
+    `Retries:`/`Logs:`/`Notify:`), past `DescriptionBlock`'s 6-line threshold, so the
+    `very-long` snapshot also proves the description fix.
+  - 2 new `DemoTeamTests` assertions (detail line count/content). `bash Tools/test.sh`: 206
+    passed (was 205, +1).
+- Current state: all three PM review #2 items landed and unit-tested. The board contract
+  `contract.look.175942` still names the removed `wrapThreshold` param and needs correcting.
+- Next steps: correct the board contract, run harness verify + Mac CI on the final SHA, download
+  the fresh snapshots and vision-check `long`/`very-long`/`permission`/`queue`, `done` on the
+  board.
+- Blockers: none.
+
 ## 2026-12-25 20:13 — look lane, PM review #2 item 1a: real word-wrap simulation (RED→GREEN)
 - What changed: `RequestRules.swift` replaces the old `wrapThreshold` (110 chars, a 3-line-era
   heuristic) with `estimatedWrappedLineCount(_:charactersPerLine:)` — a real greedy word-wrap

@@ -12,7 +12,14 @@ struct PermissionCard: View {
     let agent: HuddleAgent
     /// Round-2 PM review (safety follow-up): lifted out of `CommandBlock` so this card can gate
     /// Allow on it too — `HuddleStore`/wire mirrors this with its own per-request state at the
-    /// merge (board contract) so the Return key respects it as well.
+    /// merge (board contract) so the Return key respects it as well. Kept as the single place
+    /// this state lives in `look`'s code (the PM moves it into `HuddleStore` at the merge, not
+    /// before). Resets correctly per request: `RequestCard.swift`'s `.id(request.id)` on the
+    /// `Group` that contains this card forces SwiftUI to treat each request as a brand-new view
+    /// identity, so `commandExpanded` can never carry over from a previous request when he
+    /// switches via the queue's arrow keys (`QueueBar`/`store.moveInQueue`) — confirmed by
+    /// inspection (standard SwiftUI `.id()` contract: changing it discards the whole subtree's
+    /// `@State` and rebuilds fresh), left as-is, no change needed here.
     @State private var commandExpanded = false
 
     var body: some View {
@@ -20,10 +27,7 @@ struct PermissionCard: View {
         let allowBlocked = RequestRules.allowBlockedByUnseenCommand(request.summary, expanded: commandExpanded)
         VStack(alignment: .leading, spacing: 8) {
             if let description = request.detail, !description.isEmpty {
-                Text(description)
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.9))
-                    .lineLimit(2)
+                DescriptionBlock(text: description)
             }
             CommandBlock(text: request.summary, expanded: $commandExpanded)
             HStack(spacing: 6) {
@@ -55,6 +59,35 @@ struct PermissionCard: View {
     }
 }
 
+/// The description above the command (D6's tool description — prompts puts multi-line detail
+/// here too, e.g. `Why:`/`Runs on:`, PM review second follow-up): no line limit at all, so it
+/// can never silently hide where a command runs. Past 6 lines it scrolls instead of growing the
+/// card forever.
+struct DescriptionBlock: View {
+    let text: String
+    private static let visibleLinesBeforeScroll = 6
+
+    var body: some View {
+        let lineCount = text.split(separator: "\n", omittingEmptySubsequences: false).count
+        Group {
+            if lineCount > Self.visibleLinesBeforeScroll {
+                ScrollView(.vertical) {
+                    descriptionText.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 96)
+            } else {
+                descriptionText.frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+
+    private var descriptionText: some View {
+        Text(text)
+            .font(.system(size: 11.5, weight: .medium))
+            .foregroundStyle(Color.white.opacity(0.9))
+    }
+}
+
 /// The command block (D6/video frame 8): monospace, 10 lines collapsed (PM review, safety
 /// follow-up: raised from 3 — a command cut at 3 lines hid most of a real one); a longer command
 /// shows `Show all`/`Show less` (scrolls inside 180pt when expanded) and `Copy`, so he can always
@@ -80,10 +113,16 @@ struct CommandBlock: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(maxHeight: 180)
-                } else {
+                } else if long {
                     commandText
                         .lineLimit(Self.collapsedLines)
                         .truncationMode(.tail)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    // PM review (second follow-up): a line limit applied ONLY when the rule
+                    // itself says the command is long — a short command gets NO line limit at
+                    // all, so nothing can be cut unseen by some other, unrelated constraint.
+                    commandText
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
