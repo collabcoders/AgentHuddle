@@ -11,6 +11,34 @@
 
 ## Log
 
+## 2026-12-25 18:35 — auth lane (round 2): PM correction — SignInSignal + generation guard
+- What changed: fixed a bug the PM caught (swarm board queen 17:51:00) before CI: `isSigningIn`
+  had been reading `LinkState.connecting` directly, but that state also covers the first load
+  after launch, a dashboard URL save, and the demo switch — a slow first load with a valid
+  session showed "Cancel", and pressing it ran `signOut()` and cleared a perfectly good session.
+  Fix: `SessionController` gets a new in-process `SignInSignal.isRunning`, true ONLY while its
+  own `signIn()` is actually executing; `SettingsScreen`'s button decision now goes through a new
+  pure `Core/Auth.SettingsButtonRules.decision(linkState:isSigningIn:signedInSignalActive:)`
+  (Linux-testable) fed by `SignInSignal.isRunning` and the existing `SignedInSignal.isActive` —
+  no new `HuddleStore` symbol, per the board contract. Also added `signInGeneration` (bumped by
+  every `signIn()` and by `signOut()`): a cancelled/superseded `signIn()` call now checks it
+  before touching `listener`, `SignInSignal`, `SignedInSignal` or `onStateChange` at every
+  post-`await` point (including BEFORE `tokenStore.save` — a stale attempt's own session must
+  never silently overwrite a newer one's), so it can never clobber a newer attempt or an
+  explicit sign-out that started meanwhile.
+- Tests: 8 new `SettingsButtonRules` cases (both platforms) — first load with/without a session,
+  sign-in running, sign-in failed, feed failed while signed in, signed out, live/stale, demo.
+  2 new `SessionControllerTests` (Mac-only, using a `FakeLoopbackListener` enhanced with
+  `holdUntilReleased`/`release()` to hold one `signIn()` call open while a second runs
+  concurrently): a stale attempt succeeding late doesn't override a newer `.live`, and doesn't
+  re-save its own session over the newer one's; a cancelled earlier attempt doesn't report
+  `.signedOut` over a newer attempt that's still legitimately running.
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (up from 186: +8 new, all
+  Linux-visible — the 2 new Mac-only `SessionControllerTests` don't compile here).
+- Next steps: Mac CI on the final SHA (re-dispatching — the earlier dispatch was on code this
+  fix has since changed).
+- Blockers: none.
+
 ## 2026-12-25 18:18 — auth lane (round 2): run-app.sh signing (item 7)
 - What changed: `Tools/run-app.sh` now codesigns the build it just produced — Johnny's own
   "Apple Development" identity (from `security find-identity -v -p codesigning`) when one is

@@ -35,7 +35,7 @@ struct SettingsScreen: View {
             }
             linkStateLine
             HStack(spacing: 10) {
-                PillButton(title: buttonTitle, primary: isPrimaryButton, action: buttonAction)
+                PillButton(title: buttonDecision.title, primary: buttonDecision.isPrimary, action: buttonAction)
                 Spacer()
                 Toggle("Show demo team", isOn: $store.demoMode)
                     .toggleStyle(.switch)
@@ -79,46 +79,26 @@ struct SettingsScreen: View {
 
     // MARK: - Sign in / Cancel / Sign out button
 
-    /// Round-2 item 5: `LinkState.failed` alone doesn't say whether Johnny was ever actually
-    /// signed in — a sign-in attempt that never produced a session, and a feed fetch that failed
-    /// AFTER he was already signed in, both land here (`SessionController` vs. `HuddleStore
-    /// .poll()`). `SignedInSignal` (in-process, `App/Auth/SessionController.swift`) is the real
-    /// signal: a failed feed while signed in must still offer "Sign out", not fall back to
-    /// "Retry"/"Sign in" as if nothing was ever connected.
-    private var isSignedIn: Bool {
-        switch store.linkState {
-        case .connecting, .live, .stale: return true
-        case .failed: return SignedInSignal.isActive
-        case .demo, .signedOut: return false
-        }
+    /// Round-2 PM correction (swarm board queen 17:51:00): `LinkState.connecting` is NOT "a
+    /// sign-in is in flight" — it also covers the first load after launch, a dashboard URL save,
+    /// and the demo switch. The actual decision lives in `Core/Auth`'s pure
+    /// `SettingsButtonRules.decision`, fed by `App/Auth`'s own in-process signals
+    /// (`SignInSignal.isRunning` — set only while `SessionController.signIn()` itself is
+    /// running, so "Cancel" never appears during a slow first load with a valid session, which
+    /// used to call `signOut()` and clear it — and `SignedInSignal.isActive`, for telling a
+    /// sign-in attempt that never had a session apart from a feed hiccup after a real one).
+    private var buttonDecision: SettingsButtonRules.Decision {
+        SettingsButtonRules.decision(
+            linkState: store.linkState, isSigningIn: SignInSignal.isRunning, signedInSignalActive: SignedInSignal.isActive
+        )
     }
-
-    /// `.connecting` durably means "a sign-in is in flight" — set the instant
-    /// `SessionController.signIn()` starts and held in `store.linkState` (`HuddleStore`, which
-    /// outlives this view), not in local `@State` (round-2 item 5: the old `@State private var
-    /// signInTask` was lost whenever Johnny left Settings and came back, since SwiftUI tears
-    /// down and rebuilds this view's state each time; "Cancel" then had no running `Task` left to
-    /// call `.cancel()` on). Pressing "Cancel" now just calls `store.signOutAction()` — exactly
-    /// what `SessionController.signOut()` already does mid sign-in (`listener?.stop()` ends the
-    /// pending loopback wait), so the real running attempt stays reachable no matter how many
-    /// times this view is torn down and rebuilt while it's in flight.
-    private var isSigningIn: Bool {
-        if case .connecting = store.linkState { return true }
-        return false
-    }
-
-    private var buttonTitle: String {
-        if isSigningIn { return "Cancel" }
-        if isSignedIn { return "Sign out" }
-        if case .failed = store.linkState { return "Retry" }
-        return "Sign in"
-    }
-
-    /// "Sign out" (and "Cancel") are never the lime primary button (D9) — only "Sign in"/"Retry" are.
-    private var isPrimaryButton: Bool { !isSignedIn && !isSigningIn }
 
     private func buttonAction() {
-        if isSigningIn || isSignedIn {
+        if buttonDecision.title == "Cancel" || buttonDecision.title == "Sign out" {
+            // Pressing "Cancel" mid sign-in just calls `store.signOutAction()` — exactly what
+            // `SessionController.signOut()` already does (`listener?.stop()` ends the pending
+            // loopback wait), so the real running attempt stays reachable no matter how many
+            // times this view is torn down and rebuilt while it's in flight (round-2 item 5).
             store.signOutAction()
             return
         }

@@ -107,6 +107,44 @@ public enum PKCE {
     }
 }
 
+/// Settings' sign-in/out button decision (round-2 PM correction, swarm board queen 17:51:00):
+/// `LinkState.connecting` does NOT mean "a sign-in is in flight" — it also covers the first
+/// load after launch, a dashboard URL save, and the demo switch. `isSigningIn` must come from
+/// `SessionController`'s own in-process signal (`App/Auth`'s `SignInSignal`, set only while
+/// `signIn()` itself is running), never derived from `LinkState` alone — otherwise a slow first
+/// load with a valid session shows "Cancel", and pressing it calls `signOut()` and clears a
+/// perfectly good session. `signedInSignalActive` similarly comes from `App/Auth`'s
+/// `SignedInSignal`: for `.connecting` (first load, URL save, demo switch) and `.failed` (a
+/// sign-in attempt that never had a session vs. a feed hiccup AFTER a real sign-in), `LinkState`
+/// alone can't tell "was there already a session" apart from "was there never one" — pure and
+/// Linux-testable; neither signal type needs to exist here, only their current `Bool` value.
+public enum SettingsButtonRules {
+    public struct Decision: Equatable, Sendable {
+        public let title: String
+        public let isPrimary: Bool
+        public init(title: String, isPrimary: Bool) {
+            self.title = title
+            self.isPrimary = isPrimary
+        }
+    }
+
+    public static func decision(linkState: LinkState, isSigningIn: Bool, signedInSignalActive: Bool) -> Decision {
+        if isSigningIn { return Decision(title: "Cancel", isPrimary: false) }
+        let isSignedIn: Bool
+        switch linkState {
+        case .live, .stale:
+            isSignedIn = true
+        case .connecting, .failed:
+            isSignedIn = signedInSignalActive
+        case .demo, .signedOut:
+            isSignedIn = false
+        }
+        if isSignedIn { return Decision(title: "Sign out", isPrimary: false) }
+        if case .failed = linkState { return Decision(title: "Retry", isPrimary: true) }
+        return Decision(title: "Sign in", isPrimary: true)
+    }
+}
+
 #if !canImport(CryptoKit)
 /// Pure-Swift SHA-256 (FIPS 180-4), used only where CryptoKit is unavailable (Linux, so
 /// `Tools/CorePackage` builds and tests `PKCE.challenge(for:)` without a real Mac). Proven

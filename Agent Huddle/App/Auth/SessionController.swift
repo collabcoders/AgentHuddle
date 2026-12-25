@@ -129,6 +129,17 @@ enum SignedInSignal {
     static var isActive = false
 }
 
+/// In-process only (PM correction, swarm board queen 17:51:00): `LinkState.connecting` does NOT
+/// mean "a sign-in is in flight" — it also covers the first load after launch, a dashboard URL
+/// save, and the demo switch. This is set only while THIS file's own `signIn()` is actually
+/// running, so `UI/Settings/SettingsScreen.swift` (via `Core/Auth`'s pure
+/// `SettingsButtonRules.decision`) shows "Cancel" only for a real sign-in attempt — never during
+/// a slow first load with a valid session, which used to show "Cancel" and, if pressed, call
+/// `signOut()` and clear a perfectly good session.
+enum SignInSignal {
+    static var isRunning = false
+}
+
 /// Lets `SessionController` notice a Keychain save that silently failed (round-2 item 6: "a
 /// failed save must be a visible sentence, not a silent sign-out") without widening the frozen
 /// `Core/Contract.TokenStore` protocol, whose `save` returns `Void`. Only `KeychainTokenStore`
@@ -162,6 +173,14 @@ final class SessionController {
     /// else already refreshed since the now-refused token was read" without `FeedClient` having
     /// to pass that refused token back in (`refreshedTokenProvider` takes no arguments).
     private var lastIssuedAccessToken: String?
+    /// Bumped by every `signIn()` call and by `signOut()`. A `signIn()` invocation captures its
+    /// own value and checks it again after every suspension point before touching `listener`,
+    /// `SignInSignal` or `onStateChange`: a cancelled (or merely superseded) attempt can resume
+    /// and finish its catch block AFTER a newer attempt (or an explicit sign-out) already started
+    /// — without this check it would wipe out the NEWER attempt's `listener`, falsely report
+    /// `.signedOut` over whatever the newer attempt (or sign-out) has already decided, or even
+    /// report a late, no-longer-relevant `.live` after Johnny explicitly signed out meanwhile.
+    private var signInGeneration = 0
 
     init(
         tokenStore: TokenStore, settings: AppSettings,
@@ -189,6 +208,9 @@ final class SessionController {
     /// lives here, in `SessionController`, not in view state that's lost when Settings is torn
     /// down and rebuilt).
     func signIn() async {
+        signInGeneration += 1
+        let generation = signInGeneration
+        SignInSignal.isRunning = true
         onStateChange(.connecting)
         do {
             let baseURL = try PKCE.validatedBaseURL(settings.dashboardURL)
@@ -210,20 +232,31 @@ final class SessionController {
                 listener?.stop()
             }
             let session = try await transport.exchangeCode(baseURL: baseURL, code: code, verifier: verifier)
+            // A newer `signIn()` (or an explicit `signOut()`) already took over while the above
+            // was in flight — this attempt is stale and must not persist its own session over
+            // (or otherwise clobber) whatever the newer one already decided.
+            guard generation == signInGeneration else { return }
             tokenStore.save(session)
             self.listener = nil
+            SignInSignal.isRunning = false
             if reportIfSaveFailed() { return }
             lastIssuedAccessToken = session.accessToken
             SignedInSignal.isActive = true
             onStateChange(.live)
         } catch is CancellationError {
+            guard generation == signInGeneration else { return }
             self.listener = nil
+            SignInSignal.isRunning = false
             onStateChange(.signedOut)
         } catch LoopbackError.cancelled {
+            guard generation == signInGeneration else { return }
             self.listener = nil
+            SignInSignal.isRunning = false
             onStateChange(.signedOut)
         } catch {
+            guard generation == signInGeneration else { return }
             self.listener = nil
+            SignInSignal.isRunning = false
             onStateChange(.failed(message: Self.message(for: error)))
         }
     }
@@ -234,6 +267,11 @@ final class SessionController {
     /// "Cancel" path for a sign-in still in flight (round-2 item 5): `listener?.stop()` ends the
     /// pending loopback wait exactly like an explicit cancellation does.
     func signOut() {
+        // Invalidates any still-running `signIn()` (not just a cancelled one — even one whose
+        // network call happens to succeed right after this) so it can never report `.live` or
+        // `.signedOut` over whatever this call decides.
+        signInGeneration += 1
+        SignInSignal.isRunning = false
         listener?.stop()
         listener = nil
         if let session = tokenStore.load(), let baseURL = try? PKCE.validatedBaseURL(settings.dashboardURL) {
