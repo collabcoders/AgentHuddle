@@ -11,6 +11,26 @@
 
 ## Log
 
+## 2026-12-25 17:48 — wire lane — DONE: Mac CI green, brief complete
+- What changed: nothing further; this entry closes out the brief
+  (`/opt/data/projects/agent-huddle-work/briefs/r2-wire-full.md`), all 10 items landed across
+  SHAs `1af1d5b`, `a8cca53`, `2d160c4`, `dcd8f88` (see the three entries below for the
+  item-by-item detail). Mac CI run 51824181147 on `dcd8f88` is green: build (`TEST BUILD
+  SUCCEEDED`), test (`Executed 217 tests, with 0 failures`), server plugin (42 passed), headless
+  app launch (8s, no crash), snapshots (13 PNGs rendered). Arithmetic: base 205 (the merged tree
+  before this lane's test additions) + 12 wire additions = 217 — 1 in `AttentionRulesTests`
+  (a short-question notification-body case), 5 in `StoreRulesTests` (`canDeny` vs. a question +
+  4 `LinkStateErrorRules` cases), 6 new `HuddleStoreTests` (Mac-only, item 10). Confirmed the
+  store tests use fakes only: `FakeFeedSource`/`FakeResponder`/`FakePromptWatcher` are in-memory,
+  no `URLSession`/`NSSound`/`UNUserNotificationCenter` anywhere in the file; every `HuddleStore`
+  in the new tests is constructed on `AppSettings(suite: AppSettings.throwawaySuite())` (grepped —
+  the only `AppSettings(` construction in the file), never `.standard`, so none of them touch the
+  owner's real `UserDefaults`, play a sound, or pop a system notification prompt.
+- Current state: pushed, CI green, posted `done` to the swarm board
+  (`done.wire.174856`). Ready for the PM to merge.
+- Next steps: none for this lane; PM merges `harness/20261225-152257-7eb7/wire` at `dcd8f88`.
+- Blockers: none.
+
 ## 2026-12-25 17:47 — wire lane — step 4: fixed a flaky test found by the first real Mac CI compile
 - What changed: dispatched Mac CI (run 51823939321) on `2d160c4` — the first real compile of all
   of wire's App/UI changes plus `HuddleStoreTests`. Build green (`TEST BUILD SUCCEEDED`); Test
