@@ -11,6 +11,27 @@
 
 ## Log
 
+## 2026-12-25 17:44 — wire lane — step 3: item 10 polish (realSettings helper), verified on Linux
+- What changed: polish pass on the `HuddleStoreTests` section PM committed as `e2461e9` (wip,
+  unverified) — added a `realSettings()` helper (throwaway `UserDefaults` suite +
+  `dashboardURL` set) and switched every test that hands `HuddleStore` a real fake `FeedSource`
+  to use it, instead of a bare throwaway-suite settings with no URL. Without a saved URL,
+  `resetFeedForCurrentConnection` puts the store in `.demo` regardless of which `feedSource` it
+  was given (the empty-URL branch in that function doesn't look at `feedSource` at all) — every
+  assertion still happened to hold either way (a successful fetch overwrites `.demo` -> `.live`
+  before any assertion ran), but `realSettings()` matches what `AppDelegate.buildServices()`
+  actually requires before it builds a real `FeedSource`, so the tests exercise the same
+  precondition production code does. All six `HuddleStoreTests` still use only the throwaway
+  `UserDefaults` suite (`AppSettings.throwawaySuite()`, a fresh random suite name, never
+  `.standard`) — none of them, nor `FakeFeedSource`/`FakeResponder`/`FakePromptWatcher`, touch a
+  real network, `NSSound`, `UNUserNotificationCenter`, or the owner's real `UserDefaults`.
+- Current state: `swiftc -parse` clean on `StoreRulesTests.swift`. `bash Tools/test.sh` 189/189
+  (Linux `HuddleCore` package; the new `HuddleStoreTests` class is inside the `#else` branch and
+  only compiles under Xcode on the Mac — this is still its first real compile). `harness verify
+  wire` next, then pushing to dispatch Mac CI for the actual build+test of these files.
+- Next steps: `harness verify wire`, push, confirm Mac CI green, post `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane wire after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: HuddleStoreTests added to StoreRulesTests.swift, never compiled on the Mac.
 - Current state: not mergeable.

@@ -359,13 +359,25 @@ final class HuddleStoreTests: XCTestCase {
         HuddleFeed(version: 1, generatedAt: generatedAt, groups: [HuddleGroup(id: "g", title: "G", slackUrl: nil, agents: agents)])
     }
 
+    /// A throwaway-suite settings with a dashboard URL already saved — matches what
+    /// `AppDelegate.buildServices()` actually requires before it ever builds a real
+    /// `FeedSource`/`RequestResponder`/`PromptWatcher` (an empty URL means demo mode, which would
+    /// otherwise make these tests start `.demo` despite being handed a real fake feed source).
+    /// The throwaway suite (never `.standard`) is what keeps these tests from ever touching the
+    /// owner's real `UserDefaults`.
+    private func realSettings() -> AppSettings {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example.com"
+        return settings
+    }
+
     // MARK: a slow fetch finishes
 
     func testSlowFetchStillUpdatesTheFeedOnceItFinishesAndASecondTickWhileInFlightIsANoOp() async {
         let source = FakeFeedSource()
         source.delayNanoseconds = 80_000_000
         source.result = .success(feed(agents: [makeAgent(id: "a1")]))
-        let store = HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: nil, now: { 0 })
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: nil, now: { 0 })
         store.refreshNow()
         store.refreshNow() // B.5: a second tick while the first is still outstanding is a no-op.
         try? await Task.sleep(nanoseconds: 300_000_000)
@@ -383,7 +395,7 @@ final class HuddleStoreTests: XCTestCase {
         // on every poll, including ones after `allow` — this is the lag defect 4 guards against.
         source.result = .success(feed(agents: [makeAgent(id: "a1", requests: [request])]))
         let responder = FakeResponder()
-        let store = HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: responder, now: { 0 })
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: responder, now: { 0 })
         store.refreshNow()
         try? await Task.sleep(nanoseconds: 100_000_000)
         var newRequestIds: [String] = []
@@ -406,7 +418,7 @@ final class HuddleStoreTests: XCTestCase {
         oldSource.result = .success(feed(agents: []))
         let oldWatcher = FakePromptWatcher()
         let store = HuddleStore(
-            settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: oldSource, responder: nil,
+            settings: realSettings(), feedSource: oldSource, responder: nil,
             promptWatcher: oldWatcher, now: { 0 }
         )
         store.start()
@@ -428,8 +440,7 @@ final class HuddleStoreTests: XCTestCase {
     // MARK: demo switch both ways
 
     func testDemoSwitchBothWaysRebuildsTheFeedViaConfigure() {
-        let settings = AppSettings(suite: AppSettings.throwawaySuite())
-        settings.dashboardURL = "https://dash.example.com"
+        let settings = realSettings()
         let realSource = FakeFeedSource()
         let store = HuddleStore(settings: settings, feedSource: realSource, responder: nil, now: { 100 })
         XCTAssertEqual(store.linkState, .connecting, "a saved URL with a real feed source starts connecting")
@@ -454,7 +465,7 @@ final class HuddleStoreTests: XCTestCase {
         source.result = .success(feed(agents: [makeAgent(id: "a1", sessionId: "s1")]))
         let watcher = FakePromptWatcher()
         let store = HuddleStore(
-            settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: nil,
+            settings: realSettings(), feedSource: source, responder: nil,
             promptWatcher: watcher, now: { 0 }
         )
         store.refreshNow()
@@ -482,7 +493,7 @@ final class HuddleStoreTests: XCTestCase {
         source.result = .success(feed(agents: [makeAgent(id: "a1", requests: [request])]))
         let responder = FakeResponder()
         responder.delayNanoseconds = 200_000_000
-        let store = HuddleStore(settings: AppSettings(suite: AppSettings.throwawaySuite()), feedSource: source, responder: responder, now: { 0 })
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: responder, now: { 0 })
         store.refreshNow()
         try? await Task.sleep(nanoseconds: 80_000_000)
         store.route = .list
