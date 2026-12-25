@@ -17,6 +17,21 @@
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
 
+## 2026-12-25 — lane `prompts` — step 4: fix askedSessionId(forLive:) in the recovered PromptWatcher
+- What changed: `App/Answer/PromptWatcher.swift` (committed as `9f37252` wip after the budget
+  stop) — `askedSessionId(forLive:)` had a dead/confused first branch
+  (`if watchedSessionIds.contains(liveId), attachments[liveId] == nil { return liveId }`); removed
+  it, since `attachments.first { $0.value.liveSessionId == liveId }?.key` alone already covers the
+  common uncompressed case too (`outcome.liveSessionId == askedId` then).
+- Current state: `swiftc -parse` clean on the file; `bash Tools/test.sh` 203/203 (unchanged —
+  `PromptWatcher.swift` is App-layer, outside the Linux-compiled `HuddleCore` package).
+- Next steps: `PromptWatcherTests` with scripted `PromptConnection`/`PromptTransport` fakes for
+  brief item 7 (open-at-attach, arrives later, settled elsewhere, one session refused doesn't stop
+  others, reconnect re-attaches everything, detach never sends end_reason, compression id mapping
+  both ways), then `docs/design/answer-path.md` (what attaching itself does, file:line), then
+  `harness verify prompts` + Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — step 3: AnswerSocket fixes (brief item 5)
 - What changed: `App/Answer/AnswerSocket.swift` — `URLSessionAnswerTransport.connect` sets
   `task.maximumMessageSize = 16 * 1024 * 1024` (the default 1 MB cap can refuse a wide

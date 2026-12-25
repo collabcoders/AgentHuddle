@@ -278,10 +278,10 @@ final class PromptWatcher {
 
     /// The asked session id whose attach resolved to live session id `liveId` — reverses the
     /// compression mapping `resumeAndTrack` recorded, so an event tagged with the gateway's own
-    /// resolved id still lands on the row that asked for it.
+    /// resolved id still lands on the row that asked for it. (In the common uncompressed case
+    /// `outcome.liveSessionId == askedId`, so this is also just a direct hit.)
     private func askedSessionId(forLive liveId: String) -> String? {
-        if watchedSessionIds.contains(liveId), attachments[liveId] == nil { return liveId }
-        return attachments.first { $0.value.liveSessionId == liveId }?.key
+        attachments.first { $0.value.liveSessionId == liveId }?.key
     }
 
     private func emitChange() {
