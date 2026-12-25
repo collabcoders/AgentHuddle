@@ -6,10 +6,13 @@ struct ListHeader: View {
 
     var body: some View {
         HStack(spacing: 7) {
+            // brief: "The dot is lime while any agent works (MIT `anyBusy`)" — distinct from
+            // `AttentionRules.needsAttention` (shell lane's "something needs Johnny" signal).
+            let anyBusy = RowText.anyBusy(store.feed)
             Circle()
-                .fill(store.needsAttention ? Color.huddleLime : Color.white.opacity(0.3))
+                .fill(anyBusy ? Color.huddleLime : Color.white.opacity(0.3))
                 .frame(width: 7, height: 7)
-                .shadow(color: store.needsAttention ? Color.huddleLime.opacity(0.7) : .clear, radius: 3)
+                .shadow(color: anyBusy ? Color.huddleLime.opacity(0.7) : .clear, radius: 3)
             Text("Agent Huddle").font(.system(size: 13, weight: .semibold))
             Text("\(store.recentGroups.count)")
                 .font(.system(size: 11, weight: .semibold))
