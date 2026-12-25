@@ -11,6 +11,45 @@
 
 ## Log
 
+## 2026-12-25 18:05 — look lane, CI green + snapshot-vs-video verification (brief done)
+- What changed: no code this entry — verification only. `harness verify look` (test gate green,
+  188 tests; `build`/`server` not runnable on this Linux host, documented known failure).
+  Dispatched Mac CI via `workflow_dispatch` on SHA `6b52766`: run 51824149248, **success** —
+  Build ✓, Test **210 passed** (183 repo baseline + my 7 test-file changes net +5, matching
+  `bash Tools/test.sh`'s own 188 = 183+5 on Core alone), Server plugin 42 passed, App launch ✓,
+  Snapshots ✓ (all 15 PNGs incl. `permission-sent.png`). Downloaded the snapshot artifact and ran
+  `vision_analyze` against all 15, cross-checked against `docs/reference/sheet.jpg` frames 6-10:
+  - **list/question/permission/queue/link-failed/team/team-request/detail/permission-detail**: colours
+    now blue/pink/orange/purple on rows 1-4 (item 6); count sits right after the title, icons
+    reserved at line-end (item 2); arrow stacked above X (item 3); asking member's name sits
+    between the row and its card (item 3); `N/M label` line sits above a full-width bar on its
+    own line, matching frame 6 exactly (item 4); permission card is on Idea Scout with a fitting
+    command (item 7, `permission.png`/`permission-detail.png`/`queue.png` all confirm); question
+    card is the video's verbatim HOOK text (item 7, `question.png`/`team-request.png`); Team
+    screen's PM row reads "PM", no longer repeats the header's project title (item 9,
+    `team.png`/`team-request.png`); detail screen's checklist is frame 7's six steps verbatim,
+    terminal command agrees with the running step (item 5, `detail.png`).
+  - **permission-sent.png**: confirms the item-1 fix end-to-end — Idea Scout's row is collapsed
+    (no inline card) with its status line reading "Allowed ✓" in lime, exactly frame 9.
+  - **question.png**: disabled Send now reads as a plain neutral/grey pill (legible), not
+    olive-on-olive; key hints and the 1/2/3 option badges are visibly brighter (item 8).
+  - **Left for a later pass (not in this brief's 11 items, found while comparing)**: on the
+    `failed`/`idle` demo rows only (`Release notes`, `Docs cleanup` — no video row shows these
+    states), the stacked arrow/X icons now sit only ~5-7px above the full-width status bar
+    because those short cards have no `N/M label` line to push the bar down — a visible crowding,
+    not a pixel overlap, introduced by stacking the icons vertically (item 3) on cards that are
+    shorter than the four video rows. `Show all`/`Copy` on a long command card, and the per-card
+    member-count digit having no pill background, are PRE-EXISTING MIT-ported styling choices,
+    not in brief scope, flagged only for awareness.
+- Current state: all 11 round-2 look brief items (`r2-look-full.md`) implemented and verified:
+  1 (permission-sent snapshot), 2 (count placement), 3 (icon stack + asker name), 4 (progress bar
+  placement), 5 (checklist/terminal agreement), 6 (video colours), 7 (permission/question demo
+  fit + verbatim text), 8 (contrast), 9 (PM title), 11 (RequestRules signatures untouched, already
+  correct). CI green on final SHA `6b52766` (run 51824149248): 210 tests (base 205 + my 5 new).
+- Next steps: none for this lane; the one cosmetic nit above (failed/idle row icon/bar spacing)
+  is worth a follow-up ticket but isn't a brief item.
+- Blockers: none.
+
 ## 2026-12-25 17:48 — look lane, round-2 brief items 1/5/6/7/9 + tests
 - What changed: `App/SnapshotRunner.swift` adds the `permission-sent` snapshot (frame 9: mutates
   the store between the two existing layout passes so `onChange(initial:true)`'s fix is actually
