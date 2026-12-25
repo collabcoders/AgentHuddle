@@ -28,10 +28,14 @@ fi
 # Round-2 item 7: the build above is unsigned (CODE_SIGNING_ALLOWED=NO, same as CI — CI keeps
 # building unsigned on purpose), so macOS treats every rebuild as a brand-new app: Keychain asks
 # for the password again and notification permission may be silently refused. Sign it now with
-# Johnny's own Apple Development identity when one is installed, else ad hoc (still a stable,
-# consistent identity across rebuilds — just not one macOS trusts without a prompt the first
-# time). Never fails the run either way: `set -e` doesn't apply inside an `if` condition, so a
-# codesign failure here just falls through to "continuing unsigned".
+# Johnny's own Apple Development identity when one is installed — that one IS stable across
+# rebuilds, so macOS stops re-asking. Round-3 item 6 (PM correction): an AD HOC signature is NOT
+# a stable identity — it is derived from the binary's own contents, which change with every
+# build, so macOS still treats each ad hoc rebuild as new and may ask again regardless. Ad hoc is
+# only ever the fallback when no real identity is installed; it still identifies the binary for
+# THIS run, just not across the next rebuild. Never fails the run either way: `set -e` doesn't
+# apply inside an `if` condition, so a codesign failure here just falls through to "continuing
+# unsigned".
 identity=$(security find-identity -v -p codesigning 2>/dev/null | grep -m1 "Apple Development" | sed -E 's/.*"(.+)".*/\1/' || true)
 if [ -n "$identity" ]; then
   if codesign --force --deep --sign "$identity" "$APP" >/dev/null 2>&1; then
@@ -41,7 +45,7 @@ if [ -n "$identity" ]; then
   fi
 else
   if codesign --force --deep --sign - "$APP" >/dev/null 2>&1; then
-    echo "Signed ad hoc (no Apple Development identity found in the keychain)."
+    echo "Signed ad hoc: macOS may ask for Keychain access again after each build."
   else
     echo "Ad hoc signing failed; continuing unsigned."
   fi

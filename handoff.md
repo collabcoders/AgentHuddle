@@ -11,6 +11,16 @@
 
 ## Log
 
+## 2026-12-25 20:43 — auth lane (round 3): item 6 — run-app.sh ad hoc comment was wrong
+- What changed: the comment (and the echoed line) used to claim ad hoc signing was "a stable,
+  consistent identity across rebuilds" — wrong: an ad hoc signature is derived from the binary's
+  own contents, which change with every build, so macOS still treats each ad hoc rebuild as a new
+  app and may re-prompt regardless. Corrected the comment and the exact message, per the brief:
+  "Signed ad hoc: macOS may ask for Keychain access again after each build."
+- Current state: `bash -n Tools/run-app.sh` passes. No test changes (shell script).
+- Next steps: `r3-auth.md` item 7.
+- Blockers: none.
+
 ## 2026-12-25 20:40 — auth lane (round 3): item 5 — cap the request line, drop a stalled connection
 - What changed: `LoopbackListener` now caps the buffered request line at 16 KB (a connection that
   never sends a newline past that is dropped, never buffered without bound) and drops any
