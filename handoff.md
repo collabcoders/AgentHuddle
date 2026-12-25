@@ -17,6 +17,26 @@
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
 
+## 2026-12-25 — lane `prompts` — DONE: CI green, branch pushed
+- What changed: nothing further — CI round 2 (run 51824564650, SHA `a594fd0`) came back green:
+  `xcodebuild build + test (macOS)` succeeded, `Executed 236 tests, with 0 failures`. Base 205 +
+  31 tests this lane added (20 Linux-visible `Core/Answer` tests in `AnswerTests.swift`/
+  `PromptTests.swift`, 11 Mac-only: 2 in `AnswerSocketTests` (`NeverCancelsConnection` timeout
+  test, `.notSignedIn` sentence test), 9 in the new `PromptWatcherTests` — correcting step 6's
+  log, which said 10; it's 9 test functions).
+- Current state: branch `harness/20261225-152257-7eb7/prompts` pushed through SHA `a594fd0`.
+  `bash Tools/test.sh` 203/203 on Linux throughout; Mac CI green on the final SHA. Full brief
+  delivered: `PromptWatcher`'s real socket (attach/follow-events/detach/reconnect/id-mapping),
+  `PromptRules`'s real `merging` + wire-prompt decoding, the three `AnswerSocket` fixes
+  (`omit_messages`, `maximumMessageSize` 16 MB, timeout-closes-first, `.notSignedIn` sentence),
+  `docs/design/answer-path.md`'s attach trace (file:line), and `PromptWatcherTests` covering every
+  brief item 7 case plus the item 6 token-leak check.
+- Next steps: none for this lane; the PM merges. `wire`'s `PromptWatching` protocol
+  (`extension PromptWatcher: PromptWatching {}`) on its own branch was left untouched — this
+  lane's `watch(sessionIds:)`/`stop()`/`onChange`/`onProblem` signatures are exactly as the frozen
+  contract specifies, so that extension should apply cleanly at merge.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — step 7: fix Mac CI actor-isolation errors in PromptWatcherTests
 - What changed: `Agent HuddleTests/PromptTests.swift` — first Mac CI round (run 51824440522) failed
   build+test with ~20 `#ActorIsolatedCall` errors: `PromptWatcher` is `@MainActor` (its frozen
