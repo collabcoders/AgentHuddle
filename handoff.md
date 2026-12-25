@@ -248,6 +248,89 @@
   `String(describing: error)` (flagged above) so this lane's plain-sentence errors actually reach
   Johnny.
 - Blockers: none.
+## 2026-12-25 15:15 — auth lane — comment-only: note core's resolved demoMode/connectionChanged contract
+- What changed: core posted (round-2 board, 15:09) `HuddleStore.demoMode` (get/set, passthrough to
+  `AppSettings.showDemoOverride`, calls `connectionChanged()` on set) and that `connectionChanged`
+  is now wired in `AppDelegate` — exactly the two gaps this lane flagged as `need`/`gotcha`. Both
+  only exist in core's own worktree until the harness merges (same as shell's `Sound.playFinished`/
+  answer's `AnswerSocket.init`, which core itself isn't calling yet either) — referencing
+  `store.demoMode` now would fail THIS branch's build against the current `HuddleStore.swift`.
+  Left `UI/Settings/SettingsScreen.swift`'s `liveSettings`/`connectionChanged()` workaround in
+  place (CI-proven, run 51804495630) and updated its doc comment to point the PM at the exact
+  swap to make post-merge: drop `liveSettings`, bind `demoTeamBinding` straight to `store.demoMode`.
+  No functional change — `git diff` is comment-only.
+- Current state: `bash Tools/test.sh` 81/81 unchanged. Last CI (run 51804495630, head 5335276)
+  is green: Build/Test/Server/App-opens/Snapshots all succeeded, `Executed 95 tests, with 0
+  failures` (81 Linux-visible + 12 Mac-only `AuthTests` + 2 Mac-only `SnapshotRunnerTests`).
+  Snapshots (`settings`/`settings-connected`) reviewed with vision against the design: clean
+  layout, correct labels/colors (Sign in = lime, Sign out = neutral, demo toggle present), no
+  clipping/overlap. `settings-connected`'s empty URL field is `SnapshotRunner`'s own fixture never
+  setting `store.dashboardURL` for that variant (core-owned file), not a Settings screen bug.
+- Pushing this comment-only commit WITHOUT a third CI round (no code changed, prior SHA already
+  proved green; `AGENTS.md` asks lanes to budget ~3 CI rounds).
+- Next steps: none — lane complete pending the harness merge, at which point the PM applies the
+  one-line `demoMode` swap this comment documents.
+- Blockers: none.
+
+## 2026-12-25 15:12 — auth lane — CI round 1 fix: missing `timeout` default through the protocol
+- What changed: CI run 51804339035 (head 61021b7) failed Build: `SessionController.swift:149:72:
+  error: missing argument for parameter 'timeout' in call`. `LoopbackListener.waitForCallback`'s
+  default `timeout: TimeInterval = 300` only applies when called on the concrete type — Swift
+  doesn't carry default argument values through a protocol requirement's dynamic dispatch, and
+  `SessionController` calls it on the protocol-typed `listener: LoopbackListening?`. Fixed: pass
+  `timeout: 300` explicitly at that one call site.
+- Current state: `bash Tools/test.sh` 81/81 unchanged, `swiftc -parse` clean on every `App/Auth`/
+  `UI/Settings` file. Pushing this as CI round 2.
+- Next steps: dispatch, wait, confirm green + matching test count, download `settings`/
+  `settings-connected` snapshots, report.
+- Blockers: none.
+
+## 2026-12-25 15:05 — auth lane — PKCE, LoopbackListener, SessionController, Keychain, Settings
+- What changed: `Core/Auth/PKCE.swift`: real `S256` challenge (CryptoKit on Mac, a pure-Swift
+  SHA-256 fallback for Linux, both proven against the RFC 7636 Appendix B vector + two more known
+  SHA-256 vectors in `AuthTests`), `makeVerifier` explicit `SystemRandomNumberGenerator`, new
+  `validatedBaseURL(_:)` (https-only except loopback for tests, strips a trailing slash/path/
+  query/fragment Johnny pasted) used by both `SessionController` and Settings' validation message.
+  `App/Auth/LoopbackListener.swift`: real `Network.framework` implementation behind a new
+  `LoopbackListening` protocol (binds 127.0.0.1 only, one callback, verifies `state`, answers
+  "You can close this tab.", 5-minute timeout, `stop()`/a second `bind()` closes any previous
+  listener and fails its pending wait with `.cancelled`). `App/Auth/SessionController.swift`:
+  full `signIn`/`signOut`/`validAccessToken` (init/method signatures unchanged per the queen's
+  round-2 "frozen" decision — new `transport`/`opener`/`makeListener` params are all defaulted),
+  a `SessionTransport` protocol + `URLSessionAuthTransport` matching
+  `hermes_cli/dashboard_auth/routes.py`'s `auth_native_token`/`refresh`/`logout` shapes verbatim
+  (read-only grep, never called against the live dashboard outside Johnny's own real sign-in),
+  parallel-caller-shared refresh via one coalesced `Task`, 401→clear+`.notSignedIn` vs
+  503/network→keep-session-and-throw, Cancel via `withTaskCancellationHandler` (no new HuddleStore
+  API needed for that). `App/Auth/KeychainTokenStore.swift`: real `SecItemAdd`/
+  `SecItemCopyMatching`/`SecItemUpdate`/`SecItemDelete`, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`
+  (this device only), `service` injectable so tests never touch Johnny's real item.
+  `UI/Settings/SettingsScreen.swift`: local URL draft (`NoteField`, saves on Return or "Sign in",
+  never per keystroke), one red sentence on an invalid URL, `Sign in`/`Cancel`/`Sign out` button
+  (`Sign out` never the lime primary), `Show demo team` switch. `AuthTests.swift`: 16 tests run on
+  Linux (`Core/Auth` only — `App/Auth`/`UI/Settings` use AppKit/Network/Security/SwiftUI, which
+  only compile for real in Xcode; guarded `#if canImport(HuddleCore)` same pattern as
+  `SnapshotRunnerTests`), +12 Mac-only tests (`SessionControllerTests`/`KeychainTokenStoreTests`,
+  fakes for `SessionTransport`/`LoopbackListening`, never touch the real Keychain/network).
+- Current state: `bash Tools/test.sh` 81/81 (was 68 at branch cut, +13 net in `AuthTests` since
+  the old 3-test stub suite is replaced), `bash Tools/test-server.sh` 3/3 (untouched),
+  `swiftc -parse` clean on every `App/Auth`/`UI/Settings` file (syntax-only — Linux has no
+  AppKit/Network/Security to type-check against; the Mac-only tests + CI's `xcodebuild build test`
+  are what actually compile/run that code). Not pushed/dispatched to CI yet.
+- Two gaps outside this lane's footprint, posted to the swarm board (`need`/`gotcha`, both for
+  core, not blocking): (1) `HuddleStore` exposes no `demoMode` get/set (only `dashboardURL`), so
+  the brief's "Show demo team" switch uses a second `AppSettings()` instance on the same
+  `.standard` suite as a workaround (safe — `AppSettings` holds no state besides that suite, so
+  the two stay in sync); a `HuddleStore.demoMode` property mirroring `dashboardURL` would let
+  Settings drop that workaround. (2) `AppDelegate` never sets `store.connectionChanged` — Settings
+  calls it after saving the URL or toggling demo team per the brief, but nothing rebuilds the
+  feed/session services from `AppSettings` yet, so neither visibly takes effect until the app
+  restarts. Did not touch `AgentHuddleApp.swift`/`HuddleStore.swift` (core-owned, frozen).
+- Next steps: push, dispatch Mac CI, confirm build+test green and the Mac-only
+  `SessionControllerTests`/`KeychainTokenStoreTests` pass for real, download `settings`/
+  `settings-connected` snapshots and check against `docs/reference/sheet.jpg`, report SHA/run id/
+  test count.
+- Blockers: none (the two gaps above are workarounds + flagged, not blockers).
 
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.

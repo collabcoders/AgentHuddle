@@ -83,6 +83,25 @@
 - Dashboard plugins already on this box that overlap the feed: `founder-os` (`/roster`, `/stats`, `/feed`, `/conductor`, websocket `/events`; source `/opt/data/projects/founder-os`), `org-console` (`/org`), `harness` (`/runs`). The feed lane reads these FIRST and reuses or extends one where it fits (Johnny: extend the surface that exists before adding one); a new `huddle` plugin only for what none of them returns.
 
 ## Gotchas / lessons learned
+- Auth lane (round-2, 2026-12-25): `App/Auth`/`UI/Settings` use AppKit/Network/Security/SwiftUI,
+  none of which exist on Linux — `Tools/CorePackage` only ever sees `Core/Auth`. `AuthTests.swift`
+  therefore splits like `SnapshotRunnerTests`: `#if canImport(HuddleCore)` (Linux, Core/Auth/PKCE
+  only) / `#else` (Mac, `@testable import Agent_Huddle`, the real `App/Auth` coverage) — a lane
+  owning both a Core and an App/UI file must do the same, and `swiftc -parse <file>` (syntax-only,
+  no AppKit/Network/Security to type-check against) is the best pre-CI check available on Linux
+  for the App/UI half.
+- `HuddleStore` exposes `dashboardURL` but no `demoMode` get/set — a feature that needs to flip
+  demo mode after launch (not just at `HuddleStore.init`) has no seam. The auth lane's Settings
+  "Show demo team" switch works around this with a second `AppSettings()` instance on the same
+  `.standard` suite (safe: `AppSettings` holds no state besides that suite); a
+  `HuddleStore.demoMode` computed property mirroring `dashboardURL` would remove the workaround.
+- `AppDelegate.applicationDidFinishLaunching` never sets `store.connectionChanged` even though
+  `HuddleStore`'s own doc comment says Settings calls it after a URL save or a demo-mode toggle so
+  "the app delegate rebuilds the feed, answer and session services from `AppSettings`" — until
+  core wires that closure, both actions only take effect after an app restart.
+- `SessionController.signIn()`'s "Cancel" doesn't need a new `HuddleStore` closure: wrap the
+  listener wait in `withTaskCancellationHandler`, and cancelling the `Task` the caller is awaiting
+  (`store.signInAction()`) propagates straight through and stops the loopback listener.
 - The dashboard gate answers 401 for every path, real or not: never read a 401 as "route exists". Test plugin routes by mounting the router in a bare FastAPI app under the same prefix.
 - The gateway cannot be restarted from inside itself. If the new plugin needs a restart to mount, that is Johnny's click in the Nous portal.
 - `approvals.unattended_mode` is `approve` on this box, so real "needs permission" cards will be rare; questions are the card he will see.
