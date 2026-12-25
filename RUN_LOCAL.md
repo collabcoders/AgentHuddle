@@ -14,16 +14,17 @@ cd /Users/jarguelles/Documents && (git clone https://github.com/collabcoders/Age
 
 ## 2. Install this repo's CI runner (once)
 
+Open `https://github.com/collabcoders/AgentHuddle/settings/actions/runners/new` and copy the value after
+`--token` in the "Configure" box (valid 1 hour). Then, with that value in place of `PASTE_TOKEN`
+(the bare value: no `--token`, no `<>`):
+
 ```bash
-cd /Users/jarguelles/Documents/AgentHuddle && git pull && bash Tools/install-ci-runner.sh
+bash /Users/jarguelles/Documents/AgentHuddle/Tools/install-ci-runner.sh PASTE_TOKEN
 ```
 
 - It installs into `~/actions-runner-agenthuddle` as a per-user LaunchAgent. No admin.
-- It uses the GitHub token saved in your Keychain by an earlier runner install. If it stops at a hidden
-  `Token:` prompt, that token was never saved on this Mac: create one at
-  `https://github.com/settings/tokens/new?scopes=repo&description=Mac%20CI%20runners`
-  (classic, **repo** scope, **No expiration**), paste it at the prompt (never into Slack). It is
-  saved and not asked for again.
+- Pass the token: without an argument the script uses the GitHub token saved in the Keychain, and that one
+  was refused (401) on 2026-12-03.
 - Done when it prints `AgentHuddle CI runner installed as "…"`.
 - Remove it later: `cd ~/actions-runner-agenthuddle && ./svc.sh stop && ./svc.sh uninstall`.
 

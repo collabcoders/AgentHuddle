@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 13:28 — PM (Johnny5)
+- What changed: RUN_LOCAL.md step 2 now installs the runner with a one-hour registration token from the repo's settings page; the Keychain token path was refused (401) on 2026-12-03.
+- Current state: runner not installed yet (0 runners on the repo).
+- Next steps: Johnny runs RUN_LOCAL.md steps 1-2; then PM confirms it is online and continues with the scaffold.
+- Blockers: Mac builds wait for the runner.
+
 ## 2026-12-25 13:50 — PM (Johnny5)
 - What changed: docs only. MEMORY.md and the link probe now name the dashboard plugins already enabled on the VPS that overlap the feed (`founder-os`, `org-console`, `harness`); the feed lane must reuse or extend one before adding `huddle`.
 - Current state: unchanged, nothing to run yet.
