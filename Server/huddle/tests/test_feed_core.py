@@ -297,6 +297,18 @@ def test_build_steps_kind_and_label_and_cap():
     assert steps[0]["state"] == "done"
 
 
+def test_build_steps_last_step_state_matches_agent_state():
+    """Brief item 3: a finished agent's checklist must say so, not always claim 'running'."""
+    lines = feed_core._parse_log_lines(SAMPLE_LOG)
+    assert feed_core.build_steps(lines, state="working")[-1]["state"] == "running"
+    assert feed_core.build_steps(lines, state="done")[-1]["state"] == "done"
+    assert feed_core.build_steps(lines, state="idle")[-1]["state"] == "done"
+    assert feed_core.build_steps(lines, state="failed")[-1]["state"] == "failed"
+    # every OTHER step stays "done" regardless — only the last one reflects overall state.
+    done_steps = feed_core.build_steps(lines, state="failed")
+    assert all(s["state"] == "done" for s in done_steps[:-1])
+
+
 def test_build_steps_caps_at_twelve():
     lines = []
     for i in range(20):
@@ -412,6 +424,129 @@ def test_slack_link_form():
     assert feed_core.slack_link("C0D0", None) is None
 
 
+# ---------------------------------------------------------------------- pm state / session_id / titles
+
+def test_pm_state_working_from_running_delegation():
+    """Brief item 4: a running delegation always counts as working, whatever the last progress
+    percent was — and working_since is the delegation's own stable dispatched_at, not `now`."""
+    now = time.time()
+    state, since = feed_core.pm_state_and_working_since(
+        has_running_delegation=True, earliest_running_dispatched_at=now - 500,
+        last_activity_at=now - 9999, now=now, last_percent=100)
+    assert state == "working"
+    assert since == now - 500
+
+
+def test_pm_state_working_from_recent_activity_only():
+    """No running delegation, but activity inside the 5-minute window still counts as working."""
+    now = time.time()
+    state, since = feed_core.pm_state_and_working_since(
+        has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 60, now=now, last_percent=None)
+    assert state == "working"
+    assert since == now - 60
+
+
+def test_pm_state_not_working_just_because_a_progress_line_exists():
+    """Brief item 4's own example: a PM whose last PROGRESS line was 48 minutes ago must NOT read
+    'working' just because a PROGRESS line exists — only recent activity or a live delegation do."""
+    now = time.time()
+    state, since = feed_core.pm_state_and_working_since(
+        has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 48 * 60, now=now, last_percent=100)
+    assert state == "done"
+    assert since is None
+
+
+def test_pm_state_idle_when_not_finished_and_not_recent():
+    now = time.time()
+    state, since = feed_core.pm_state_and_working_since(
+        has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 3600, now=now, last_percent=55)
+    assert state == "idle"
+    assert since is None
+
+
+def test_pm_title_is_project_pm_not_raw_session_name():
+    """Brief item 7: the PM row's title is \"like the project's PM\", never a raw session name."""
+    assert feed_core.pm_title("Agent Huddle") == "Agent Huddle PM"
+    assert feed_core.pm_title("") == "PM"
+
+
+def _lineage_state_db(tmp_path, rows):
+    """A minimal real `sessions` table (round-2 columns only) for compression_lineage_root tests."""
+    db_path = tmp_path / "lineage.db"
+    con = sqlite3.connect(str(db_path))
+    con.execute("""CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, parent_session_id TEXT, model_config TEXT, end_reason TEXT,
+        source TEXT)""")
+    con.executemany("INSERT INTO sessions VALUES (?,?,?,?,?)", rows)
+    con.commit()
+    con.close()
+    return str(db_path)
+
+
+def test_compression_lineage_root_walks_up_continuation_chain(tmp_path):
+    """Brief item 6: a compressed session's id is not what `session.resume` accepts — the root of
+    its compression lineage is, mirroring the gateway's own `logical_owner`/
+    `get_compression_lineage` (ported read-only, see feed_core.py's own docstring citations)."""
+    db = _lineage_state_db(tmp_path, [
+        ("root-1", None, None, "compression", "slack"),
+        ("mid-2", "root-1", None, "compression", "slack"),
+        ("tip-3", "mid-2", None, None, "slack"),
+    ])
+    assert feed_core.compression_lineage_root(db, "tip-3") == "root-1"
+    assert feed_core.compression_lineage_root(db, "mid-2") == "root-1"
+    assert feed_core.compression_lineage_root(db, "root-1") == "root-1"
+
+
+def test_compression_lineage_root_stops_at_a_branch_or_delegate_fork(tmp_path):
+    """A `_branched_from`/`_delegate_from` child is its OWN conversation, not a continuation."""
+    db = _lineage_state_db(tmp_path, [
+        ("root-1", None, None, "compression", "slack"),
+        ("branch-2", "root-1", json.dumps({"_branched_from": "root-1"}), None, "slack"),
+    ])
+    assert feed_core.compression_lineage_root(db, "branch-2") == "branch-2"
+
+
+def test_compression_lineage_root_degrades_on_missing_row_or_schema(tmp_path):
+    db = _lineage_state_db(tmp_path, [("solo", None, None, None, "slack")])
+    assert feed_core.compression_lineage_root(db, "never-seen") == "never-seen"
+    assert feed_core.compression_lineage_root(str(tmp_path / "nope.db"), "x") == "x"
+
+
+def test_pm_session_id_only_for_slack_source(tmp_path):
+    """Brief item 6: null for every source other than \"slack\" — local/cron/CLI/webhook/etc."""
+    db = _lineage_state_db(tmp_path, [("sess-1", None, None, None, "slack")])
+    assert feed_core.pm_session_id(db, "sess-1", "slack") == "sess-1"
+    assert feed_core.pm_session_id(db, "sess-1", "cli") is None
+    assert feed_core.pm_session_id(db, "sess-1", "cron") is None
+    assert feed_core.pm_session_id(db, None, "slack") is None
+
+
+def test_read_slack_channel_sessions_filters_platform_and_window(tmp_path):
+    """Brief item 5: only `source == 'slack'` channel (not DM) sessions active in the last 24h —
+    skips cron/local/CLI (by source) and stale/DM rows."""
+    now = time.time()
+    db_path = tmp_path / "state.db"
+    con = sqlite3.connect(str(db_path))
+    con.execute("""CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, chat_id TEXT, chat_type TEXT, origin_json TEXT,
+        last_activity_at REAL, source TEXT)""")
+    con.executemany("INSERT INTO sessions VALUES (?,?,?,?,?,?)", [
+        ("slack-fresh", "C1", "group", json.dumps({"chat_name": "my-project"}), now - 60, "slack"),
+        ("slack-stale", "C2", "group", None, now - 48 * 3600, "slack"),       # too old
+        ("slack-dm", "C3", "dm", None, now - 60, "slack"),                    # a DM, not a channel
+        ("cron-job", "C4", "group", None, now - 60, "cron"),                  # skip: not slack
+    ])
+    con.commit()
+    con.close()
+    out = feed_core.read_slack_channel_sessions(str(db_path), now)
+    assert [s["session_id"] for s in out] == ["slack-fresh"]
+    assert out[0]["channel"] == "C1"
+    assert out[0]["chat_name"] == "my-project"
+
+
 # ---------------------------------------------------------------------------------- end to end
 
 def _session(session_id, display_name=None, last_activity_at=None, *, source="slack",
@@ -494,6 +629,96 @@ def test_build_feed_end_to_end(tmp_path):
     assert worker["requests"] == []
     assert worker["session_id"] is None   # brief item 6: never set on a member row
     assert worker["steps"] and worker["steps"][0]["kind"] == "terminal"
+
+
+def test_build_feed_pm_without_subagents_gets_a_group_and_row(tmp_path):
+    """Brief item 5: a Slack channel session active in the last 24h gets a group and a PM row
+    even when it never delegated at all ("PMs without subagents are missing")."""
+    now = time.time()
+    db_path = tmp_path / "state.db"
+    _make_state_db(
+        str(db_path), delegations=[],
+        sessions=[_session("sess-solo-1", "whatever chat got auto-titled", now - 30,
+                            chat_id="C0SOLO",
+                            origin_json=json.dumps({"chat_name": "solo-project"}))],
+        messages=[(1, "sess-solo-1", "assistant", "PROGRESS: 20% \u2014 reading the brief", now - 20)],
+    )
+    registry = tmp_path / "registry.md"
+    registry.write_text("", encoding="utf-8")
+    sessions_json = tmp_path / "sessions.json"
+    sessions_json.write_text("{}", encoding="utf-8")
+
+    feed = feed_core.build_feed(roots={
+        "delegation_root": str(tmp_path / "deleg"), "state_db": str(db_path),
+        "registry_path": str(registry), "sessions_json": str(sessions_json),
+        "harness_runs_root": str(tmp_path / "runs"), "progress_root": str(tmp_path / "progress"),
+    }, now=now)
+
+    assert len(feed["groups"]) == 1
+    group = feed["groups"][0]
+    assert group["title"] == "solo-project"
+    assert len(group["agents"]) == 1
+    pm = group["agents"][0]
+    assert pm["role"] == "pm"
+    assert pm["title"] == "solo-project PM"     # brief item 7, never the raw display_name
+    assert pm["session_id"] == "sess-solo-1"
+    assert pm["state"] == "working"             # activity 20s ago is inside the 5-minute window
+
+
+def test_build_feed_older_finished_batch_drops_but_keeps_still_running(tmp_path):
+    """Brief item 8: keep the newest delegation batch of a PM plus anything still running; an
+    older, now-finished batch's OTHER members drop out."""
+    import datetime
+    now = time.time()
+    deleg_root = tmp_path / "deleg"
+    _make_delegation(deleg_root, "deleg_old_done", "2026-12-25 12:42:21",
+                      "Build lane `alpha` first.", status="completed")
+    _make_delegation(deleg_root, "deleg_new", "2026-12-25 12:42:21",
+                      "Build lane `gamma` first.", status="running")
+    # "beta" needs its OWN recent log (never SAMPLE_LOG's baked-in time-of-day) so its task state
+    # is genuinely "working" right now — proving the BATCH rule keeps it, not a staleness fluke.
+    recent_dt = datetime.datetime.fromtimestamp(now - 5, tz=datetime.timezone.utc)
+    recent_started = recent_dt.strftime("%Y-%m-%d %H:%M:%S")
+    beta_dir = deleg_root / "deleg_old_running"
+    beta_dir.mkdir(parents=True)
+    (beta_dir / "manifest.json").write_text(json.dumps({
+        "delegation_id": "deleg_old_running", "started": recent_started, "task_count": 1,
+        "tasks": [{"index": 0, "goal": "Build lane `beta` first.",
+                   "log": str(beta_dir / "task-0.log"), "status": "running"}],
+    }), encoding="utf-8")
+    (beta_dir / "task-0.log").write_text(
+        f"{recent_started.split(' ')[1]} tool     | -> terminal(echo still going)\n",
+        encoding="utf-8")
+
+    db_path = tmp_path / "state.db"
+    _make_state_db(
+        str(db_path),
+        delegations=[
+            ("deleg_old_done", "agent:main:slack:group:T0:C0HUD:1.1", "pm-x",
+             "completed", now - 1000, now - 900, now - 900),
+            ("deleg_old_running", "agent:main:slack:group:T0:C0HUD:1.1", "pm-x",
+             "running", now - 800, None, now - 1),
+            ("deleg_new", "agent:main:slack:group:T0:C0HUD:1.1", "pm-x",
+             "running", now - 10, None, now - 1),
+        ],
+        sessions=[_session("pm-x", "Johnny5", now - 1, chat_id="C0HUD")],
+    )
+    registry = tmp_path / "registry.md"
+    registry.write_text("- C0HUD \u2192 agent-huddle (#agent-huddle)\n\n## agent-huddle\n", encoding="utf-8")
+    sessions_json = tmp_path / "sessions.json"
+    sessions_json.write_text("{}", encoding="utf-8")
+
+    feed = feed_core.build_feed(roots={
+        "delegation_root": str(deleg_root), "state_db": str(db_path),
+        "registry_path": str(registry), "sessions_json": str(sessions_json),
+        "harness_runs_root": str(tmp_path / "runs"), "progress_root": str(tmp_path / "progress"),
+    }, now=now)
+
+    assert len(feed["groups"]) == 1
+    titles = {a["title"] for a in feed["groups"][0]["agents"] if a["role"] == "developer"}
+    # alpha (older batch, finished) dropped; beta (older batch, STILL running) and gamma (the
+    # newest batch) kept.
+    assert titles == {"beta", "gamma"}
 
 
 def test_build_feed_empty_roots_returns_valid_shape(tmp_path):

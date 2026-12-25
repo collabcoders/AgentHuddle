@@ -41,6 +41,25 @@
   working_since, PM-without-delegation groups, batch pruning), then docs, then the real-data run.
 - Blockers: none.
 
+## 2026-12-25 18:20 — server lane round 2, tests for items 3-8
+- What changed: new tests covering every remaining brief item: `test_build_steps_last_step_state_matches_agent_state`
+  (item 3, done/failed/idle finish the checklist correctly, only "working" still shows "running");
+  `pm_state_and_working_since` tests (item 4: a running delegation or recent activity means
+  working, a stale PROGRESS line alone does not, done/idle split on last percent==100);
+  `compression_lineage_root`/`pm_session_id` tests (item 6: walks a real continuation chain,
+  stops at a branch/delegate fork, degrades on a missing row/older schema, null for every
+  non-Slack source); `pm_title` (item 7); `read_slack_channel_sessions` (item 5: filters
+  `source == "slack"` + `chat_type == "group"` + the 24h window) plus a full
+  `build_feed` end-to-end proving a PM-only group appears for a session that never delegated; and
+  a `build_feed` end-to-end for item 8 proving an older FINISHED delegation batch's member drops
+  while a still-RUNNING older-batch member and the newest batch both survive (the "still running"
+  member uses its own freshly-timestamped log, not the shared fixture log, so the proof is really
+  about the batch rule and not a staleness coincidence).
+- Current state: `bash Tools/test-server.sh` 64/64 green.
+- Next steps: README/MEMORY docs for round 2, then the real `/opt/data` read-only run (counts,
+  timing, group titles, before/after Hermes redactor comparison), then the gates.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.
