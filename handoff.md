@@ -11,6 +11,41 @@
 
 ## Log
 
+## 2026-12-25 15:02 — lane `answer` — real AnswerSocket over `/api/ws`
+- What changed: settled the handshake (`docs/design/answer-path.md`, brief item 1): a native
+  client authenticates with its OWN bearer token as `?token=` on the WS upgrade (no ws-ticket
+  round trip — that endpoint exists for browsers, which can't set `Authorization` on an upgrade);
+  `session.resume` is the attach `approval.respond`/`clarify.respond` require
+  (`SUBSCRIPTION_REQUIRED`, `gateway/session_authority.py:1549-1557`); any identity with a
+  `user_id` gets `session:approve`/`session:respond` by default, so a second client (Agent Huddle
+  alongside Hermes Desktop) is not blocked on capability; nothing in the gateway special-cases a
+  Slack-started session's attach/answer, though this is read-only reasoning, not exercised against
+  a live gateway. `Core/Answer/AnswerFrames.swift`: added `sessionResume`, `isGatewayReady`,
+  `matchedReply(rpcId:in:)`, `receipt(from:)` — pure handshake frame + reply parsing, by JSON-RPC
+  `id`, skipping unrelated events. `App/Answer/AnswerSocket.swift`: real `AnswerSocket` behind an
+  injected `AnswerTransport`/`AnswerConnection` seam (`URLSessionWebSocketTask` in production) —
+  connects on demand, `session.resume`, sends ONE answer, waits 10s for its reply, closes; retries
+  once for any failure before the answer frame was sent, never after (`AnswerSocketError
+  .afterSend`: "The answer may not have arrived. Check Slack."); a definite refusal reply (stale
+  generation, choice not offered, no permission, storage unavailable) maps to its own plain
+  sentence. Kept the no-arg `init()` compiling (swarm contract: lane `core` wires
+  `init(baseURL:tokenProvider:)` into `AgentHuddleApp.swift` after merge). Tests: 5 new
+  `AnswerFrames` cases (both platforms) + 8 new `AnswerSocketTests` (Mac-only, scripted fake
+  transport: resolved, already resolved, refused, timeout, dropped before/after sending, events
+  first, two concurrent answers).
+- Current state: `bash Tools/test.sh` 73/73 (was 68 — the 5 universal `AnswerFrames` cases; the 8
+  `AnswerSocketTests` are Mac-only and do not run on Linux). `bash Tools/test-server.sh` 3/3
+  unaffected. `harness verify answer`'s `build` gate prints NOT RUN here (expected, darwin-only) —
+  dispatching Mac CI next.
+- Found, outside this lane's footprint: `HuddleStore.respond`'s catch uses `String(describing:
+  error)` instead of `error.localizedDescription` (`App/HuddleStore.swift:287`), so none of this
+  commit's careful plain-sentence `AnswerSocketError` messages actually reach Johnny through that
+  call site yet — flagged in `answer-path.md` and on the swarm board; one-line fix for whoever owns
+  that file.
+- Next steps: dispatch CI on this branch, confirm green + `Executed N tests` = 70 (Mac baseline per
+  the board) + 13 (5 Core + 8 socket), report.
+- Blockers: none.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.

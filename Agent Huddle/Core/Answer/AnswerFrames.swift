@@ -87,4 +87,72 @@ public enum AnswerFrames {
         let data = (try? JSONSerialization.data(withJSONObject: ordered)) ?? Data("[]".utf8)
         return String(data: data, encoding: .utf8) ?? "[]"
     }
+
+    // MARK: - Handshake (answer lane, round 3)
+
+    /// `session.resume` — `CanonicalResumeParams` takes `session_id` bare
+    /// (`/opt/hermes/tui_gateway/contracts/canonical_sessions.py:65-66`). This is the attach the
+    /// gateway requires before it accepts an answer: `respond()` refuses `permission_denied` with
+    /// `SUBSCRIPTION_REQUIRED` unless this connection's actor is already one of the session's live
+    /// subscribers (`/opt/hermes/gateway/session_authority.py:1549-1557`,
+    /// `/opt/hermes/gateway/session_contract.py:11`). `AnswerSocket` sends this once per connection,
+    /// waits for its reply, then sends the real answer frame on the same socket.
+    public static func sessionResume(sessionId: String, rpcId: Int) -> [String: Any] {
+        [
+            "jsonrpc": "2.0",
+            "id": rpcId,
+            "method": "session.resume",
+            "params": ["session_id": sessionId],
+        ]
+    }
+
+    /// The gateway's unsolicited post-accept frame
+    /// (`/opt/hermes/tui_gateway/ws.py:1011-1014`: `method: "event"`, `params.type:
+    /// "gateway.ready"`) — carries no `id`, so `matchedReply` already skips it; named separately
+    /// so a caller/test can assert a connection's very first frame is this, not a reply.
+    public static func isGatewayReady(_ frame: [String: Any]) -> Bool {
+        guard frame["method"] as? String == "event",
+              let params = frame["params"] as? [String: Any] else { return false }
+        return params["type"] as? String == "gateway.ready"
+    }
+
+    /// One JSON-RPC reply, matched to a specific outstanding request's `id`.
+    public enum RPCReply: Sendable {
+        /// `frame["result"]`, still a raw dict — `receipt(from:)` interprets an answer's own
+        /// shape (`PromptResponseResult`); `session.resume`'s result is never decoded further,
+        /// its arrival alone is what unblocks the next frame.
+        case result([String: Any])
+        /// `frame["error"]["message"]` — the gateway's own reason token (`permission_denied`,
+        /// `invalid_params`, `stale_generation`, `storage_unavailable`, …,
+        /// `/opt/hermes/gateway/session_authority.py:581-586`): already the exact string a refusal
+        /// was raised with (`exc.reason`), never invented here.
+        case error(reason: String)
+    }
+
+    /// The reply `frame` carries for `rpcId`, or `nil` when `frame` is unrelated to it — a
+    /// different request's reply, or an event (`clarify.request`, `gateway.ready`, another
+    /// session's activity) with no `id` at all. `AnswerSocket` keeps reading frames until this
+    /// returns non-nil or its own deadline passes, so an event arriving before the real reply is
+    /// silently skipped, never mistaken for it.
+    public static func matchedReply(rpcId: Int, in frame: [String: Any]) -> RPCReply? {
+        guard let id = frame["id"] as? Int, id == rpcId else { return nil }
+        if let error = frame["error"] as? [String: Any] {
+            return .error(reason: (error["message"] as? String) ?? "unknown_error")
+        }
+        if let result = frame["result"] as? [String: Any] {
+            return .result(result)
+        }
+        return nil
+    }
+
+    /// `PromptResponseResult` (`/opt/hermes/tui_gateway/contracts/canonical.py:498-500`) read out
+    /// of an `approval.respond`/`clarify.respond` reply's `result` dict; `nil` for a shape this
+    /// app does not recognise (treated as a malformed reply, never guessed at).
+    public static func receipt(from result: [String: Any]) -> AnswerReceipt? {
+        switch result["status"] as? String {
+        case "resolved": return .resolved
+        case "already_resolved": return .alreadyResolved
+        default: return nil
+        }
+    }
 }
