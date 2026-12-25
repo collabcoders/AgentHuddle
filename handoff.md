@@ -11,6 +11,18 @@
 
 ## Log
 
+## 2026-12-25 19:05 — auth lane (round 2): fix Mac CI compile errors (not caught by Linux parse)
+- What changed: Mac CI (`14256ac7`, `ca29a18`) failed to BUILD — 5 errors Linux `swiftc -parse`
+  can't catch (it only checks syntax, not types): `Result<String, Error>` uses the existential
+  `any Error`, so `.failure(.timedOut)`/`.failure(.cancelled)`/`.failure(.provider(...))` in
+  `LoopbackListener.swift` can't infer `LoopbackError` — fully qualified now
+  (`.failure(LoopbackError.timedOut)` etc., 4 call sites). `URLSessionAuthTransport.init`'s
+  default argument `Self.makeSession()` is also illegal (`Self` can't appear in a default
+  argument expression) — changed to `URLSessionAuthTransport.makeSession()`.
+- Current state: `bash Tools/test.sh` → 194 passed, 0 failed (unchanged — these were pure
+  type-checking errors Linux can't see at all). Re-dispatching Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 18:35 — auth lane (round 2): PM correction — SignInSignal + generation guard
 - What changed: fixed a bug the PM caught (swarm board queen 17:51:00) before CI: `isSigningIn`
   had been reading `LinkState.connecting` directly, but that state also covers the first load

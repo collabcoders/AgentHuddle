@@ -118,7 +118,7 @@ final class LoopbackListener: LoopbackListening {
                     return
                 }
                 self.continuation = continuation
-                let work = DispatchWorkItem { [weak self] in self?.finishLocked(.failure(.timedOut)) }
+                let work = DispatchWorkItem { [weak self] in self?.finishLocked(.failure(LoopbackError.timedOut)) }
                 self.timeoutWorkItem = work
                 self.queue.asyncAfter(deadline: .now() + timeout, execute: work)
             }
@@ -145,7 +145,7 @@ final class LoopbackListener: LoopbackListening {
             self.continuation = nil
             continuation.resume(throwing: LoopbackError.cancelled)
         } else if pendingOutcome == nil {
-            pendingOutcome = .failure(.cancelled)
+            pendingOutcome = .failure(LoopbackError.cancelled)
         }
     }
 
@@ -202,7 +202,7 @@ final class LoopbackListener: LoopbackListening {
             values[item.name] = item.value
         }
         if let error = values["error"] {
-            respond(connection, thenFinish: .failure(.provider(error)))
+            respond(connection, thenFinish: .failure(LoopbackError.provider(error)))
             return
         }
         guard let state = values["state"], state == expectedState else {
@@ -212,7 +212,7 @@ final class LoopbackListener: LoopbackListening {
             return
         }
         guard let code = values["code"] else {
-            respond(connection, thenFinish: .failure(.provider("missing code")))
+            respond(connection, thenFinish: .failure(LoopbackError.provider("missing code")))
             return
         }
         respond(connection, thenFinish: .success(code))

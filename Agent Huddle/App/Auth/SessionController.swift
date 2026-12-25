@@ -47,7 +47,7 @@ private final class AuthRedirectDelegate: NSObject, URLSessionTaskDelegate {
 final class URLSessionAuthTransport: SessionTransport {
     private let urlSession: URLSession
 
-    init(urlSession: URLSession = Self.makeSession()) {
+    init(urlSession: URLSession = URLSessionAuthTransport.makeSession()) {
         self.urlSession = urlSession
     }
 
