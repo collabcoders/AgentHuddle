@@ -11,6 +11,26 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 step 3: tests for items 1, 2, 3
+- What changed: `Agent HuddleTests/PromptTests.swift` — item 1:
+  `testOneDropGivesExactlyOneNewConnectAndOneDoubling` (connectCount stays at 2 well past where an
+  un-cancelled duplicate reconnect timer would have fired a third) and
+  `testALateErrorFromTheOldConnectionAfterTheNewOneIsUpChangesNothing` (a continuously-retrying
+  ping, `pingIntervalSeconds: 0`, reproduces "the ping on the dead connection fails" right around
+  the same drop the read loop notices — proves the new connection survives a stale straggler).
+  Item 2: `testSendFailureDuringResumeIsTreatedAsADroppedSocketNotARefusal` (`.sendFails` tears the
+  WHOLE connection down, reconnects, succeeds on the next one) and
+  `testResumeTimeoutKeepsPromptsOnlyARealRefusalDropsThem` (a timeout keeps `["p1"]`, contrasting
+  the existing `testReAttachThatIsRefusedDropsThatSessionsStalePrompts` which already proves a
+  REAL refusal still drops them). Item 3:
+  `testNoFalseProblemLineWhenAddingABrandNewSessionToAHealthySocket` (records every `onProblem`
+  call between adding s2 and its full attachment, asserts none of them was non-nil).
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: items 4 (expiry offline + catch-up), 5 (detach mid-flight), 6
+  (`firstCallOnlyContinuation`), then `test.sh`, `docs/design/answer-path.md`,
+  `harness verify prompts`, Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 4 step 2: test fakes for items 1, 2, 6
 - What changed: `Agent HuddleTests/PromptTests.swift` — `FakePromptConnection.ResumeBehavior`
   gained `.sendFails` (the `send()` call for a session's resume THROWS outright, distinct from

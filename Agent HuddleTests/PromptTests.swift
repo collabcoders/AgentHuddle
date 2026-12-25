@@ -921,5 +921,102 @@ final class PromptWatcherTests: XCTestCase {
         try await Task.sleep(nanoseconds: 50_000_000)
         XCTAssertEqual(transport.connectCount, 1, "stop() never reconnects")
     }
+
+    // MARK: - Round 4, item 1: every drop handled twice
+
+    func testOneDropGivesExactlyOneNewConnectAndOneDoubling() async throws {
+        let first = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let second = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let transport = FakePromptTransport(connections: [first, second])
+        let subject = watcher(transport, minReconnectDelaySeconds: 1, maxReconnectDelaySeconds: 100)
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        first.simulateServerDrop()
+        try await waitFor { transport.connectCount == 2 }
+        // Enough time for an (unfixed) duplicate, un-cancelled reconnect timer to also fire.
+        try await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(transport.connectCount, 2, "exactly one reconnect for one underlying drop")
+        subject.stop()
+    }
+
+    /// Round-4 item 1: a dead connection's own PING failing (the brief's exact trigger — a ping
+    /// task merely `.cancel()`-ed, never actually stopped mid-sleep) must not ALSO schedule its
+    /// own reconnect once the read loop has already handled the same drop; and once the new
+    /// connection is up and healthy, a late straggling error from the OLD one must change nothing.
+    func testALateErrorFromTheOldConnectionAfterTheNewOneIsUpChangesNothing() async throws {
+        let first = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let second = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p2")])])
+        let transport = FakePromptTransport(connections: [first, second])
+        // pingIntervalSeconds: 0 — the ping loop keeps retrying essentially continuously, so once
+        // `first` is dropped (closed), its very next ping (whether from a cancelled-but-still-
+        // running task, or simply racing the read loop) fails too, right around the same drop.
+        let subject = watcher(transport, minReconnectDelaySeconds: 1, maxReconnectDelaySeconds: 100,
+                              pingIntervalSeconds: 0, pingTimeoutSeconds: 1)
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        first.simulateServerDrop()
+        try await waitFor { transport.connectCount == 2 }
+        try await waitFor { latest["s1"]?.map(\.id) == ["p2"] }
+        try await Task.sleep(nanoseconds: 300_000_000)  // let any stray late error from `first` surface
+        XCTAssertEqual(transport.connectCount, 2, "a stale error from the OLD connection must never reconnect again")
+        XCTAssertEqual(latest["s1"]?.map(\.id), ["p2"], "the new connection's prompts must survive a late stale error")
+        subject.stop()
+    }
+
+    // MARK: - Round 4, item 2: a failed send is not a refusal
+
+    func testSendFailureDuringResumeIsTreatedAsADroppedSocketNotARefusal() async throws {
+        let first = FakePromptConnection(resumeBehaviors: ["s1": .sendFails])
+        let second = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let transport = FakePromptTransport(connections: [first, second])
+        let subject = watcher(transport, minReconnectDelaySeconds: 0)
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { transport.connectCount == 2 }  // the send failure tore `first` down entirely
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }  // `second` attaches normally
+        subject.stop()
+    }
+
+    func testResumeTimeoutKeepsPromptsOnlyARealRefusalDropsThem() async throws {
+        let first = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1")])])
+        let second = FakePromptConnection(resumeBehaviors: ["s1": .never])
+        let transport = FakePromptTransport(connections: [first, second])
+        let subject = watcher(transport, resumeTimeoutSeconds: 1)
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        first.simulateServerDrop()
+        try await waitFor { transport.connectCount == 2 }
+        try await Task.sleep(nanoseconds: 1_500_000_000)  // past the 1s resume timeout, no reply ever comes
+        XCTAssertEqual(latest["s1"]?.map(\.id), ["p1"], "a TIMEOUT must keep the last known prompts, unlike a refusal")
+        subject.stop()
+    }
+
+    // MARK: - Round 4, item 3: false problem line
+
+    func testNoFalseProblemLineWhenAddingABrandNewSessionToAHealthySocket() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: [
+            "s1": .ok(prompts: [approvalPayload(id: "p1")]), "s2": .ok(prompts: [approvalPayload(id: "p2")]),
+        ])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        var problems: [String?] = []
+        subject.onProblem = { problems.append($0) }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        problems.removeAll()  // ignore anything from the initial connect/attach dance
+        subject.watch(sessionIds: ["s1", "s2"])  // s2 is brand new, never attempted before
+        try await waitFor { latest["s2"]?.map(\.id) == ["p2"] }
+        XCTAssertFalse(problems.contains { $0 != nil },
+                       "a brand-new id's own first attach must never flash 'Can't read requests'")
+        subject.stop()
+    }
 }
 #endif
