@@ -11,6 +11,33 @@
 
 ## Log
 
+## 2026-12-25 16:25 — scaffold dev — CI GREEN (run 51796147442, head 41cd78e)
+- CI result: `build-test` job SUCCEEDED on `MacBook-Pro-agenthuddle`. Build: `** TEST BUILD
+  SUCCEEDED **`. Test: `Executed 17 tests, with 0 failures` (matches `baseline.tests: 17` — the
+  three distinct `Executed N tests` lines, 7/10/17, are per-suite/per-bundle totals from the same
+  17 methods). Server plugin tests: `3 passed, 0 failed`. App opens: still running after 8 s,
+  headless (no window/status item), then killed by its own PID only. Snapshots: all 9 PNGs
+  written (`list`, `team`, `detail`, `permission`, `question`, `queue`, `long`, `empty`,
+  `settings`), none missing/blank. Downloaded to
+  `/opt/data/projects/agent-huddle-work/snapshots/scaffold/` and reviewed with vision: every
+  screen renders fully (no clipping/overlap/missing elements); real defects found: (1)
+  `ProgressRow`'s label said "Idle" for `.needsPermission`/`.asksQuestion`/`.failed` agents
+  (contradicted the status line above it) — fixed below; (2) all demo agents share the same
+  canned steps/terminal (`DemoTeam.demoSteps`/`demoTerminal` helpers), so a step/terminal mismatch
+  across different demo variants is expected scaffold behaviour, not a bug — a lane building the
+  real feed won't inherit this since real data isn't templated; (3) PNGs have white bands above
+  and below the panel (render frame is a fixed 340x560, taller than the actual popover content —
+  cosmetic, not a functional defect).
+- What changed after the green run: `UI/Components.swift`'s `ProgressRow` now shows "Needs
+  permission"/"Asks a question"/"Failed" instead of a misleading "Idle" for those states (defect
+  1 above). This is a one-line-risk, PM-owned shared-file fix; pushing it as CI round 4 to get a
+  final head SHA that is both green AND free of this known defect.
+- Current state: everything in `Done means` is satisfied except re-confirming green on this
+  exact fix's SHA (in progress).
+- Next steps: wait on the round-4 run, confirm `Executed 17 tests` + green, note the final SHA,
+  write the final report.
+- Blockers: none.
+
 ## 2026-12-25 16:15 — scaffold dev
 - What changed: fix CI round 2's only failure. `.github/workflows/ci.yml`: Build and Test steps
   now pass `-derivedDataPath .build/xcode` (same path `Tools/run-app.sh`/"App opens"/"Snapshots"

@@ -108,6 +108,15 @@ struct ProgressRow: View {
             } else if agent.state == .working {
                 IndeterminateBar()
                 label("Working")
+            } else if agent.state == .needsPermission {
+                IndeterminateBar()
+                label("Needs permission")
+            } else if agent.state == .asksQuestion {
+                IndeterminateBar()
+                label("Asks a question")
+            } else if agent.state == .failed {
+                ProgressBar(fraction: 1, muted: true)
+                label("Failed")
             } else {
                 ProgressBar(fraction: 1, muted: true)
                 label(agent.state == .done ? "Done" : "Idle")
