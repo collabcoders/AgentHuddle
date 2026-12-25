@@ -49,7 +49,11 @@ struct UnsupportedRequestCard: View {
     }
 }
 
-/// `sending` / `sent(label)` ("Allowed ✓", video frame 9) / `alreadyAnswered` / `failed(message)`.
+/// `sending` = a small spinner (buttons disable themselves via this same outcome, card-side);
+/// `sent(label)` ("Allowed ✓", video frame 9) and `alreadyAnswered` are both one lime line;
+/// `failed(message)` is the message in red (the card, picks and text stay, and the buttons go
+/// active again — `HuddleStore` keeps `picks`/`otherAnswers` on failure, this view just reflects
+/// the outcome).
 struct AnswerOutcomeLine: View {
     let outcome: AnswerOutcome
 
@@ -57,11 +61,14 @@ struct AnswerOutcomeLine: View {
         Group {
             switch outcome {
             case .sending:
-                Text("Sending…").foregroundStyle(Color.huddleDim)
+                HStack(spacing: 5) {
+                    ProgressView().controlSize(.small)
+                    Text("Sending…").foregroundStyle(Color.huddleDim)
+                }
             case .sent(let label):
                 Text(label).fontWeight(.semibold).foregroundStyle(Color.huddleLime)
             case .alreadyAnswered:
-                Text("Already answered").foregroundStyle(Color.huddleDim)
+                Text("Already answered").fontWeight(.semibold).foregroundStyle(Color.huddleLime)
             case .failed(let message):
                 Text(message).foregroundStyle(Color.red.opacity(0.85))
             }
