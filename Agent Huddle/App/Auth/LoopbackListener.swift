@@ -47,6 +47,16 @@ final class LoopbackListener: LoopbackListening {
     private let queue = DispatchQueue(label: "com.collabcoders.AgentHuddle.loopback")
     private var listener: NWListener?
     private var connections: [ObjectIdentifier: NWConnection] = [:]
+    /// Round-3 item 5: a connection that never sends a request line (or keeps sending garbage
+    /// past the cap below) is dropped rather than held/buffered forever — a crude slowloris-
+    /// style connection must not pin resources indefinitely. Injectable for tests (default 10s
+    /// in production).
+    private let lineTimeout: TimeInterval
+    private var lineTimeouts: [ObjectIdentifier: DispatchWorkItem] = [:]
+    /// Round-3 item 5: the request line (everything before the first `\n`) is capped at 16 KB —
+    /// a connection that never sends a newline within that cap is dropped, never buffered
+    /// without bound.
+    private static let maxRequestLineBytes = 16 * 1024
     private var expectedState = ""
     private var continuation: CheckedContinuation<String, Error>?
     private var timeoutWorkItem: DispatchWorkItem?
@@ -62,6 +72,10 @@ final class LoopbackListener: LoopbackListening {
     /// "You can close this tab." is shown on EVERY outcome (success, wrong state, provider
     /// error) — the loopback page never reveals which, so a stray/replayed hit learns nothing.
     private static let closePageHTML = "<html><body>You can close this tab.</body></html>"
+
+    init(lineTimeout: TimeInterval = 10) {
+        self.lineTimeout = lineTimeout
+    }
 
     /// Binds a free `127.0.0.1` port and fixes the `state` this attempt will accept (round-2
     /// post-CI fix: `expectedState` must be known from the very FIRST connection accepted, not
@@ -150,6 +164,8 @@ final class LoopbackListener: LoopbackListening {
         listener = nil
         for (_, connection) in connections { connection.cancel() }
         connections.removeAll()
+        for work in lineTimeouts.values { work.cancel() }
+        lineTimeouts.removeAll()
         port = 0
         if let continuation {
             self.continuation = nil
@@ -168,10 +184,17 @@ final class LoopbackListener: LoopbackListening {
         connection.stateUpdateHandler = { [weak self, weak connection] state in
             if case .failed = state {
                 connection?.cancel()
-                if let connection { self?.connections.removeValue(forKey: ObjectIdentifier(connection)) }
+                if let connection { self?.forgetConnection(connection) }
             }
         }
         connection.start(queue: queue)
+        // Round-3 item 5: no request line within `lineTimeout` drops the connection outright.
+        let timeoutWork = DispatchWorkItem { [weak self, weak connection] in
+            guard let self, let connection else { return }
+            self.dropConnection(connection)
+        }
+        lineTimeouts[id] = timeoutWork
+        queue.asyncAfter(deadline: .now() + lineTimeout, execute: timeoutWork)
         receive(on: connection, buffered: Data())
     }
 
@@ -181,10 +204,13 @@ final class LoopbackListener: LoopbackListening {
             var buffer = buffered
             if let data { buffer.append(data) }
             if let requestLine = Self.firstLine(of: buffer) {
+                let id = ObjectIdentifier(connection)
+                self.lineTimeouts[id]?.cancel()
+                self.lineTimeouts.removeValue(forKey: id)
                 self.handle(requestLine: requestLine, connection: connection)
-            } else if isComplete || error != nil {
-                connection.cancel()
-                self.connections.removeValue(forKey: ObjectIdentifier(connection))
+            } else if isComplete || error != nil || buffer.count > Self.maxRequestLineBytes {
+                // Round-3 item 5: capped at 16 KB — never buffered without bound.
+                self.dropConnection(connection)
             } else {
                 self.receive(on: connection, buffered: buffer)
             }
@@ -233,20 +259,31 @@ final class LoopbackListener: LoopbackListening {
         respond(connection, thenFinish: .success(code))
     }
 
-    private func closeWithoutResponding(_ connection: NWConnection) {
+    private func forgetConnection(_ connection: NWConnection) {
+        let id = ObjectIdentifier(connection)
+        connections.removeValue(forKey: id)
+        lineTimeouts[id]?.cancel()
+        lineTimeouts.removeValue(forKey: id)
+    }
+
+    private func dropConnection(_ connection: NWConnection) {
         connection.cancel()
-        connections.removeValue(forKey: ObjectIdentifier(connection))
+        forgetConnection(connection)
+    }
+
+    private func closeWithoutResponding(_ connection: NWConnection) {
+        dropConnection(connection)
     }
 
     private func respondWithoutFinishing(_ connection: NWConnection) {
         sendClosePage(connection) { [weak self] in
-            self?.connections.removeValue(forKey: ObjectIdentifier(connection))
+            self?.forgetConnection(connection)
         }
     }
 
     private func respond(_ connection: NWConnection, thenFinish result: Result<String, Error>) {
         sendClosePage(connection) { [weak self] in
-            self?.connections.removeValue(forKey: ObjectIdentifier(connection))
+            self?.forgetConnection(connection)
             self?.finishLocked(result)
         }
     }
@@ -271,6 +308,8 @@ final class LoopbackListener: LoopbackListening {
         listener = nil
         for (_, connection) in connections { connection.cancel() }
         connections.removeAll()
+        for work in lineTimeouts.values { work.cancel() }
+        lineTimeouts.removeAll()
         guard let continuation else {
             pendingOutcome = result
             return

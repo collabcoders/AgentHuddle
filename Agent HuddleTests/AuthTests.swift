@@ -945,6 +945,65 @@ final class LoopbackListenerTests: XCTestCase {
             XCTAssertEqual(error as? LoopbackError, .spoofedError)
         }
     }
+
+    // MARK: - Round-3 item 5: cap the request line, drop a connection that never sends one
+
+    func testDropsAConnectionThatSendsMoreThan16KBWithoutANewline() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind(expectedState: "xyz")
+        let connection = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(listener.port))!, using: .tcp
+        )
+        let lock = NSLock()
+        var dropped = false
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .failed, .cancelled:
+                lock.lock(); dropped = true; lock.unlock()
+            default: break
+            }
+        }
+        connection.start(queue: .main)
+        try await Task.sleep(nanoseconds: 100_000_000) // let the connection actually come up
+        // Raw bytes, no `\n` anywhere — well past the 16 KB cap on the request line alone (a
+        // real HTTP request's own first line always ends in `\r\n` within a few dozen bytes, so
+        // this has to bypass `URLSession`/HTTP framing entirely to exercise the cap at all).
+        let garbage = Data(repeating: UInt8(ascii: "a"), count: 20 * 1024)
+        connection.send(content: garbage, completion: .contentProcessed { _ in })
+        try await Task.sleep(nanoseconds: 500_000_000)
+        lock.lock(); let result = dropped; lock.unlock()
+        XCTAssertTrue(result, "expected a connection with no newline past 16 KB to be dropped")
+        connection.cancel()
+
+        // The real callback must still work afterward — the listener itself survived.
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=abc&state=xyz")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(timeout: 5)
+        XCTAssertEqual(code, "abc")
+    }
+
+    func testDropsAConnectionThatNeverSendsALineWithinTheTimeout() async throws {
+        let listener = LoopbackListener(lineTimeout: 0.2)
+        try await listener.bind(expectedState: "xyz")
+        let connection = NWConnection(
+            host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(listener.port))!, using: .tcp
+        )
+        let lock = NSLock()
+        var dropped = false
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .failed, .cancelled:
+                lock.lock(); dropped = true; lock.unlock()
+            default: break
+            }
+        }
+        connection.start(queue: .main)
+        // Never sends a request line — well past the 0.2s `lineTimeout` above.
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+        lock.lock(); let result = dropped; lock.unlock()
+        XCTAssertTrue(result, "expected the connection with no request line to be dropped after the timeout")
+        connection.cancel()
+    }
 }
 
 final class KeychainTokenStoreTests: XCTestCase {

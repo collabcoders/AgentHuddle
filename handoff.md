@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 20:40 — auth lane (round 3): item 5 — cap the request line, drop a stalled connection
+- What changed: `LoopbackListener` now caps the buffered request line at 16 KB (a connection that
+  never sends a newline past that is dropped, never buffered without bound) and drops any
+  connection that sends no request line within `lineTimeout` (10s in production; injectable via
+  `init(lineTimeout:)` so a test can use a short one). Added `forgetConnection`/`dropConnection`
+  helpers so every exit path (handled, ignored, timed out, capped, listener torn down) cancels
+  the per-connection line-timeout work item the same way — nothing is left dangling.
+- Tests: `testDropsAConnectionThatSendsMoreThan16KBWithoutANewline` (a raw `NWConnection` sending
+  20 KB with no `\n` anywhere — a real HTTP request's own first line always ends in `\r\n` within
+  a few dozen bytes, so `URLSession` can't exercise this cap at all; the listener itself still
+  serves the real callback afterward), `testDropsAConnectionThatNeverSendsALineWithinTheTimeout`
+  (a 0.2s `lineTimeout`, a raw connection that sends nothing, observed via its own
+  `stateUpdateHandler` going `.failed`/`.cancelled`).
+- Current state: `bash Tools/test.sh` → 205 passed, 0 failed (unchanged — Mac-only).
+- Next steps: `r3-auth.md` items 6-7.
+- Blockers: none.
+
 ## 2026-12-25 20:33 — auth lane (round 3): item 4 — state checked before error, fixed sentence
 - What changed: `LoopbackListener.handle` now checks `state` FIRST for every callback, including
   one with an `error` query param — the old order let ANY page that merely hit this port (no
