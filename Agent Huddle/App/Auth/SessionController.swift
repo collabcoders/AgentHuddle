@@ -146,7 +146,7 @@ final class SessionController {
             }
             opener(authorizeURL)
             let code = try await withTaskCancellationHandler {
-                try await listener.waitForCallback(expectedState: state)
+                try await listener.waitForCallback(expectedState: state, timeout: 300)
             } onCancel: { [weak listener] in
                 listener?.stop()
             }

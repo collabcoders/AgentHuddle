@@ -11,6 +11,19 @@
 
 ## Log
 
+## 2026-12-25 15:12 — auth lane — CI round 1 fix: missing `timeout` default through the protocol
+- What changed: CI run 51804339035 (head 61021b7) failed Build: `SessionController.swift:149:72:
+  error: missing argument for parameter 'timeout' in call`. `LoopbackListener.waitForCallback`'s
+  default `timeout: TimeInterval = 300` only applies when called on the concrete type — Swift
+  doesn't carry default argument values through a protocol requirement's dynamic dispatch, and
+  `SessionController` calls it on the protocol-typed `listener: LoopbackListening?`. Fixed: pass
+  `timeout: 300` explicitly at that one call site.
+- Current state: `bash Tools/test.sh` 81/81 unchanged, `swiftc -parse` clean on every `App/Auth`/
+  `UI/Settings` file. Pushing this as CI round 2.
+- Next steps: dispatch, wait, confirm green + matching test count, download `settings`/
+  `settings-connected` snapshots, report.
+- Blockers: none.
+
 ## 2026-12-25 15:05 — auth lane — PKCE, LoopbackListener, SessionController, Keychain, Settings
 - What changed: `Core/Auth/PKCE.swift`: real `S256` challenge (CryptoKit on Mac, a pure-Swift
   SHA-256 fallback for Linux, both proven against the RFC 7636 Appendix B vector + two more known
