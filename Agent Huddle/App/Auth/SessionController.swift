@@ -193,6 +193,12 @@ final class SessionController {
         return try await refresh(session)
     }
 
+    /// A token fetched after the server refused the current one (401), even if that one has not
+    /// expired yet. Stub: lane `auth` makes it force a refresh (sharing `refreshTask`).
+    func refreshedAccessToken() async throws -> String {
+        try await validAccessToken()
+    }
+
     private func refresh(_ session: StoredSession) async throws -> String {
         if let refreshTask { return try await refreshTask.value }
         let task = Task { @MainActor [weak self] () async throws -> String in

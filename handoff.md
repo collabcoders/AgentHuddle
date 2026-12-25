@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 15:35 — PM (Johnny5), after merging the nine lanes
+- What changed: run 20261225-144714-21a1 merged and pushed (`e8ca56f`). Its harness test gate stayed red only because `build` cannot run on Linux; the Mac build of the same commit is green (run 51805901085). Now pinned for the next run: `HuddleAgent.session_id`, stubs `PromptRules`/`PromptWatcher`, `SessionController.refreshedAccessToken()`, `FeedClient(refreshedTokenProvider:)`.
+- Current state: the demo team works. Live mode does not yet: answers use the unwired `AnswerSocket()`, the demo switch in Settings writes a key nobody reads, prompts never reach the app, and the feed's redaction misses JSON-style secrets. The feed plugin is NOT installed on the VPS and must not be until that is fixed.
+- Next steps: second harness run, lanes `server`, `prompts`, `auth`, `wire`, `look`.
+- Blockers: none.
+
 ## 2026-12-25 15:05 — server lane, real feed reader
 - What changed: `Server/huddle/dashboard/feed_core.py` (NEW, pure/injectable-root functions) +
   `plugin_api.py` now calls it instead of the stub. Reads, read-only: `state.db`'s

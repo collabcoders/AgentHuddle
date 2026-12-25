@@ -29,6 +29,10 @@ public struct HuddleAgent: Codable, Equatable, Sendable {
     /// row returns only when this is later than the time it was crossed off (`updatedAt` moves on
     /// every step, so it cannot answer that).
     public let workingSince: Double?
+    /// The gateway session behind this row, only for a PM whose session started in Slack; nil for
+    /// everyone else. The app attaches to it to read open prompts. Never set for a local session:
+    /// an attached client changes how the gateway treats those.
+    public let sessionId: String?
 
     private enum CodingKeys: String, CodingKey {
         case id
@@ -40,13 +44,14 @@ public struct HuddleAgent: Codable, Equatable, Sendable {
         case requests
         case updatedAt = "updated_at"
         case workingSince = "working_since"
+        case sessionId = "session_id"
     }
 
     public init(
         id: String, groupId: String, role: AgentRole, title: String, statusLine: String,
         state: AgentState, progress: HuddleProgress?, steps: [HuddleStep], terminal: TerminalSnapshot?,
         slackUrl: String?, requests: [HuddleRequest], updatedAt: Double,
-        workingSince: Double? = nil
+        workingSince: Double? = nil, sessionId: String? = nil
     ) {
         self.id = id
         self.groupId = groupId
@@ -61,5 +66,6 @@ public struct HuddleAgent: Codable, Equatable, Sendable {
         self.requests = requests
         self.updatedAt = updatedAt
         self.workingSince = workingSince
+        self.sessionId = sessionId
     }
 }

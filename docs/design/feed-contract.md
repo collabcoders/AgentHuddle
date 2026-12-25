@@ -55,6 +55,8 @@ HuddleAgent
   updated_at: Double
   working_since: Double?      -- start of the CURRENT stretch of work; must not move while the
                               -- agent keeps working; null when state is not "working"
+  session_id: String?         -- gateway session, only on a PM row whose session started in Slack;
+                              -- null for members and for every local session
 
 HuddleProgress
   completed: Int?

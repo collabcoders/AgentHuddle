@@ -99,10 +99,19 @@ public final class FeedClient: FeedSource, @unchecked Sendable {
     private let transport: HTTPTransport
     private let tokenProvider: @Sendable () async throws -> String
 
-    public init(baseURL: URL, transport: HTTPTransport, tokenProvider: @escaping @Sendable () async throws -> String) {
+    /// `refreshedTokenProvider` gives the token for the single retry after a 401; without it the
+    /// retry would resend the token the server just refused.
+    private let refreshedTokenProvider: @Sendable () async throws -> String
+
+    public init(
+        baseURL: URL, transport: HTTPTransport,
+        refreshedTokenProvider: (@Sendable () async throws -> String)? = nil,
+        tokenProvider: @escaping @Sendable () async throws -> String
+    ) {
         self.baseURL = baseURL
         self.transport = transport
         self.tokenProvider = tokenProvider
+        self.refreshedTokenProvider = refreshedTokenProvider ?? tokenProvider
     }
 
     public func fetch() async throws -> HuddleFeed {
@@ -114,7 +123,7 @@ public final class FeedClient: FeedSource, @unchecked Sendable {
     private func fetchAttempt(isRetry: Bool) async throws -> HuddleFeed {
         let token: String
         do {
-            token = try await tokenProvider()
+            token = try await (isRetry ? refreshedTokenProvider() : tokenProvider())
         } catch {
             throw FeedClientError.signedOut
         }
