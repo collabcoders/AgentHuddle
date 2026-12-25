@@ -485,7 +485,11 @@ def _parse_registry_channel_map(path: str) -> dict:
     """Channel id -> project slug, from registry.md's "Channel -> project index" lines
     (``- <CHANNEL-ID> \u2192 <project>``, wherever they are — on this box they sit under their own
     "## " header, same as every project section, so this scans the whole file rather than
-    stopping at the first header). Degrades to {} on any read error."""
+    stopping at the first header). Degrades to {} on any read error.
+    Brief item 6: a "no project" channel's own entry is sometimes just ``#channel-name`` (real
+    data — `C0BRV7C41R9 \u2192 #brainstorming (executive, no project)`); the leading "#" is
+    stripped here, at the source, so neither the group id nor its prettified title ever carries
+    one."""
 
     def build(p: str) -> dict:
         out: dict[str, str] = {}
@@ -494,7 +498,7 @@ def _parse_registry_channel_map(path: str) -> dict:
                 for line in fh:
                     m = _CHANNEL_LINE.match(line.strip())
                     if m:
-                        out[m.group(1)] = m.group(2).rstrip(".,;")
+                        out[m.group(1)] = m.group(2).rstrip(".,;").lstrip("#")
         except OSError:
             return {}
         return out

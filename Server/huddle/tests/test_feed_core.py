@@ -527,6 +527,17 @@ def test_registry_unmatched_channel_returns_empty_marker(tmp_path):
     assert (group_id, title) == ("", "")
 
 
+def test_registry_no_project_channel_hash_slug_strips_leading_hash(tmp_path):
+    """Brief item 6, the real root cause: a "no project" channel's own registry entry is
+    sometimes just "#channel-name" ("C0X \u2192 #brainstorming (executive, no project)"), which
+    without stripping produced a group id AND title that both kept the raw "#"."""
+    reg = tmp_path / "registry.md"
+    reg.write_text("- C0X \u2192 #brainstorming (executive, no project)\n", encoding="utf-8")
+    group_id, title = feed_core.project_title_for_channel("C0X", str(reg))
+    assert group_id == "brainstorming"
+    assert title == "Brainstorming"
+
+
 def test_registry_missing_file_degrades(tmp_path):
     missing = tmp_path / "nope.md"
     group_id, title = feed_core.project_title_for_channel("C0D0", str(missing))
@@ -1253,11 +1264,14 @@ def test_build_feed_real_opt_data():
     no mounted router). Reports counts/timing/group titles only — never log content. Also the
     brief's "Done" scan: run Hermes' OWN redactor over the complete feed JSON and assert it
     changes NOTHING — if it finds something, this module's own redaction missed it, which is a
-    hard-gate failure, not a soft warning. Reports changed/unchanged only, never the content."""
+    hard-gate failure, not a soft warning. Reports changed/unchanged only, never the content.
+    Round 3's own ask: "report how many of the real terminal lines and steps are hidden, as
+    counts" — `stats` tallies this as a side channel, counts only, never content."""
     if not os.path.isdir("/opt/data/cache/delegation/live"):
         return  # this box has no real delegation cache: nothing to prove here
+    stats: dict = {}
     started = time.perf_counter()
-    feed = feed_core.build_feed()
+    feed = feed_core.build_feed(stats=stats)
     elapsed = time.perf_counter() - started
     assert feed["version"] == 1
     assert isinstance(feed["groups"], list)
@@ -1269,6 +1283,9 @@ def test_build_feed_real_opt_data():
             assert agent["requests"] == []
     print(f"real /opt/data: {len(feed['groups'])} group(s) in {elapsed:.3f}s: "
           + ", ".join(g["title"] for g in feed["groups"]))
+    print(f"real /opt/data: terminal lines "
+          f"{stats.get('terminal_lines_hidden', 0)} hidden of {stats.get('terminal_lines_total', 0)} total; "
+          f"steps {stats.get('steps_hidden', 0)} hidden of {stats.get('steps_total', 0)} total")
 
     body = json.dumps(feed, sort_keys=True)
     if feed_core.redactor_available():

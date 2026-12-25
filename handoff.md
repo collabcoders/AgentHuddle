@@ -59,6 +59,24 @@
   `harness verify server`, CI, `done` on the board.
 - Blockers: none.
 
+## 2026-12-25 21:25 — server lane round 3, real-box run found a real bug: hash-slug channels
+- What changed: the real-box run (`test_build_feed_real_opt_data`) showed a group literally
+  titled "#brainstorming" — item 6's channel-name "#" strip only touched `chat_name` fallbacks,
+  not the ROOT CAUSE: registry.md's own channel-index line for a "no project" channel is
+  sometimes just `C0X \u2192 #brainstorming (executive, no project)` — the registry's OWN slug
+  carries the "#", so both the group id and (since `_prettify_slug` can't un-capitalize a "#")
+  its title kept it. Fixed at the source: `_parse_registry_channel_map` strips a leading "#" off
+  the slug the moment it is parsed, so neither the id nor the prettified title ever carries one.
+  Also added `stats` dict wiring to the real-data test, reporting the brief's own "how many
+  terminal lines/steps are hidden" counts (never content).
+- Current state (real `/opt/data`, this run): 6 groups (Agent Huddle, Anybodygottalight,
+  Mixemergency Api, Brainstorming, Scratchvision Mobile, Legendsonly) in ~0.22s; terminal lines
+  21 hidden of 92 total; steps 48 hidden of 493 total; Hermes re-scan of the full feed JSON:
+  unchanged. `bash Tools/test-server.sh` 104/104 green. `attack.py` unaffected: 0/84 leaking,
+  over-redacted: [].
+- Next steps: `harness verify server`, CI on the final SHA, `done` on the board, report per item.
+- Blockers: none.
+
 ## 2026-12-25 20:35 — server lane round 3 item 2: redact() class coverage — attack.py 0/84
 - What changed: `redact()` now runs `_CLI_FLAG_SECRET_RE`/`_BARE_KV_SECRET` BEFORE Hermes (its own
   env-assignment pass stops at the first whitespace, so a QUOTED value containing a space —
