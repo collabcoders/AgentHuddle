@@ -63,8 +63,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store = HuddleStore(settings: settings, feedSource: feedSource, responder: responder, promptWatcher: promptWatcher, jumpOpener: BrowserOpener.open)
         sessionController.onStateChange = { [weak self] state in self?.store.linkState = state }
         store.signInAction = { [weak self, sessionController] in
+            guard let self else { return }
+            // Item 1: `isSigningIn` is the explicit signal `HuddleStore.poll()` checks instead of
+            // ever reading `linkState` for this — `.connecting` alone doesn't mean a sign-in is
+            // running (board contract, queen 17:51). A count, not a flag: `beginSignIn`/
+            // `endSignIn` nest correctly even if a cancelled attempt's cleanup runs after a new
+            // one already began.
+            self.store.beginSignIn()
             await sessionController.signIn()
-            self?.store.connectionChanged()
+            self.store.endSignIn()
+            // Item 1: only a SUCCESSFUL sign-in may rebuild services — this used to run
+            // unconditionally and wiped out a failed/cancelled sign-in's error sentence the
+            // instant `signIn()` returned. `onStateChange(.live)` (the only state `signIn()`
+            // reports on success) already updated `store.linkState` synchronously by here.
+            if self.store.linkState == .live {
+                self.store.connectionChanged()
+            }
         }
         store.signOutAction = { [weak self, sessionController] in
             sessionController.signOut()

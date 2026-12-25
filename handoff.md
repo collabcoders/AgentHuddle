@@ -11,6 +11,35 @@
 
 ## Log
 
+## 2026-12-25 18:00 — wire lane — r3 step 2: item 1 (THE BLOCKER) — sign-in tracking
+- What changed (`briefs/r3-wire.md` item 1): `HuddleStore` gains `signInAttempts` (a COUNT, not a
+  bool — a cancelled attempt's cleanup running after a newer one began must not clear the newer
+  one's state) + `isSigningIn`/`beginSignIn()`/`endSignIn()`. `poll()`'s catch now guards on
+  `isSigningIn` instead of the r2 fix's `linkState != .connecting` (board contract, queen 17:51:
+  `.connecting` does NOT mean a sign-in is running — it also covers first load, a URL save, or a
+  demo switch; the old guard therefore never fired on launch-without-a-session, sign-out, or a
+  cancelled/failed sign-in, since `resetFeedForCurrentConnection`/`configure` already set
+  `.connecting` before that first poll ever ran). A real signed-out result now also halts: `stop()`
+  (timer + in-flight poll task), `promptWatcher?.stop()`, `promptProblem = nil` — nothing to poll
+  without a session, and a later poll would just overwrite the sign-in error with more noise.
+  `setPanelOpen` no longer resumes the timer while `linkState == .signedOut` (opening/focusing the
+  panel must not silently restart dead polling); `configure` (sign-in success) and `refreshNow`
+  (Retry) still work since neither goes through that guard. `AgentHuddleApp.swift`'s
+  `signInAction` wraps `sessionController.signIn()` with `beginSignIn`/`endSignIn`, and only calls
+  `connectionChanged()` when `store.linkState == .live` afterward (was unconditional — wiped a
+  failed/cancelled sign-in's error sentence the instant `signIn()` returned, since
+  `onStateChange(.live)` is the one state `signIn()` reports synchronously on success, before
+  returning, so reading `linkState` right after `await` is a reliable success signal).
+- Current state: `swiftc -parse` clean on `HuddleStore.swift`/`AgentHuddleApp.swift`/
+  `StoreRulesTests.swift`. `bash Tools/test.sh` 191/191 (unchanged — the new coverage is 3
+  Mac-only `HuddleStoreTests`: halts polling + stops the prompt watcher + Retry resumes;
+  signed-out never overrides an actually-running sign-in; `endSignIn` is a count). Items 2, 5, 7
+  still open.
+- Next steps: item 2 (keep the last raw feed from the server; merge `onChange` and polls over
+  that, not over `self.feed`), item 5 (`Notifier` queues while permission is being asked), item 7
+  (confirm + cite `store.start()`'s exact call site), then harness verify + Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 17:58 — wire lane — r3 step 1: items 3, 4, 6 (shared AgentCopy, class-comment placement)
 - What changed (PM review of `02b451b`, `briefs/r3-wire.md`): item 6 — the `PromptWatching`
   protocol's doc comment had merged into `HuddleStore`'s own class comment (no blank line between

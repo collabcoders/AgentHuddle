@@ -479,6 +479,61 @@ final class HuddleStoreTests: XCTestCase {
         XCTAssertFalse(newWatcher.watchedSessionIds.isEmpty, "the new watcher is watched after a poll")
     }
 
+    // MARK: item 1 (the blocker) — sign-in tracking / a signed-out poll halts entirely
+
+    private struct FakeSignedOutError: SignedOutError {}
+
+    func testSignedOutPollResultHaltsPollingAndStopsThePromptWatcherThenRetryResumes() async {
+        let source = FakeFeedSource()
+        source.result = .failure(FakeSignedOutError())
+        let watcher = FakePromptWatcher()
+        let store = HuddleStore(
+            settings: realSettings(), feedSource: source, responder: nil, promptWatcher: watcher, now: { 0 }
+        )
+        store.start()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(store.linkState, .signedOut, "launch without a session must end on Sign in, never Connecting forever")
+        XCTAssertGreaterThanOrEqual(watcher.stopCount, 1, "the prompt watcher is stopped too")
+
+        // setPanelOpen alone (opening/focusing the panel) must never silently resume polling.
+        store.setPanelOpen(true)
+        source.result = .success(feed(agents: [makeAgent(id: "a1")])) // a session becomes valid again
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(store.linkState, .signedOut, "setPanelOpen alone never resumes polling once signed out")
+
+        // Retry (`refreshNow`) explicitly resumes.
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(store.linkState, .live)
+    }
+
+    func testSignedOutPollResultNeverOverridesAnActuallyRunningSignIn() async {
+        let source = FakeFeedSource()
+        source.result = .failure(FakeSignedOutError())
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: nil, now: { 0 })
+        store.linkState = .connecting
+        XCTAssertFalse(store.isSigningIn)
+        store.beginSignIn()
+        XCTAssertTrue(store.isSigningIn)
+
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 80_000_000)
+        XCTAssertEqual(store.linkState, .connecting, "poll's signedOut result must not override a running sign-in")
+
+        store.endSignIn()
+        XCTAssertFalse(store.isSigningIn)
+    }
+
+    func testEndSignInIsACountSoACancelledAttemptEndingAfterANewOneBeganNeverClearsIt() {
+        let store = HuddleStore(settings: realSettings(), feedSource: nil, responder: nil, now: { 0 })
+        store.beginSignIn() // attempt A starts
+        store.beginSignIn() // attempt B starts before A's own cleanup ran
+        store.endSignIn()   // A finishes (cancelled) — B is still running
+        XCTAssertTrue(store.isSigningIn, "a second attempt still in flight must not be cleared by the first one's end")
+        store.endSignIn()   // B finishes
+        XCTAssertFalse(store.isSigningIn)
+    }
+
     // MARK: demo switch both ways
 
     func testDemoSwitchBothWaysRebuildsTheFeedViaConfigure() {

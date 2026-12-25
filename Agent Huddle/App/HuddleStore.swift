@@ -96,6 +96,16 @@ final class HuddleStore: ObservableObject {
     /// these on the very next poll — this set hides it and keeps it out of `onNewRequest` until
     /// the feed itself stops reporting it.
     private var answeredRequestIds: Set<String> = []
+    /// Round-3 item 1 / board contract (queen 17:51): `.connecting` by itself does NOT mean a
+    /// sign-in is in flight — it also covers the first load after launch, a URL save, or a demo
+    /// switch. This is the explicit signal `poll()` uses instead, incremented/decremented by the
+    /// app delegate around its own `sessionController.signIn()` call (`beginSignIn`/`endSignIn`
+    /// below). A COUNT, not a flag: a cancelled attempt finishing its cleanup after a newer one
+    /// already began must not clear the newer one's "signing in" state.
+    private var signInAttempts = 0
+    var isSigningIn: Bool { signInAttempts > 0 }
+    func beginSignIn() { signInAttempts += 1 }
+    func endSignIn() { signInAttempts = max(0, signInAttempts - 1) }
 
     init(
         settings: AppSettings = AppSettings(),
@@ -155,7 +165,10 @@ final class HuddleStore: ObservableObject {
 
     func setPanelOpen(_ open: Bool) {
         panelOpen = open
-        guard feedSource != nil else { return }
+        // Item 1: once a signed-out poll result halted polling, opening/focusing the panel must
+        // not silently resume it — there is still nothing to poll without a session. Sign-in
+        // success (`configure`) and Retry (`refreshNow`) are the only ways out of `.signedOut`.
+        guard feedSource != nil, linkState != .signedOut else { return }
         scheduleNextPoll()
     }
 
@@ -257,11 +270,19 @@ final class HuddleStore: ObservableObject {
                     // every other error shows `error.localizedDescription`, never
                     // `String(describing:)` (a raw enum name).
                     if LinkStateErrorRules.isSignedOut(error) {
-                        // Item 4: a poll racing a sign-in attempt (no session yet, e.g. the
-                        // panel open while Johnny is mid-authorize) must never stomp `.connecting`
-                        // back to `.signedOut` — `SessionController.onStateChange` is the sole
-                        // authority over that state while sign-in is actually in flight.
-                        if self.linkState != .connecting { self.linkState = .signedOut }
+                        // Item 1/board contract: `isSigningIn` (not `linkState != .connecting`,
+                        // which doesn't mean a sign-in is running at all — the r2 fix guarded
+                        // the wrong thing and left every signed-out path stuck on "Connecting…"
+                        // forever) is the sole guard here. While a sign-in is actually in
+                        // flight, `SessionController.onStateChange` owns `linkState`.
+                        guard !self.isSigningIn else { return }
+                        self.linkState = .signedOut
+                        // There is nothing to poll without a session: halt entirely so later
+                        // polls can't overwrite this with more noise, until `configure` (sign-in
+                        // success) or `refreshNow` (Retry) explicitly resumes it.
+                        self.stop()
+                        self.promptWatcher?.stop()
+                        self.promptProblem = nil
                     } else {
                         self.linkState = .failed(message: error.localizedDescription)
                     }
