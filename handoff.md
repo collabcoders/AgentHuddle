@@ -60,6 +60,21 @@
   timing, group titles, before/after Hermes redactor comparison), then the gates.
 - Blockers: none.
 
+## 2026-12-25 18:35 — server lane round 2, docs
+- What changed: `Server/huddle/README.md` gained a "Round 2" section documenting the layered
+  redaction order (own private-key/vendor-token full-strip → Hermes' real redactor → own bare
+  key=value/URL-credential patterns, fail-closed when Hermes is unimportable) and the true-state/
+  session-id/PM-without-subagents/title/batch-pruning rules. `docs/design/feed-contract.md`'s
+  `session_id` field gained one clarifying line: it resolves to the compression-lineage root
+  `session.resume` actually accepts, not necessarily the dispatching session's raw id. `MEMORY.md`
+  gained one architecture-decision bullet on the redaction layering (the prior entry's "feed's
+  redaction misses JSON-style secrets" is now resolved and explained).
+- Current state: `bash Tools/test-server.sh` 64/64 green, docs match the code.
+- Next steps: the real `/opt/data` read-only run (counts, timing, group titles, before/after
+  Hermes redactor comparison over the full JSON — no log/feed content pasted anywhere), then
+  `harness verify server`, then CI.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.

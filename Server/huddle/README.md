@@ -79,3 +79,64 @@ reading more files.
   under `cache/delegation/live/` (this very lane is a worked example — `deleg_3062b401` task 7),
   which carries the tool-call-level detail the `steps`/`terminal` fields need; `run.json`'s
   per-lane status is a coarser, already-gated signal with no comparable step detail.
+
+## Round 2: redaction, true states, session ids (read `handoff.md` for the commit-by-commit story)
+
+- **Redaction** (`feed_core.redact`) is layered, not a single pattern list:
+  1. This module's own unterminated-private-key-block scrubber runs first (a tail read, or the
+     log writer's own size cap, can cut a `-----BEGIN ... PRIVATE KEY-----` block before its
+     `-----END-----` line ever arrives — never guess where the real end would have been; drop
+     everything from the opener onward).
+  2. This module's own vendor-prefixed/opaque-token patterns (`ghp_`, `ghs_`/`gho_`/`ghu_`/`ghr_`,
+     `github_pat_`, `AIza`, `sk-`, `sk_live_`, `AKIA`, JWT, `xox*`, `Bearer`/`Basic`, `Pwd=...;`,
+     credential URLs) run next and ALWAYS, fully stripping the whole match. This runs even though
+     Hermes' own redactor (next) also recognizes every one of these shapes, because its own mask
+     is a PARTIAL reveal for debuggability ("ghp_ab...klmn" — the public `ghp_` prefix plus 2
+     head + 4 tail characters of the real secret BODY) — checked directly against the real
+     import, not assumed. The hard gate here treats any body character beyond the fixed public
+     prefix as a leak, so nothing of the real body is ever handed to that weaker reveal.
+  3. Hermes' own `/opt/hermes/agent/redact.py::redact_sensitive_text(text, force=True)` runs next
+     (a normal import; this plugin runs inside the dashboard process, which already has
+     `/opt/hermes` importable there — `_load_hermes_redactor` additionally inserts it onto
+     `sys.path` so the same import works from a standalone test runner too). It is the primary
+     defense for JSON fields (plain AND escaped-JSON-in-JSON), connection strings (`Pwd=...;`),
+     credential-store blobs, and more vendor shapes than this module tracks on its own.
+  4. This module's own `_BARE_KV_SECRET`/`_URL_CREDENTIALS` run last, always, on top of Hermes —
+     a real gap found by testing, not assumed: Hermes' own lowercase env-assignment pass only
+     fires at a line start or after an underscore-joined key, so `db password=x connect` sitting
+     mid-sentence slips through it.
+  - **Fail closed** (brief's hard gate): when Hermes' redactor is not importable anywhere
+    (`feed_core.redactor_available()` false), `build_terminal` returns no terminal snapshot at
+    all and `build_steps` drops every step's argument, keeping only the verb — arbitrary tool
+    OUTPUT is exactly the surface this module's own smaller pattern set is not proven to fully
+    cover alone. `redact()` itself still applies its own patterns to free text (goal/title/status
+    lines) in that case, rather than returning secrets unchanged.
+  - A tail read that starts mid-file (`_tail_text`) drops its own first line outright: there is no
+    way to tell a genuinely truncated first line from one that merely started mid-secret, so both
+    degrade the same way.
+- **True states.** A finished/failed agent's checklist now matches reality (`build_steps(lines,
+  state)`): `done` marks every step done, `failed` marks the last step failed, only `working`
+  still shows the last step `running`. A PM is `working` only while one of its own delegations is
+  actually running OR its session had activity in the last 5 minutes — a `PROGRESS:` line existing
+  at all is not enough (a PM that finished 48 minutes ago reads `done`, not `working`, when its
+  last progress reached 100, else `idle`). `working_since` for a working PM comes from a stable DB
+  timestamp (the earliest dispatch of its currently-running delegations, else its own last
+  activity time), never from `now` — the same "must not drift poll to poll" rule `working_since`
+  already had for task rows.
+- **Session ids.** `pm_session_id`/`compression_lineage_root` port (read-only grep, never
+  imported, never calling into the live gateway) the gateway's own `logical_owner`/
+  `get_compression_lineage` lineage walk, so a compressed PM session still resolves to the id
+  `session.resume` accepts. Gated on `sessions.source == "slack"` read directly off the PM's own
+  row — not re-parsed from a delegation's composite `origin_session` key — so it is null for
+  every other platform automatically.
+- **PMs without subagents.** `read_slack_channel_sessions` adds a group + PM row for every Slack
+  channel (`chat_type == "group"`) session active in the last 24h even when it never delegated at
+  all, using the session's own `chat_id`/`origin_json.chat_name` directly rather than parsing a
+  delegation's origin string (there may be no delegation to parse one from).
+- **Titles.** The PM row's title is always `"<project title> PM"` (`feed_core.pm_title`), never
+  the session's own raw `display_name` (a model-chosen chat title reads like a task, not a PM
+  label).
+- **Too many finished members.** A PM's older delegation batches keep only their still-RUNNING
+  members once a newer batch exists; a finished member from an older batch drops out (`build_feed`
+  tracks the newest `dispatched_at` and the earliest running `dispatched_at` per PM).
+
