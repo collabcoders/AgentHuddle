@@ -37,8 +37,18 @@ struct AgentRow: View {
     @EnvironmentObject var store: HuddleStore
     let agent: HuddleAgent
     @State private var hovering = false
+    @State private var lastRequest: HuddleRequest?
 
     private var request: HuddleRequest? { store.focusedRequest(for: agent) }
+    private var trackedRequest: HuddleRequest? { request ?? lastRequest }
+    private var outcomeLabel: String? {
+        guard let trackedRequest, case .sent(let label)? = store.answerOutcome(for: trackedRequest) else { return nil }
+        return label
+    }
+    private var status: (text: String, tone: RowText.StatusTone) {
+        RowText.memberStatus(for: agent, outcomeLabel: outcomeLabel)
+    }
+    private var isAsking: Bool { request != nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -46,27 +56,31 @@ struct AgentRow: View {
                 RobotAvatar(color: store.robotColor(for: agent.id), size: 26, active: agent.state == .working, dim: agent.requests.isEmpty && agent.state != .working)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
-                        Text(agent.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                        Text(agent.title)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                            // brief: icons are always visible now — reserve their width.
+                            .padding(.trailing, 44)
                         if let age = store.staleAge {
                             Text(age).font(.system(size: 9.5, weight: .medium)).foregroundStyle(Color.huddleFaint)
                         }
                     }
-                    Text(RowText.subtitle(for: agent))
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(agent.requests.isEmpty ? Color.huddleDim : Color.huddleLime)
+                    Text(status.text)
+                        .font(.system(size: 11.5, weight: status.tone == .normal ? .regular : .medium))
+                        .foregroundStyle(rowStatusColor(status.tone))
                         .lineLimit(1)
                     if !store.compact {
-                        ProgressRow(agent: agent).padding(.top, 4)
+                        RowProgressBar(agent: agent, suppressStateWord: RowText.memberBarRepeatsStateWord(agent, outcomeLabel: outcomeLabel))
+                            .padding(.top, 4)
                     }
                 }
             }
             .overlay(alignment: .topTrailing) {
                 HStack(spacing: 0) {
                     IconButton(symbol: "arrow.up.forward", help: "Jump to Slack") { store.jump(to: agent) }
-                    IconButton(symbol: "xmark", help: "Cross off") { store.dismiss(agent) }
+                    CrossOffButton { store.dismiss(agent) }
                 }
                 .offset(x: 4, y: -4)
-                .opacity(hovering ? 1 : 0)
             }
             if let request {
                 RequestCard(request: request, agent: agent)
@@ -78,10 +92,15 @@ struct AgentRow: View {
             // Round-2 item E: the inline card's lime outline on team (and detail) too, not
             // only the top-level list.
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(request == nil ? Color.clear : Color.huddleLime.opacity(0.75), lineWidth: 1)
+                .strokeBorder(isAsking ? Color.huddleLime.opacity(0.75) : Color.huddleStroke, lineWidth: 1)
         )
+        // brief: "Lime outline and soft glow on the asking row … on the team screen."
+        .shadow(color: isAsking ? Color.huddleLime.opacity(0.18) : .clear, radius: 8)
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .onTapGesture { store.openAgent(agent) }
         .onHover { hovering = $0 }
+        .onChange(of: request) { _, newRequest in
+            if let newRequest { lastRequest = newRequest }
+        }
     }
 }

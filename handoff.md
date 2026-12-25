@@ -11,6 +11,42 @@
 
 ## Log
 
+## 2026-12-25 — lane `list` — group rows, team screen, done-earlier row (brief: briefs/list-full.md)
+- What changed: `Core/Presentation/RowText.swift` gained the status-line precedence the brief
+  calls for (asking member's own state in lime > a just-sent answer outcome in lime for 2s >
+  the PM's own step, muted red when the PM itself `.failed`) as `groupStatus`/`memberStatus`,
+  plus `barRepeatsStateWord`/`groupBarRepeatsStateWord`/`memberBarRepeatsStateWord` (never show
+  the state word twice, left on the subtitle and right on the bar), `groupTapOpensAgentDirectly`
+  (single-member group opens its agent, others open the team screen) and `anyBusy` (header dot
+  lights lime on any `.working` agent — the MIT `anyBusy`, not `AttentionRules.needsAttention`
+  which is shell lane's "something needs Johnny"). All ten new cases are tests in
+  `RowTextTests.swift` (13 tests total in that file now). `UI/List/GroupRow.swift`: fixed the bug
+  the brief names ("today an asking row keeps the PM's step") via `RowText.groupStatus`; added
+  the `<member title>` line above the card when the asking agent isn't the PM; the arrow/X icons
+  are always visible (not hover-only) via a new `CrossOffButton` (red "Close" pill on X hover,
+  frame 12) replacing the old `opacity(hovering ? 1 : 0)` pair; lime outline keeps its soft glow
+  (`.shadow`) on the asking row; tapping opens the single member directly for 1-agent groups;
+  title reserves 44pt trailing so it never runs under the now-always-visible icons; the PM's
+  progress bar routes through a new local `RowProgressBar` (muted red for `.failed`, no
+  duplicate state word for `.failed`/`.idle`/`.done`/`.needsPermission`/`.asksQuestion` — the
+  shared `ProgressRow`/`ProgressBar`/`IndeterminateBar` in the frozen `Components.swift` are
+  reused, tinted/stripped of their built-in word from the outside, never edited). Tracks the
+  last focused request in local `@State` so the 2s answer-outcome label survives the request's
+  removal from the feed (`HuddleStore.removeRequestFromFeed`). `UI/List/TeamScreen.swift`
+  (`AgentRow`): the same status/outcome/bar/icon/glow treatment, member-row scoped. `UI/List/
+  ListHeader.swift`: header dot now `RowText.anyBusy(store.feed)` instead of
+  `store.needsAttention`, per the brief and MIT `anyBusy`.
+- Current state: `bash Tools/test.sh` 78/78 (was 68, +10 new `RowText` tests), `bash
+  Tools/test-server.sh` 3/3 unaffected. `swiftc -parse` clean on every edited `UI/List/*.swift`
+  file (syntax only — no SwiftUI type-checker on Linux). Not yet proven: Mac build/CI, and the
+  frame-12 hover pill / always-visible-icon layout against `docs/reference/sheet.jpg` snapshots
+  (UI lanes are asked to look at the `snapshots` CI artifact — pending this lane's first CI run).
+- Next steps: push, dispatch CI on this branch, read the build/test result and the snapshot
+  artifact next to `sheet.jpg`, fix anything found (within this lane's footprint only), then
+  post `done` on the swarm board with branch/sha/test count.
+- Blockers: none. Footprint respected: only `Core/Presentation/RowText.swift`, `UI/List/*.swift`,
+  `Agent HuddleTests/RowTextTests.swift` touched.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.
