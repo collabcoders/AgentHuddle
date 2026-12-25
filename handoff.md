@@ -11,6 +11,36 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — step 2: PromptRules real merging + wire-prompt decoding
+- What changed: `Core/Answer/PromptRules.swift` — `merging(_:prompts:)` now really places prompts
+  (brief item 4): the agent carrying a session with a non-empty prompt list gets `requests`
+  REPLACED (oldest first, `createdAt` sort) and `state` set from the OLDEST request's kind
+  (`.question` -> `.asksQuestion`, else `.needsPermission` — same convention as
+  `Core/Store/AnswerOutcome.swift`'s `AnsweredRequestFilter` and `Core/Demo/DemoTeam.swift`, not
+  invented here); an agent with no entry, or an empty one, is untouched ("stays as it was") — safe
+  because the feed itself always starts a poll with `requests: []` (server lane: the plugin can't
+  see them), so there's never a stale list to clear, only ever a fresh one to lay on top (never
+  duplicates). New pure `request(from:sessionId:receivedAt:)` (brief item 3): one raw
+  `gateway/session_pending_controls.py::register`/`register_clarify` prompt dict -> `HuddleRequest`
+  — `command`->`summary`, `description`+`why`+`runs_on` (when present) -> `detail` as readable
+  lines, `question`/`multi_select` for clarify, `jobs` OR `edit` -> `hasJobs` (an edit prompt's own
+  `choices` is already `['once','deny']` server-side, but it still can't be judged from one command
+  line, so it's folded into the same frozen-`HuddleRequest` seam `AllowDenyRules.canAllow` already
+  reads — no new field), unknown/missing `kind` -> `.unknown`. `sessionId` on the built request is
+  always the id the app ASKED to watch, never a compressed reply's own (kept separately). New
+  `resumeOutcome(result:askedSessionId:receivedAt:)` for `PromptWatcher`'s own `session.resume`
+  reply: the live `session_id`+`subscription_id` it must key its later `session.detach` on, plus
+  the prompts already open at attach.
+- Current state: `bash Tools/test.sh` 203/203 (was 184). `Agent HuddleTests/PromptTests.swift`:
+  19 new tests (sessionIds, merging x6, request() x8, resumeOutcome x3). Note for whoever reads
+  real wire JSON: a JSON integer decodes via `JSONSerialization` as `NSNumber` (bridges to both
+  `Int`/`Double`), so `asDouble` reads either — a plain Swift `Int` literal does NOT bridge to
+  `Double` via a bare `as?`, which is what the `created_at` fixture caught.
+- Next steps: `PromptWatcher`'s real socket (one connection, attach/detach, reconnect backoff,
+  compression id-mapping), then the remaining `AnswerSocket` fixes (maximumMessageSize, timeout
+  closes-first, notSignedIn sentence), then `docs/design/answer-path.md`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — step 1: session.resume omit_messages, session.detach frame
 - What changed: `Core/Answer/AnswerFrames.swift`: `sessionResume` now sends `omit_messages: true`
   (brief item 5 — today's handshake downloaded the whole transcript on every attach,
