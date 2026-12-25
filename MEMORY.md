@@ -24,6 +24,7 @@
 - 2026-12-25 — Built-in demo team (`HUDDLE_DEMO=1` and a Settings toggle) so every screen is judgeable before the link lands and CI can open the app.
 - 2026-12-25 (round 2) — `HuddleRequest`'s answer contract (`choices`/`question`/`multiSelect`/`hasJobs`, `RequestAnswer.choice`/`.multiChoice`, the `approval.respond`/`clarify.respond` frames) matches the real gateway verbatim, grepped read-only from `/opt/hermes` (never import/call the running gateway): `tui_gateway/contracts/canonical.py` (`ClarifyRespondParams`, `PromptResponseResult`), `canonical_sessions.py` (`CanonicalApprovalParams`, `CanonicalPendingPrompt`), `gateway/session_pending_controls.py` (choices construction, the respond dispatcher), `approval/clarify_gateway.py` (multi-select JSON-array-string encoding). Citations with file:line live in `docs/design/feed-contract.md`/`answer-path.md`. The round-1 contract had invented `allow`/`note`/`answers` fields the gateway would have refused.
 - 2026-12-25 (round 2) — `AppSettings` (`UserDefaults`, injectable suite) makes `demoMode` default TRUE until a dashboard URL is saved, so a normal `Tools/run-app.sh` launch shows the demo team instead of an empty signed-out panel; `HUDDLE_DEMO` still wins when set. CI/snapshots always construct `AppSettings` on a throwaway suite (`AppSettings.throwawaySuite()`), never `.standard` — Johnny's real defaults are never touched by a build or a snapshot render.
+- 2026-12-25 (round 2, core's 17-defect fix) — `AppSettings.demoMode` is legacy/inert: `SessionController.signOut()` still writes it (harmless), but nothing reads it for the demo decision any more, because that write is an automatic side effect, not a deliberate choice, and was silently flipping a signed-out app with a saved dashboard URL back into showing the demo team. The real decision (`HuddleStore.resetFeedForCurrentConnection`) is `HUDDLE_DEMO` env first, then `dashboardURL.isEmpty || AppSettings.showDemoOverride`. `HuddleStore.demoMode` (get/set) is the new seam onto `showDemoOverride` — a deliberate, user-facing "Show demo team" switch that DOES override a saved URL in both directions (unlike the sign-out side effect). Any lane adding a demo toggle to Settings binds to `store.demoMode`, never constructs its own `AppSettings()`.
 
 ## Conventions
 - Branch / push policy: one branch, `main`; standing push to `main`. No `dev` branch.
@@ -38,16 +39,19 @@
 ## Environment & how-to
 - Run: `bash Tools/run-app.sh` (Mac, builds + opens `Agent Huddle.xcodeproj`'s app target).
   `.vscode/launch.json`/`tasks.json` run the same script. A normal launch (no `HUDDLE_DEMO`, no
-  dashboard URL saved yet) shows the demo team (`AppSettings.demoMode` defaults true, round 2
-  item A) — `HUDDLE_DEMO=1` still forces it; `HUDDLE_DEMO=permission|question|queue|long|empty`
-  picks a variant (`Core/Demo/DemoTeam.swift`). `HUDDLE_SNAPSHOT_DIR=<dir>` renders the judged
+  dashboard URL saved yet) shows the demo team (no URL means demo, round 2 item A) —
+  `HUDDLE_DEMO=1` still forces it; `HUDDLE_DEMO=permission|question|queue|long|empty`
+  picks a variant (`Core/Demo/DemoTeam.swift`). `bash Tools/run-app.sh <variant>` (core's
+  17-defect fix, item 16) launches with that `HUDDLE_DEMO` set for you, e.g.
+  `bash Tools/run-app.sh question`; add `--background` (either position) to launch hidden.
+  `HUDDLE_SNAPSHOT_DIR=<dir>` renders the judged
   screens offscreen to PNGs and exits; `HUDDLE_CI_HEADLESS=1` is the CI-only "stay alive, show
   nothing" mode (no status item, no popover, no `HuddleStore`/`AppSettings` even constructed) —
   never use it outside CI.
 - Test (scaffold built 2026-12-25, round 2 same day — verified green on this box):
   `bash Tools/test.sh` — Core package tests on Linux/Mac (`swift test --package-path
-  Tools/CorePackage`), ends with `SUMMARY: <n> passed, <m> failed`; 68/68 after round 2 (was
-  17 at round-1 landing). `bash Tools/test-server.sh` — Python tests for
+  Tools/CorePackage`), ends with `SUMMARY: <n> passed, <m> failed`; 84/84 after core's
+  17-defect fix (was 68 after round 2's scaffold, 17 at round-1 landing). `bash Tools/test-server.sh` — Python tests for
   `Server/huddle/dashboard` (auto-creates `Tools/.server-venv` with fastapi/httpx/pytest if the
   system python lacks them); 3/3. `bash Tools/test.sh`/`test-server.sh` + `python3
   Tools/gen_xcodeproj.py && git diff --exit-code -- '*.pbxproj'` are the Linux-side gates;

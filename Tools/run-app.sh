@@ -30,10 +30,33 @@ fi
 pkill -x "Agent Huddle" || true
 sleep 1
 
-if [ "${1:-}" = "--background" ]; then
-  open -g -j "$APP"
-  echo "Agent Huddle launched in the background."
+# Round-2 defect 16: pass a HUDDLE_DEMO variant as a plain argument, e.g.
+#   bash Tools/run-app.sh question
+#   bash Tools/run-app.sh permission --background
+# --background still works on its own (no variant) and in any position.
+background=0
+variant=""
+for arg in "$@"; do
+  if [ "$arg" = "--background" ]; then
+    background=1
+  else
+    variant="$arg"
+  fi
+done
+
+open_args=()
+if [ -n "$variant" ]; then
+  open_args+=(--env "HUDDLE_DEMO=$variant")
+fi
+if [ "$background" = "1" ]; then
+  open_args+=(-g -j "$APP")
 else
-  open "$APP"
+  open_args+=("$APP")
+fi
+
+open "${open_args[@]}"
+if [ -n "$variant" ]; then
+  echo "Agent Huddle is open (HUDDLE_DEMO=$variant)."
+else
   echo "Agent Huddle is open."
 fi

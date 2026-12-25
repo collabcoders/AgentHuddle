@@ -45,17 +45,26 @@ final class HuddleStore: ObservableObject {
     var signInAction: () async -> Void = {}
     var signOutAction: () -> Void = {}
     /// Settings calls this after it saved a new dashboard URL or switched demo data on or off; the
-    /// app delegate rebuilds the feed, answer and session services from `AppSettings`.
+    /// app delegate rebuilds the feed, answer and session services from `AppSettings`. Also
+    /// invoked by `dashboardURL`'s own setter below (round-2 defect 8) so saving a URL no longer
+    /// needs an app restart to start using it.
     var connectionChanged: () -> Void = {}
 
     private let settings: AppSettings
-    private let feedSource: FeedSource?
-    private let responder: RequestResponder?
+    private var feedSource: FeedSource?
+    private var responder: RequestResponder?
     private let jumpOpener: (URL) -> Void
     private let now: () -> Double
     private var panelOpen = false
     private var timer: Timer?
     private var pollTask: Task<Void, Never>?
+    /// Epoch seconds of the last fetch that actually succeeded; nil until the first one does
+    /// (B.5: staleness is measured from this, not from the timer).
+    private var lastSuccessAt: Double?
+    /// Request ids already answered this session (B.2/B.4): a slow gateway can still list one of
+    /// these on the very next poll — this set hides it and keeps it out of `onNewRequest` until
+    /// the feed itself stops reporting it.
+    private var answeredRequestIds: Set<String> = []
 
     init(
         settings: AppSettings = AppSettings(),
@@ -72,12 +81,21 @@ final class HuddleStore: ObservableObject {
         self.soundOn = settings.soundOn
         self.compact = settings.compact
         self.dismissedAt = settings.dismissed
+        feed = HuddleFeed(version: 1, generatedAt: now(), groups: [])
+        linkState = .connecting
+        resetFeedForCurrentConnection()
+    }
+
+    /// Item A/item 8's demo-vs-real decision, shared by `init` and `configure` so saving a URL
+    /// and a fresh launch agree on what to show. `HUDDLE_DEMO` always wins (even over a saved
+    /// URL); otherwise demo shows only with no dashboard URL saved yet, or the explicit
+    /// `showDemoOverride` switch (defect 8 / auth's need: a saved URL must never silently flip
+    /// to demo as a side effect of something else, like signing out — only a deliberate choice).
+    private func resetFeedForCurrentConnection() {
         if let variant = DemoTeam.envVariant {
             feed = DemoTeam.feed(now: now(), variant: variant == "1" ? nil : variant)
             linkState = .demo
-        } else if settings.demoMode {
-            // Item A: a normal launch (no HUDDLE_DEMO, no saved dashboard URL yet) shows the
-            // demo team rather than an empty signed-out panel.
+        } else if settings.dashboardURL.isEmpty || settings.showDemoOverride {
             feed = DemoTeam.feed(now: now(), variant: nil)
             linkState = .demo
         } else {
@@ -99,6 +117,7 @@ final class HuddleStore: ObservableObject {
         timer?.invalidate()
         timer = nil
         pollTask?.cancel()
+        pollTask = nil
     }
 
     func setPanelOpen(_ open: Bool) {
@@ -111,31 +130,87 @@ final class HuddleStore: ObservableObject {
         poll()
     }
 
+    /// Round-2 defect 8: services were built once at launch, so saving a dashboard URL or
+    /// signing in/out needed an app restart to take effect. The app delegate calls this (via
+    /// `connectionChanged`) with freshly-built services; swaps them into THIS store (never a new
+    /// one — `HuddleRoot`'s `@EnvironmentObject` would go stale) and resets per-connection state.
+    func configure(feedSource: FeedSource?, responder: RequestResponder?) {
+        stop()
+        self.feedSource = feedSource
+        self.responder = responder
+        lastSuccessAt = nil
+        answeredRequestIds = []
+        picks = [:]
+        otherAnswers = [:]
+        answerOutcomes = [:]
+        focusedRequestIds = [:]
+        resetFeedForCurrentConnection()
+        if feedSource != nil { start() }
+    }
+
     private func scheduleNextPoll() {
         timer?.invalidate()
         let interval = PollingRules.intervalSeconds(panelOpen: panelOpen)
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.poll() }
+            Task { @MainActor in
+                guard let self else { return }
+                self.checkStaleness()
+                self.poll()
+            }
+        }
+    }
+
+    /// B.5: once no fetch has succeeded for 30s, surface `.stale(since:)` (`FeedStaleness`, feed
+    /// lane's file) even while a slow fetch is still outstanding — never silently frozen. Only
+    /// moves `.live` -> `.stale`; never overrides `.signedOut`/`.failed`/`.demo`/`.connecting`.
+    private func checkStaleness() {
+        switch linkState {
+        case .live, .stale:
+            let state = FeedStaleness.linkState(lastSuccessAt: lastSuccessAt, now: now())
+            if case .stale = state { linkState = state }
+        case .demo, .signedOut, .connecting, .failed:
+            break
         }
     }
 
     private func poll() {
         guard let feedSource else { return }
-        pollTask?.cancel()
+        // B.5: skip this tick rather than cancel the previous fetch — cancelling on every tick
+        // meant any fetch slower than the poll interval never got the chance to finish.
+        guard pollTask == nil else { return }
         pollTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let newFeed = try await feedSource.fetch()
                 if Task.isCancelled { return }
-                await MainActor.run { self.applyNewFeed(newFeed) }
+                await MainActor.run {
+                    self.pollTask = nil
+                    self.lastSuccessAt = self.now()
+                    self.applyNewFeed(newFeed)
+                }
             } catch {
                 if Task.isCancelled { return }
-                await MainActor.run { self.linkState = .failed(message: String(describing: error)) }
+                await MainActor.run {
+                    self.pollTask = nil
+                    // Defect 6: a "not signed in" error (feed lane's own case, or
+                    // `SessionControllerError.notSignedIn` via the app delegate's conformance)
+                    // means `.signedOut`, never `.failed`; every other error shows
+                    // `error.localizedDescription`, never `String(describing:)` (a raw enum name).
+                    if error is SignedOutError {
+                        self.linkState = .signedOut
+                    } else {
+                        self.linkState = .failed(message: error.localizedDescription)
+                    }
+                }
             }
         }
     }
 
-    private func applyNewFeed(_ newFeed: HuddleFeed) {
+    private func applyNewFeed(_ rawFeed: HuddleFeed) {
+        // Defect 4: forget ids the feed no longer lists, then hide any it still (stale-ly) does
+        // before diffing — otherwise a request Johnny just answered can reappear as "new".
+        answeredRequestIds = AnsweredRequestFilter.pruning(answeredRequestIds, stillListedIn: rawFeed)
+        let newFeed = AnsweredRequestFilter.removingAnswered(rawFeed, answeredIds: answeredRequestIds)
         let diff = FeedDiff.diff(old: feed, new: newFeed)
         feed = newFeed
         linkState = .live
@@ -166,10 +241,29 @@ final class HuddleStore: ObservableObject {
         linkState == .demo ? nil : LinkLineText.rowAge(updatedAt: feed.generatedAt, now: now())
     }
 
-    /// Bound by `UI/Settings/SettingsScreen.swift`; persisted via `AppSettings`.
+    /// Bound by `UI/Settings/SettingsScreen.swift`; persisted via `AppSettings`. Setting it also
+    /// triggers `connectionChanged` (defect 8): Settings only ever calls this property's setter
+    /// to save the URL, so the rebuild must happen right here, not wait on a call-site this
+    /// store doesn't own.
     var dashboardURL: String {
         get { settings.dashboardURL }
-        set { settings.dashboardURL = newValue }
+        set {
+            settings.dashboardURL = newValue
+            connectionChanged()
+        }
+    }
+
+    /// The explicit "Show demo team" switch (auth lane's need, swarm board 14:57:27): works both
+    /// directions even with a dashboard URL saved — unlike the demo-by-default behaviour, this
+    /// is a deliberate user choice, so it's allowed to override a saved URL where the legacy
+    /// sign-out side effect (defect 8) is not. Triggers `connectionChanged` the same way
+    /// `dashboardURL`'s setter does.
+    var demoMode: Bool {
+        get { settings.showDemoOverride }
+        set {
+            settings.showDemoOverride = newValue
+            connectionChanged()
+        }
     }
 
     /// Visible members of `agent`'s own group (B.4: the team screen hides crossed-off members).
@@ -200,12 +294,17 @@ final class HuddleStore: ObservableObject {
 
     // MARK: - Cross off (B.4)
 
+    /// Defect 13: dismissals are timestamped on the FEED's own clock (`generatedAt` — the VPS's,
+    /// or in demo mode the demo feed's own build time), never the Mac's wall clock. `GroupingRules
+    /// .isDismissed` compares this against `agent.updatedAt`, which also comes from the feed —
+    /// comparing against a Mac timestamp there would drift and un-cross-off (or wrongly keep
+    /// hidden) rows depending on Mac/VPS clock skew.
     func dismiss(_ group: HuddleGroup) {
-        dismissedAt[group.id] = now()
+        dismissedAt[group.id] = feed.generatedAt
     }
 
     func dismiss(_ agent: HuddleAgent) {
-        dismissedAt[agent.id] = now()
+        dismissedAt[agent.id] = feed.generatedAt
         if case .agent(let agentId) = route, agentId == agent.id { back() }
     }
 
@@ -218,15 +317,37 @@ final class HuddleStore: ObservableObject {
         return Color.robotPalette[index]
     }
 
+    /// Defect 15 (D5): PM ids are assigned first, in list order, THEN members — so the four
+    /// video rows land on blue/pink/orange/purple as in the reference video. The old code
+    /// flattened every group's agents together (PM, its own member, next PM, its member, …), so
+    /// a member could claim a palette slot before a later PM got to it.
     private func assignColors() {
-        let visibleIds = GroupingRules.recentGroups(GroupingRules.orderedGroups(feed, dismissedAt: dismissedAt), now: now())
-            .flatMap(\.agents).map(\.id)
+        let groups = GroupingRules.recentGroups(GroupingRules.orderedGroups(feed, dismissedAt: dismissedAt), now: now())
+        let pmIds = groups.compactMap(\.agents.first?.id)
+        let memberIds = groups.flatMap { $0.agents.dropFirst().map(\.id) }
         colorIndex = ColorAssignment.assign(
-            visibleIds: visibleIds, existing: colorIndex, hash: { Color.robotIndex(for: $0) }, paletteSize: Color.robotPalette.count
+            visibleIds: pmIds + memberIds, existing: colorIndex, hash: { Color.robotIndex(for: $0) }, paletteSize: Color.robotPalette.count
         )
     }
 
     // MARK: - Requests: queue (B.6), free text (B.7), answers (B.3)
+
+    /// Defect 1: scoped to what's actually on screen — `.team(groupId)` searches ONLY that
+    /// team's own agents, never the first request of any group; `.list` searches every visible
+    /// group (its first requesting row is the one shown expanded inline).
+    private func activeAgentForKeys() -> HuddleAgent? {
+        switch route {
+        case .agent(let agentId):
+            return agent(agentId)
+        case .team(let groupId):
+            guard let group = group(groupId) else { return nil }
+            return ActiveRequestRules.firstRequesting(in: visibleAgents(in: group))
+        case .list:
+            return ActiveRequestRules.firstRequesting(in: visibleGroups.flatMap(\.agents))
+        case .settings:
+            return nil
+        }
+    }
 
     func focusedRequest(for agent: HuddleAgent) -> HuddleRequest? {
         QueueRules.focusedRequest(for: agent, focusedId: focusedRequestIds[agent.id])
@@ -255,17 +376,29 @@ final class HuddleStore: ObservableObject {
 
     func answerOutcome(for request: HuddleRequest) -> AnswerOutcome? { answerOutcomes[request.id] }
 
-    func allow(_ request: HuddleRequest) { respond(request, answer: .choice("once")) }
-    func deny(_ request: HuddleRequest) { respond(request, answer: .choice("deny")) }
+    /// Defect 2: does nothing unless `AllowDenyRules.canAllow` says this request can actually be
+    /// allowed this way (binding board contract), and never while an outcome for it is already
+    /// `.sending` — the card's own button could otherwise fire this twice.
+    func allow(_ request: HuddleRequest) {
+        guard answerOutcomes[request.id] != .sending, AllowDenyRules.canAllow(request) else { return }
+        respond(request, answer: .choice("once"))
+    }
+
+    /// Defect 2: same guard, via `AllowDenyRules.canDeny`.
+    func deny(_ request: HuddleRequest) {
+        guard answerOutcomes[request.id] != .sending, AllowDenyRules.canDeny(request) else { return }
+        respond(request, answer: .choice("deny"))
+    }
 
     func sendAnswers(_ request: HuddleRequest) {
-        guard canSend(request) else { return }
+        guard answerOutcomes[request.id] != .sending, canSend(request) else { return }
         respond(request, answer: RequestRules.buildAnswer(request: request, picks: picks[request.id] ?? [], otherAnswer: otherAnswers[request.id] ?? ""))
     }
 
     /// No longer swallows errors with `try?` (B.3): `.sending` while in flight, `.sent(label)`
     /// on success (the row keeps the label for 2s, video frame 9), `.failed(message)` on error
-    /// (the card and its picks stay so Johnny can retry). In demo mode (no `responder`) the
+    /// (the card and its picks stay so Johnny can retry, shown via `error.localizedDescription` —
+    /// defect 6, never a raw `String(describing:)` enum name). In demo mode (no `responder`) the
     /// answer succeeds locally.
     private func respond(_ request: HuddleRequest, answer: RequestAnswer) {
         answerOutcomes[request.id] = .sending
@@ -284,13 +417,15 @@ final class HuddleStore: ObservableObject {
                     }
                 }
             } catch {
-                await MainActor.run { self.answerOutcomes[request.id] = .failed(message: String(describing: error)) }
+                await MainActor.run { self.answerOutcomes[request.id] = .failed(message: error.localizedDescription) }
             }
         }
     }
 
     private func applyAnsweredOutcome(_ request: HuddleRequest, answer: RequestAnswer) {
         answerOutcomes[request.id] = .sent(label: AnswerResultText.sentLabel(kind: request.kind, answer: answer))
+        // Defect 4: remember this id so a stale re-listing on the next poll never counts as new.
+        answeredRequestIds.insert(request.id)
         removeRequestFromFeed(request)
         picks[request.id] = nil
         otherAnswers[request.id] = nil
@@ -311,7 +446,7 @@ final class HuddleStore: ObservableObject {
                     id: agent.id, groupId: agent.groupId, role: agent.role, title: agent.title,
                     statusLine: agent.statusLine, state: newState, progress: agent.progress,
                     steps: agent.steps, terminal: agent.terminal, slackUrl: agent.slackUrl,
-                    requests: remaining, updatedAt: now()
+                    requests: remaining, updatedAt: now(), workingSince: agent.workingSince
                 )
             })
         })
@@ -320,10 +455,12 @@ final class HuddleStore: ObservableObject {
     // MARK: - Keyboard (B.6, B.8)
 
     /// The card opens inline in the list row (video frame 8), so keys act on the first visible
-    /// request when the route is `.list`/`.team`, not only `.agent`. Escape is not a request key
-    /// (left to the shell lane's panel-close handling).
+    /// request when the route is `.list`/`.team`, not only `.agent` (scoped per defect 1). Escape
+    /// is not a request key (left to the shell lane's panel-close handling). Defect 2: every key
+    /// is ignored while that request's outcome is `.sending`, so nothing is sent twice.
     func handleKey(_ key: String) -> Bool {
         guard let agent = activeAgentForKeys(), let request = focusedRequest(for: agent) else { return false }
+        guard answerOutcomes[request.id] != .sending else { return false }
         switch key {
         case "left":
             moveInQueue(agent, by: -1)
@@ -342,17 +479,6 @@ final class HuddleStore: ObservableObject {
             guard let index = RequestRules.choiceIndex(forKey: key, choiceCount: request.choices.count) else { return false }
             toggleChoice(request, request.choices[index])
             return true
-        }
-    }
-
-    private func activeAgentForKeys() -> HuddleAgent? {
-        switch route {
-        case .agent(let agentId):
-            return agent(agentId)
-        case .list, .team:
-            return visibleGroups.flatMap(\.agents).first { !$0.requests.isEmpty }
-        case .settings:
-            return nil
         }
     }
 

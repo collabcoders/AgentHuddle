@@ -387,6 +387,54 @@
 - Blockers: none. Nothing posted on the board (14:47:52-14:56:10) touches this lane's footprint;
   `detail` and `shell` are already CI-green and didn't change anything I own.
 
+## 2026-12-25 15:10 — lane core — all 17 PM-found defects fixed
+- What changed (`App/HuddleStore.swift`, `App/AgentHuddleApp.swift`, `App/AppSettings.swift`,
+  `UI/HuddleRoot.swift`, `Core/Demo/DemoTeam.swift`, `Core/Store/*`): (1) `handleKey` scopes to
+  what's on screen — `.team(groupId)` searches only that team's own agents
+  (`ActiveRequestRules.firstRequesting`), never the first request of any group. (2) `allow`/`deny`
+  do nothing unless `AllowDenyRules.canAllow`/`canDeny` says so (binding board contract), and
+  every key/button is ignored while that request's outcome is `.sending`. (3) the key monitor
+  ignores keys when the first responder is an `NSTextView` or ⌘/⌃/⌥ is held (MIT
+  `handleKeyDown`); Escape keeps a non-empty text field, else closes the panel. (4) answered
+  request ids are remembered (`AnsweredRequestFilter`) and filtered out of every poll until the
+  feed itself stops listing them, so an answered card can't reappear and re-fire `onNewRequest`.
+  (5) polling skips a tick while one is in flight instead of cancelling it, and surfaces
+  `.stale(since:)` (`FeedStaleness`) after 30s with no success even while a fetch is still
+  outstanding. (6) errors show `error.localizedDescription`; a `SignedOutError` protocol
+  (`Core/Store/PollingRules.swift`) maps either lane's "not signed in" case to
+  `LinkState.signedOut` — `SessionControllerError` conforms via an extension in
+  `AgentHuddleApp.swift`. (7) the link line's one button calls `refreshNow()` for Retry,
+  `signInAction` for Sign in (opens Settings instead with no URL saved). (8)
+  `HuddleStore.configure(feedSource:responder:)` + `connectionChanged` rebuild services and swap
+  them into the SAME store (no restart); `dashboardURL`'s setter and a new `demoMode` get/set
+  (passthrough to `AppSettings.showDemoOverride`, auth lane's need) both trigger it.
+  `AppSettings.demoMode` is now legacy/inert so `SessionController.signOut()`'s write can never
+  silently flip a saved-URL app back into the demo team. (9) `AppDelegate` conforms
+  `NSPopoverDelegate`; `popoverDidClose` calls `setPanelOpen(false)` (an outside-click close
+  previously never did). (10) the attention/finished sounds only play when `store.soundOn`; the
+  finished notification only posts when the menu bar is hidden. (11) ⌃⌥A (`hotKeyPressed`,
+  distinct from a manual click's `togglePopover`) focuses an open-but-unfocused panel instead of
+  closing it; only closes when open AND focused. (12) `FeedDiff` no longer traps on a duplicate
+  agent id (`Dictionary(_:uniquingKeysWith:)`). (13) `dismiss(_:)` timestamps cross-offs with
+  `feed.generatedAt` (the feed's own clock), not the Mac's wall clock. (14) `DemoTeam`: the video
+  render request now attaches to `Polish · Watch Videos` (was `Idea Scout`); every PM has its own
+  steps/terminal matching its own row instead of one shared "render the hook" template; members
+  have real names (`Dev · Render`/`Captions`/`Scoring`/`Drafting`, not `Dev 1`); `workingSince` is
+  set for every `.working` agent. (15) `assignColors` lists every PM id (list order) before any
+  member id, so the four video rows land on blue/pink/orange/purple as in the reference video.
+  (16) `Tools/run-app.sh <variant>` launches with `HUDDLE_DEMO=<variant>` via `open --env`;
+  `RUN_LOCAL.md` documents each one. (17) a short bottom fade (`OverflowRules.showsFade`) hints
+  there's more to scroll once content is taller than the panel.
+- Current state: `bash Tools/test.sh` 84/84 (was 68; +16 new tests across `StoreRulesTests`/
+  `DemoTeamTests`, one per fixable pure-function defect), `bash Tools/test-server.sh` 3/3
+  unaffected. `swiftc -parse` clean on every touched App/UI file (syntax only — no Mac compiler
+  here). Board: posted `contract`s for the new `HuddleStore.demoMode` seam and
+  `connectionChanged` wiring (auth lane's two open asks), and a `gotcha` confirming the answer
+  lane's `error.localizedDescription` fix landed in this same commit.
+- Next steps: push, dispatch Mac CI on this branch, confirm green + `Executed 84 tests`, report
+  SHA/run id.
+- Blockers: none.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.

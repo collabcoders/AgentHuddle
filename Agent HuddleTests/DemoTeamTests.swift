@@ -119,4 +119,80 @@ final class DemoTeamTests: XCTestCase {
         let b = DemoTeam.feed(now: now, variant: nil)
         XCTAssertEqual(a, b)
     }
+
+    // MARK: Defect 14 — a request's command must fit the agent asking it
+
+    func testPermissionVariantVideoRenderBelongsToPolishWatchVideos() {
+        let feed = DemoTeam.feed(now: now, variant: "permission")
+        let requests = feed.groups.flatMap { $0.agents.flatMap(\.requests) }
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(requests[0].agentId, "demo-video-0-dev-1", "the render command must sit on Polish · Watch Videos's own developer")
+        XCTAssertEqual(feed.groups[0].title, "Polish · Watch Videos")
+    }
+
+    func testQueueAndLongVariantsAttachToTheAgentTheyFit() {
+        let queueFeed = DemoTeam.feed(now: now, variant: "queue")
+        let queueRequests = queueFeed.groups.flatMap { $0.agents.flatMap(\.requests) }
+        XCTAssertTrue(queueRequests.allSatisfy { $0.agentId == "demo-video-2-dev-1" }, "queue commands belong to Idea Scout's developer")
+
+        let longFeed = DemoTeam.feed(now: now, variant: "long")
+        let longRequests = longFeed.groups.flatMap { $0.agents.flatMap(\.requests) }
+        XCTAssertEqual(longRequests.first?.agentId, "demo-video-3-dev-1", "the long command belongs to Cheat sheet · Tokens's developer")
+    }
+
+    /// Defect 14: a group's PM checklist/terminal must agree with its OWN row's header
+    /// progress/status line — the old code gave every PM an identical "render the hook"
+    /// checklist regardless of what its own row said it was doing.
+    func testEveryPmsStepsAndTerminalMatchItsOwnRowTheme() {
+        let feed = DemoTeam.feed(now: now, variant: nil)
+        // Group 0 (Polish · Watch Videos, "Rendering animations") is the only row whose PM
+        // checklist/terminal literally mentions rendering.
+        let renderPms = feed.groups.prefix(4).filter { group in
+            group.agents[0].terminal?.command.contains("hyperframes render") == true
+        }
+        XCTAssertEqual(renderPms.count, 1)
+        XCTAssertEqual(renderPms.first?.title, "Polish · Watch Videos")
+        // Every PM's checklist must differ from every other's (no shared generic template).
+        let pmStepSets = feed.groups.prefix(4).map { Set($0.agents[0].steps.map(\.label)) }
+        for i in 0..<pmStepSets.count {
+            for j in (i + 1)..<pmStepSets.count {
+                XCTAssertNotEqual(pmStepSets[i], pmStepSets[j], "PM steps for row \(i) and \(j) must not be identical")
+            }
+        }
+    }
+
+    // MARK: Defect 14 — real-looking member names, not "Dev 1"
+
+    func testMembersHaveRealLookingDistinctNames() {
+        let feed = DemoTeam.feed(now: now, variant: nil)
+        let memberTitles = DemoTeam.videoRows.indices.map { feed.groups[$0].agents[1].title }
+        XCTAssertEqual(Set(memberTitles).count, memberTitles.count, "every member needs its own distinct name")
+        for title in memberTitles {
+            XCTAssertNotEqual(title, "Dev 1")
+            XCTAssertTrue(title.contains("·"), "name should read like 'Dev · Captions', not a bare role")
+        }
+    }
+
+    // MARK: Defect 14 — workingSince set for working agents only
+
+    func testWorkingSinceIsSetOnlyForWorkingAgents() {
+        let feed = DemoTeam.feed(now: now, variant: nil)
+        for group in feed.groups {
+            for agent in group.agents {
+                if agent.state == .working {
+                    XCTAssertNotNil(agent.workingSince, "\(agent.id) is working and needs workingSince")
+                    XCTAssertLessThan(agent.workingSince!, now, "workingSince must be in the past")
+                } else {
+                    XCTAssertNil(agent.workingSince, "\(agent.id) is \(agent.state) and must not have workingSince")
+                }
+            }
+        }
+    }
+
+    func testWorkingSinceClearsOnceARequestArrives() {
+        let feed = DemoTeam.feed(now: now, variant: "permission")
+        let dev = feed.groups[0].agents[1]
+        XCTAssertEqual(dev.state, .needsPermission)
+        XCTAssertNil(dev.workingSince)
+    }
 }

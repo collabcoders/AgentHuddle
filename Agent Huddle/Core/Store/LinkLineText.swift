@@ -39,3 +39,12 @@ public enum LinkLineText {
         return "\(s / 3600)h"
     }
 }
+
+/// Whether the panel body should hint there's more to scroll (round-2 defect 17): the old
+/// panel just cut the last row off mid-text with no hint once content was taller than the
+/// visible area.
+public enum OverflowRules {
+    public static func showsFade(contentHeight: Double, maxHeight: Double) -> Bool {
+        contentHeight > maxHeight
+    }
+}
