@@ -274,6 +274,10 @@ final class SessionController {
         SignInSignal.isRunning = false
         listener?.stop()
         listener = nil
+        // Round-3 item 1: a refresh already in flight must not be allowed to finish and act (see
+        // `refresh(_:)`'s own staleness check below) — cancel it outright so it stops promptly.
+        refreshTask?.cancel()
+        refreshTask = nil
         if let session = tokenStore.load(), let baseURL = try? PKCE.validatedBaseURL(settings.dashboardURL) {
             let transport = self.transport
             Task { @MainActor in try? await transport.logout(baseURL: baseURL, session: session) }
@@ -321,9 +325,28 @@ final class SessionController {
         let task = Task { @MainActor [weak self] () async throws -> String in
             guard let self else { throw SessionControllerError.notSignedIn }
             defer { self.refreshTask = nil }
+            let baseURL = try PKCE.validatedBaseURL(self.settings.dashboardURL)
             do {
-                let baseURL = try PKCE.validatedBaseURL(self.settings.dashboardURL)
                 let refreshed = try await self.transport.refresh(baseURL: baseURL, session: session)
+                // Round-3 item 1: `session` (the one that STARTED this refresh) may no longer be
+                // the stored one by the time the network call returns — `signOut()` may have
+                // cleared it, or a newer sign-in/refresh may have replaced it. Acting on a stale
+                // refresh here would sign Johnny back in right after he explicitly signed out
+                // (saving these new tokens over nothing), or clobber a newer session with an
+                // older one.
+                guard self.tokenStore.load() == session else {
+                    if let newer = self.tokenStore.load() {
+                        // Someone else already moved on: don't touch anything they set, just
+                        // hand back whatever is current now.
+                        return newer.accessToken
+                    }
+                    // Signed out meanwhile: these new tokens are now orphaned (never saved,
+                    // never reported) — revoke them best-effort rather than leaving them live on
+                    // the server with nothing local to show for them.
+                    let transport = self.transport
+                    Task { @MainActor in try? await transport.logout(baseURL: baseURL, session: refreshed) }
+                    throw SessionControllerError.notSignedIn
+                }
                 self.tokenStore.save(refreshed)
                 self.lastIssuedAccessToken = refreshed.accessToken
                 // Round-2 item 6: a save that silently failed still leaves THIS token usable for
@@ -334,6 +357,12 @@ final class SessionController {
                 self.onStateChange(.live)
                 return refreshed.accessToken
             } catch SessionTransportError.sessionExpired {
+                // Round-3 item 1 (mirror case): this refresh's OWN session may no longer be
+                // current either — don't clear a session a newer sign-in/refresh just saved, and
+                // don't report anything over whatever that newer one already decided.
+                guard self.tokenStore.load() == session else {
+                    throw SessionControllerError.notSignedIn
+                }
                 self.tokenStore.clear()
                 SignedInSignal.isActive = false
                 self.onStateChange(.signedOut)

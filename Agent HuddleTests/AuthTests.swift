@@ -245,13 +245,34 @@ private final class FakeSecureItemStore: SecureItemStore {
 
 /// Records every `(baseURL, session)` call it's given; a fake `SessionTransport` that copies the
 /// real handlers' shapes without any networking (`exchangeCode`/`refresh` return a `StoredSession`;
-/// `logout` is fire-and-forget on the real server too, so it returns `Void`).
+/// `logout` is fire-and-forget on the real server too, so it returns `Void`). `holdRefreshUntilReleased`
+/// (round-3 item 1) makes `refresh` suspend until `releaseRefresh()` is called, so a test can run
+/// `signOut()` (or a newer sign-in/refresh) WHILE an old session's refresh is still in flight.
 private final class FakeSessionTransport: SessionTransport {
     var exchangeResult: Result<StoredSession, Error> = .failure(SessionTransportError.networkError)
     var refreshResult: Result<StoredSession, Error> = .failure(SessionTransportError.networkError)
     private(set) var exchangeCalls: [(baseURL: URL, code: String, verifier: String)] = []
     private(set) var refreshCalls: [(baseURL: URL, refreshToken: String, provider: String)] = []
     private(set) var logoutCalls: [(baseURL: URL, session: StoredSession)] = []
+    var holdRefreshUntilReleased = false
+    private let lock = NSLock()
+    private var refreshReleased = false
+    private var refreshContinuation: CheckedContinuation<Void, Never>?
+
+    /// Resumes a held `refresh(...)` call. Deliberately NOT cancellation-aware (no `Task.sleep`
+    /// in the hold loop) — round-3 item 1's scenario is a refresh whose NETWORK CALL already
+    /// completed/is completing regardless of `SessionController.signOut()` cancelling the Swift
+    /// `Task` that's awaiting it (cancellation is cooperative/best-effort; it can't un-send an
+    /// HTTP request already past a certain point), so a test simulating that must not let
+    /// cancellation stop the hold either.
+    func releaseRefresh() {
+        lock.lock()
+        refreshReleased = true
+        let continuation = refreshContinuation
+        refreshContinuation = nil
+        lock.unlock()
+        continuation?.resume()
+    }
 
     func exchangeCode(baseURL: URL, code: String, verifier: String) async throws -> StoredSession {
         exchangeCalls.append((baseURL, code, verifier))
@@ -260,6 +281,18 @@ private final class FakeSessionTransport: SessionTransport {
 
     func refresh(baseURL: URL, session: StoredSession) async throws -> StoredSession {
         refreshCalls.append((baseURL, session.refreshToken, session.provider))
+        if holdRefreshUntilReleased {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                lock.lock()
+                if refreshReleased {
+                    lock.unlock()
+                    continuation.resume()
+                } else {
+                    refreshContinuation = continuation
+                    lock.unlock()
+                }
+            }
+        }
         return try refreshResult.get()
     }
 

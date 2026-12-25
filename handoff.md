@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-25 20:08 — PM (Johnny5), saving lane auth after the daily budget stop
+- What changed: work in progress committed as found, UNVERIFIED: r3-auth item 1 only (refresh that ends after a sign-out): SessionController guard plus a held-refresh fake; its two tests are NOT written yet, items 2-7 not started.
+- Current state: not mergeable.
+- Next steps: the lane finishes its round-3 brief and runs the gates.
+- Blockers: none, the daily budget is raised.
+
 ## 2026-12-25 19:35 — auth lane (round 2): CI green, brief done
 - Mac CI green on `6ff9576` (run 51826259912): build + 232 tests (0 failures) + server plugin
   tests + app-launch + snapshots, all steps succeeded. 205 base + 27 auth additions (24 in
