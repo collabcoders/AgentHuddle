@@ -11,6 +11,16 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 DONE: CI green, branch pushed
+- What changed: nothing further — CI round 2 (run 51844766739, SHA `0a4ddf9`) came back green:
+  `xcodebuild build + test (macOS)` succeeded, `Executed 266 tests, with 0 failures`. 257 (prior
+  prompts total) + 9 round-4 additions (2 for item 1, 2 for item 2, 1 for item 3, 2 for item 4, 1
+  for item 5, 1 for item 6).
+- Current state: branch `harness/20261225-152257-7eb7/prompts` pushed through SHA `0a4ddf9`.
+  `bash Tools/test.sh` 206/206 on Linux throughout this round; Mac CI green on the final SHA.
+- Next steps: none for this lane; the PM merges.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 4 step 6: fix Mac CI type-inference failure
 - What changed: `App/Answer/PromptWatcher.swift` — first Mac CI round (run 51844661025) failed
   type-checking: `generic parameter 'T' could not be inferred` at `ping()`'s call into
