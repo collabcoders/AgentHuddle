@@ -502,6 +502,10 @@ final class HuddleStoreTests: XCTestCase {
         XCTAssertFalse(store.handleKey("return"), "a second Return while sending is ignored")
         XCTAssertFalse(store.handleKey("d"), "and so is every other key")
         XCTAssertFalse(store.handleKey("1"), "including a choice digit")
+        // `respond()` sets `.sending` synchronously (what the guards above rely on), but it only
+        // actually calls `responder.respond(to:with:)` once the `Task` it starts gets scheduled —
+        // give it a moment before checking the call count landed.
+        try? await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(responder.calls.count, 1, "only the first key actually sent an answer")
     }
 }

@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 17:47 — wire lane — step 4: fixed a flaky test found by the first real Mac CI compile
+- What changed: dispatched Mac CI (run 51823939321) on `2d160c4` — the first real compile of all
+  of wire's App/UI changes plus `HuddleStoreTests`. Build green (`TEST BUILD SUCCEEDED`); Test
+  failed exactly one assertion: `testHandleKeyIgnoredForEveryKeyWhileAnAnswerIsSending` saw
+  `responder.calls.count == 0`, not `1`. Not a real bug — `respond()` sets `.sending`
+  synchronously (what the key-guards correctly rely on, and did pass), but it only actually calls
+  `responder.respond(to:with:)` once the `Task` it starts gets scheduled by the cooperative
+  thread pool; the test asserted the call count immediately after the four `handleKey` calls with
+  no `await` in between, racing that scheduling. Added a 30ms `Task.sleep` before that one
+  assertion so the already-started `Task` gets a turn first.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 189/189 (Linux, unaffected — this
+  bug only showed up on the real Mac XCTest run, never on Linux, since `HuddleStoreTests` doesn't
+  compile there). Re-dispatching Mac CI on this fix next.
+- Next steps: push, dispatch CI again, confirm green with the matching test count arithmetic
+  (base 205 + wire's additions), post `done` on the board.
+- Blockers: none.
+
 ## 2026-12-25 17:44 — wire lane — step 3: item 10 polish (realSettings helper), verified on Linux
 - What changed: polish pass on the `HuddleStoreTests` section PM committed as `e2461e9` (wip,
   unverified) — added a `realSettings()` helper (throwaway `UserDefaults` suite +
