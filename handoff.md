@@ -11,6 +11,64 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 2: PromptWatcher full rewrite (items 1,3-10,12,13)
+- What changed: `App/Answer/PromptWatcher.swift` rewritten end to end for the PM's round-3 review
+  (`r3-prompts.md`):
+  - Item 1 (a prompt can be missed for good): `session.resume`'s reply is now applied
+    SYNCHRONOUSLY inside the one read loop that received it (`handleResumeReply`, matched via a
+    plain `pendingResumeRpcIds: [Int: String]` dict, no continuation hop through a separate
+    `Task`). An event for an unknown live id is buffered (`bufferedEventsByLiveId`, bounded to
+    while `pendingResumeRpcIds` is non-empty) and replayed, in order, right after that session's
+    snapshot applies — a settle replayed after the snapshot still wins.
+  - Item 2 (reply before anyone waits): `pendingResumeRpcIds[rpcId] = askedId` is set BEFORE
+    `connection.send(...)` is awaited, not after — a side effect of dropping the
+    continuation-based design for resumes entirely.
+  - Item 3 (a failed attach is never retried): `unattachedRetryDelaySeconds`/`unattachedNotBefore`
+    per asked id, 30s doubling to 5 min, reset on success; `watch(sessionIds:)` retries every
+    STILL-watched, not-yet-attached, not-already-in-flight id on every call (driven by `wire`'s own
+    per-poll calls, no separate timer) — never two attaches in flight for one id
+    (`attemptResumeIfEligible`'s own guard).
+  - Item 4 (refusals are silent): `onProblem` now also covers "Can't read requests for N agent(s).
+    Answer those in Slack." whenever at least one watched session has no working attach and the
+    socket itself is up; `recomputeProblem()` only calls `onProblem` when the message changes.
+  - Item 5 (two sockets): `isConnecting` flag — `watch` only calls `connect()` when
+    `connection == nil && !isConnecting && reconnectTask == nil`; never shortens a reconnect pause.
+  - Item 6 (backoff never grows): `reconnectDelaySeconds`/`lastConnectFailure` reset moved from
+    right after `transport.connect()` returns to the read loop's FIRST actually-received frame.
+  - Item 7 (every short drop looks like new requests): `handleDisconnect` no longer clears
+    `promptsByAskedSessionId` — kept until a fresh per-session snapshot REPLACES it on re-attach;
+    a RE-attach that's refused (`markAttachFailed`) drops that one session's prompts.
+  - Item 8 (a dead socket is not noticed): `PromptConnection.ping()` — a native WS protocol ping
+    (`URLSessionWebSocketTask.sendPing`), never the JSON-RPC `gateway.ping`
+    (`tui_gateway/ws.py:30-48` marks a client active for scale-to-zero, wrong signal). Every 25s;
+    no pong within 10s (`pingWithTimeout`, closes first, same reasoning as `AnswerSocket
+    .awaitReply`) counts as a drop.
+  - Item 9: `handleDisconnect` now closes the dying connection every time. `receive()` throws a
+    dedicated `PromptFrameDecodeFailed` for one undecodable frame; the read loop skips just that
+    one and keeps reading — only any OTHER thrown error ends the connection.
+  - Item 10 (`session.replay_gap`): re-attaches that one session immediately, bypassing the normal
+    backoff (a renewal, not a failure).
+  - Item 12 (expired prompts): gateway research (previous step) confirmed nothing proactively
+    settles a timed-out prompt for an already-attached viewer. `deadlines: [String: Double]`
+    (prompt id -> `deadline_at`, read via `PromptRules.deadline`/`ResumeOutcome.deadlines`) swept
+    by `expireOverdue(now:)` every 5s in production; left internal (not `private`) so
+    `PromptWatcherTests` can drive it with a controlled `now`, never a real sleep race.
+  - Item 13 (`+` in the token query): `webSocketURL` now builds `percentEncodedQuery` itself with
+    `+` removed from the allowed set, instead of `URLComponents.queryItems` (which leaves a
+    literal `+` alone — valid in a bare query per RFC 3986, but the server's form-urlencoded
+    query parsing reads it as a space, corrupting a base64 token that contains one).
+  - Also added a `clock: @Sendable () -> Double` init param (defaults to `Date()...`) so tests can
+    control "now" for the expiry sweep instead of racing a real one.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 205/205 (unaffected — this file is
+  Mac-only, outside the Linux-compiled `HuddleCore` package). `PromptWatcherTests` NOT updated yet
+  for the new behaviour (next step) — the existing Mac-only suite reflects the OLD design and will
+  need rewriting before the next Mac CI dispatch.
+- Next steps: rewrite `PromptWatcherTests` with deterministic, frame-order-controlled tests for
+  every item above (no test that passes by scheduling luck); then `AnswerFrames`/`AnswerSocket`
+  for items 11 and 13's other socket; then `docs/design/answer-path.md` corrections; then the full
+  gate sequence + Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 1: PromptRules.deadline (brief item 12 groundwork)
 - What changed: `Core/Answer/PromptRules.swift` — new `deadline(from:)` reads `deadline_at` from a
   raw prompt dict; `ResumeOutcome` gained a `deadlines: [String: Double]` field (`prompt_id` ->
