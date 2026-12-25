@@ -289,7 +289,18 @@ final class HuddleStore: ObservableObject {
                         // the wrong thing and left every signed-out path stuck on "Connecting…"
                         // forever) is the sole guard here. While a sign-in is actually in
                         // flight, `SessionController.onStateChange` owns `linkState`.
-                        guard !self.isSigningIn else { return }
+                        guard !self.isSigningIn else {
+                            // r4 integration item 1: the TIMER was still running underneath an
+                            // ignored poll — once that sign-in attempt finishes (success or
+                            // failure), `isSigningIn` flips back to false and the very NEXT
+                            // scheduled tick would immediately throw signedOut too, replacing
+                            // whatever sentence the sign-in itself just reported (e.g. a real
+                            // failure message) with the generic "Not signed in" within seconds.
+                            // Halt it here too and leave `linkState` exactly as it is; a
+                            // successful sign-in restarts everything through `configure`.
+                            self.stop()
+                            return
+                        }
                         self.linkState = .signedOut
                         // There is nothing to poll without a session: halt entirely so later
                         // polls can't overwrite this with more noise, until `configure` (sign-in

@@ -11,6 +11,27 @@
 
 ## Log
 
+## 2026-12-25 20:52 — integration pass — item 1: a sign-in error must not disappear
+- What changed (`briefs/r4-integrate.md` item 1): `HuddleStore.poll()`'s `isSigningIn`-ignored
+  branch now also calls `self.stop()` before returning (keeping `linkState` exactly as it was).
+  Bug: the periodic TIMER kept running underneath an ignored (isSigningIn) poll; once that
+  sign-in finished (success or failure) and flipped `isSigningIn` back to false, the very NEXT
+  scheduled tick threw signedOut too and overwrote whatever sentence the sign-in itself had just
+  reported (e.g. a real failure message, or `SessionController.onStateChange(.failed(...))`) with
+  the generic "Not signed in" within seconds — his normal first run (demo on, URL typed, Sign in
+  pressed, something goes wrong) looked like it signed in fine for a moment and then silently
+  failed with the wrong message. A successful sign-in still restarts everything via `configure`
+  (called once `linkState == .live`, unaffected by this).
+- Current state: RED test first — `testIgnoredSignedOutPollHaltsTheTimerSoAFailedSignInsSentenceSurvives`
+  (`~6.6s` real wait: lets the fast 3s-interval timer fire once while signing in, then proves a
+  SECOND tick never happens by waiting past another 3s with no further poll). `swiftc -parse`
+  clean. `bash Tools/test.sh` 260/260 (Linux baseline, matches the brief's "260 on Linux" — the
+  new Mac-only test doesn't compile there). `bash Tools/test-server.sh` 42/42 (untouched, no
+  Server/Swift changes this item).
+- Next steps: item 2 (Return key / `expandedCommandIds` safety gate), then 3-12 per the brief,
+  Mac CI dispatch at the end.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 4 DONE: CI green, branch pushed
 - What changed: nothing further — CI round 2 (run 51844766739, SHA `0a4ddf9`) came back green:
   `xcodebuild build + test (macOS)` succeeded, `Executed 266 tests, with 0 failures`. 257 (prior

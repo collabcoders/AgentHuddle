@@ -534,6 +534,29 @@ final class HuddleStoreTests: XCTestCase {
         XCTAssertFalse(store.isSigningIn)
     }
 
+    // r4 integration item 1: a sign-in error must never disappear seconds later
+    func testIgnoredSignedOutPollHaltsTheTimerSoAFailedSignInsSentenceSurvives() async {
+        let source = FakeFeedSource()
+        source.result = .failure(FakeSignedOutError())
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: nil, now: { 0 })
+        store.setPanelOpen(true) // the fast (3s) poll interval, so this test finishes in ~6s
+        store.beginSignIn()
+
+        // The scheduled timer's own first tick fires the ignored, ~3s-later poll above.
+        try? await Task.sleep(nanoseconds: 3_300_000_000)
+        XCTAssertEqual(store.linkState, .connecting, "ignored while signing in — unchanged")
+
+        // The sign-in itself now finishes with a real failure (`SessionController.onStateChange`
+        // would report this) — this must survive, never silently replaced.
+        store.endSignIn()
+        store.linkState = .failed(message: "bad state")
+
+        // Without the fix, the SAME timer (never halted by the ignored poll above) fires again
+        // here, and — `isSigningIn` now false — would overwrite this with `.signedOut`.
+        try? await Task.sleep(nanoseconds: 3_300_000_000)
+        XCTAssertEqual(store.linkState, .failed(message: "bad state"), "a failed sign-in's sentence must survive, never replaced by \"Not signed in\" seconds later")
+    }
+
     // MARK: demo switch both ways
 
     func testDemoSwitchBothWaysRebuildsTheFeedViaConfigure() {
