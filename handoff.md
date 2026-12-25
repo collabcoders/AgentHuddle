@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 20:53 — auth lane (round 3): fix 3 Mac CI failures (test bugs, not production bugs)
+- What changed: Mac CI (`0c62bf5`, run 51842218047) built clean (250 tests) but found 3 test
+  bugs, all in test code I wrote this round, not production: (1)
+  `testOldRefreshSucceedingAfterSignOutDoesNotSignBackIn` expected exactly one
+  `logoutCalls` — forgot `signOut()` ALSO best-effort-revokes the session that was active when
+  Johnny signed out (pre-existing behavior), on top of this round's new orphan-tokens revoke —
+  correctly 2 calls, not 1; now asserts the count is 2 and the LAST one is the orphaned tokens.
+  (2)/(3) `testDropsAConnectionThatSendsMoreThan16KBWithoutANewline` and
+  `testDropsAConnectionThatNeverSendsALineWithinTheTimeout` relied on a raw `NWConnection`'s
+  `stateUpdateHandler` alone to notice the server closed it — not reliably prompt without a live
+  read/write already in flight. Replaced with a shared `waitForConnectionToClose` helper: a fresh
+  `receive` call immediately reports completion/an error the moment the peer actually closes,
+  raced against a bounded timeout (so a genuine regression fails the test instead of hanging it).
+- Current state: `bash Tools/test.sh` → 206 passed, 0 failed (unchanged — Mac-only fixes).
+  Re-dispatching Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 20:48 — auth lane (round 3): item 7 — Decision gets an action enum
 - What changed: `SettingsButtonRules.Decision` gained `action: Action` (`.signOut`/`.signIn`),
   decoupled from the display `title`. `SettingsScreen.buttonAction()` now switches on `action`

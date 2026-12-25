@@ -810,7 +810,10 @@ final class SessionControllerTests: XCTestCase {
         _ = await refreshTask.value
         XCTAssertNil(store.saved) // still nothing saved — did NOT sign back in
         XCTAssertEqual(states.last, .signedOut) // unchanged — never reported `.live`
-        XCTAssertEqual(transport.logoutCalls.count, 1)
+        // Two best-effort revokes: `signOut()`'s own (for the session that was active when
+        // Johnny signed out) plus this refresh's own orphan-revoke (for the NEW tokens it got
+        // back instead of saving) — the LAST one is the one this test cares about.
+        XCTAssertEqual(transport.logoutCalls.count, 2)
         XCTAssertEqual(transport.logoutCalls.last?.session.accessToken, "at-2")
     }
 
@@ -974,15 +977,6 @@ final class LoopbackListenerTests: XCTestCase {
         let connection = NWConnection(
             host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(listener.port))!, using: .tcp
         )
-        let lock = NSLock()
-        var dropped = false
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .failed, .cancelled:
-                lock.lock(); dropped = true; lock.unlock()
-            default: break
-            }
-        }
         connection.start(queue: .main)
         try await Task.sleep(nanoseconds: 100_000_000) // let the connection actually come up
         // Raw bytes, no `\n` anywhere — well past the 16 KB cap on the request line alone (a
@@ -990,9 +984,8 @@ final class LoopbackListenerTests: XCTestCase {
         // this has to bypass `URLSession`/HTTP framing entirely to exercise the cap at all).
         let garbage = Data(repeating: UInt8(ascii: "a"), count: 20 * 1024)
         connection.send(content: garbage, completion: .contentProcessed { _ in })
-        try await Task.sleep(nanoseconds: 500_000_000)
-        lock.lock(); let result = dropped; lock.unlock()
-        XCTAssertTrue(result, "expected a connection with no newline past 16 KB to be dropped")
+        let closed = await waitForConnectionToClose(connection)
+        XCTAssertTrue(closed, "expected a connection with no newline past 16 KB to be dropped")
         connection.cancel()
 
         // The real callback must still work afterward — the listener itself survived.
@@ -1008,21 +1001,38 @@ final class LoopbackListenerTests: XCTestCase {
         let connection = NWConnection(
             host: "127.0.0.1", port: NWEndpoint.Port(rawValue: UInt16(listener.port))!, using: .tcp
         )
-        let lock = NSLock()
-        var dropped = false
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .failed, .cancelled:
-                lock.lock(); dropped = true; lock.unlock()
-            default: break
-            }
-        }
         connection.start(queue: .main)
         // Never sends a request line — well past the 0.2s `lineTimeout` above.
-        try await Task.sleep(nanoseconds: 1_000_000_000)
-        lock.lock(); let result = dropped; lock.unlock()
-        XCTAssertTrue(result, "expected the connection with no request line to be dropped after the timeout")
+        let closed = await waitForConnectionToClose(connection, timeoutNanoseconds: 3_000_000_000)
+        XCTAssertTrue(closed, "expected the connection with no request line to be dropped after the timeout")
         connection.cancel()
+    }
+}
+
+/// Waits (bounded) for `connection`'s PEER to have closed it — more reliable than relying on
+/// `stateUpdateHandler` alone, which isn't guaranteed to update promptly without a live read/
+/// write already in flight. A fresh `receive` call immediately reports completion/an error the
+/// moment the server side has actually closed the socket; the parallel sleep bounds the wait so
+/// a genuine bug (the connection never gets dropped) fails the test instead of hanging it.
+private func waitForConnectionToClose(_ connection: NWConnection, timeoutNanoseconds: UInt64 = 3_000_000_000) async -> Bool {
+    await withTaskGroup(of: Bool.self) { group in
+        group.addTask {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                var resumed = false
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { _, _, isComplete, error in
+                    guard !resumed else { return }
+                    resumed = true
+                    continuation.resume(returning: isComplete || error != nil)
+                }
+            }
+        }
+        group.addTask {
+            try? await Task.sleep(nanoseconds: timeoutNanoseconds)
+            return false
+        }
+        let result = await group.next() ?? false
+        group.cancelAll()
+        return result
     }
 }
 
