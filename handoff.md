@@ -11,6 +11,26 @@
 
 ## Log
 
+## 2026-12-25 18:12 — auth lane (round 2): Settings rewrite (item 5)
+- What changed: `SettingsScreen.swift` — demo switch now binds `$store.demoMode` directly (that
+  contract landed in round 1's core merge, confirmed present in this worktree); `liveSettings`
+  and the local `showDemoTeam`/`onAppear` sync are gone. Neither `saveURL()` nor the demo toggle
+  calls `connectionChanged()` itself any more — `store.dashboardURL`/`store.demoMode`'s own
+  setters already do (board contract, queen 15:23:23). Starting a real sign-in while "Show demo
+  team" is on now turns the switch off first. `isSigningIn` reads `store.linkState == .connecting`
+  (durable, survives Settings being torn down and rebuilt) instead of a local `@State
+  signInTask`; "Cancel" and "Sign out" both now just call `store.signOutAction()` —
+  `SessionController.signOut()` already calls `listener?.stop()`, which is exactly "cancel" for a
+  sign-in still in flight, and the running attempt lives in `SessionController` (held by the app
+  delegate for the app's lifetime), never in this view's state. `isSignedIn` now falls back to
+  `SignedInSignal.isActive` for `.failed` (added to `SessionController.swift` earlier this run),
+  so a feed hiccup after a real sign-in still offers "Sign out" instead of "Retry"/"Sign in".
+- Current state: Linux `swiftc -parse` passes (SwiftUI/AppKit files don't type-check on Linux —
+  per `AGENTS.md` this is the best available pre-CI check for this half). `bash Tools/test.sh`
+  unaffected (186 passed, 0 failed — this file isn't in the Linux `HuddleCore` package).
+- Still to do: `Tools/run-app.sh` signing (item 7), then the Mac build/test gate and CI.
+- Blockers: none.
+
 ## 2026-12-25 18:02 — auth lane (round 2): Keychain fake + FeedClient outage/signed-out split
 - What changed: `KeychainTokenStore` now takes an injectable `SecureItemStore` seam (real
   `SecItemStore` in production); `KeychainTokenStoreTests` goes through a new
