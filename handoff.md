@@ -11,6 +11,33 @@
 
 ## Log
 
+## 2026-12-25 18:02 — auth lane (round 2): Keychain fake + FeedClient outage/signed-out split
+- What changed: `KeychainTokenStore` now takes an injectable `SecureItemStore` seam (real
+  `SecItemStore` in production); `KeychainTokenStoreTests` goes through a new
+  `FakeSecureItemStore` and never touches the real Keychain again (item 6). `lastSaveFailed`
+  (via `FallibleTokenSave`, added to `SessionController.swift` earlier this run) now reflects a
+  real `SecItemAdd`/`SecItemUpdate` failure. `FeedClient.fetchAttempt`'s token-provider catch now
+  only maps to `.signedOut` for an error conforming to `Core/Store`'s `SignedOutError` (item 4);
+  everything else (a 503/network error while `refreshedAccessToken()` forces a refresh) maps to
+  `.networkError`. Added `FeedClientError.isSignedOut` (not a blanket `SignedOutError`
+  conformance on the whole enum — board contract, queen 15:23:21); `wire` matches `.signedOut`
+  directly until the merge.
+- Tests: `AuthTests.swift` — `LoopbackListenerTests` (NEW, real loopback sockets, items 1/2):
+  ignores a non-`/callback` request then serves the real one, a wrong `state` doesn't end
+  sign-in, `stop()` before `waitForCallback` still ends it, a callback that fully completes
+  before `waitForCallback` is called is not lost, a provider `error` ends sign-in.
+  `SessionControllerTests` — forced-refresh (item 3, 4 new tests), a failed save reports
+  `.failed` not `.live` (item 6), `SignedInSignal` tracks sign-in/out and survives an outage
+  (item 5). `FeedTests.swift` — renamed/split the old blanket "any token error is signedOut"
+  test into generic-error-is-networkError + `SignedOutError`-conforming-is-signedOut, same for
+  the retry path, plus `isSignedOut` coverage.
+- Current state: `bash Tools/test.sh` → 186 passed, 0 failed (Linux-visible subset: PKCE +
+  Core/Store + Core/Feed; the Mac-only `App/Auth`/`UI/Settings` suites above don't compile here
+  and will only run on Mac CI).
+- Still to do: `SettingsScreen.swift` (item 5's remaining pieces), `run-app.sh` signing (item 7),
+  then Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 17:55 — auth lane (round 2), resuming after the budget stop
 - What changed: `SessionController.swift` rewritten to match the already-committed
   `LoopbackListener.swift` (the two had drifted after the budget stop). Items 2/3/4/5/6/8 of

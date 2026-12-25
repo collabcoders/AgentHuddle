@@ -119,15 +119,72 @@ final class AuthTests: XCTestCase {
 // this suite only runs via Xcode on macOS (the CorePackage target never compiles this file's body).
 #else
 import Network
+import Security
 
 /// In-memory `TokenStore` fake — never touches the real Keychain (team rule: CI/tests must not).
-private final class FakeTokenStore: TokenStore {
+/// `failNextSave` (round-2 item 6) simulates a `KeychainTokenStore`-style save that silently
+/// fails, via the same `FallibleTokenSave` seam `SessionController` checks.
+private final class FakeTokenStore: TokenStore, FallibleTokenSave {
     private(set) var saved: StoredSession?
     var cleared = false
+    var failNextSave = false
+    private(set) var lastSaveFailed = false
 
     func load() -> StoredSession? { saved }
-    func save(_ session: StoredSession) { saved = session; cleared = false }
+
+    func save(_ session: StoredSession) {
+        if failNextSave {
+            failNextSave = false
+            lastSaveFailed = true
+            return
+        }
+        saved = session
+        cleared = false
+        lastSaveFailed = false
+    }
+
     func clear() { saved = nil; cleared = true }
+}
+
+/// In-memory `SecureItemStore` (round-2 item 6: `KeychainTokenStoreTests` must never touch the
+/// real Keychain). `failNextAdd`/`failNextUpdate` simulate the real `SecItemAdd`/`SecItemUpdate`
+/// silently refusing a write.
+private final class FakeSecureItemStore: SecureItemStore {
+    private var items: [String: Data] = [:]
+    var failNextAdd = false
+    var failNextUpdate = false
+
+    private func key(_ query: [String: Any]) -> String {
+        "\(query[kSecAttrService as String] as? String ?? "")|\(query[kSecAttrAccount as String] as? String ?? "")"
+    }
+
+    func copyMatching(_ query: [String: Any]) -> (status: OSStatus, data: Data?) {
+        guard let data = items[key(query)] else { return (errSecItemNotFound, nil) }
+        return (errSecSuccess, data)
+    }
+
+    func add(_ attributes: [String: Any]) -> OSStatus {
+        if failNextAdd {
+            failNextAdd = false
+            return errSecIO
+        }
+        items[key(attributes)] = attributes[kSecValueData as String] as? Data
+        return errSecSuccess
+    }
+
+    func update(_ query: [String: Any], attributesToUpdate: [String: Any]) -> OSStatus {
+        if failNextUpdate {
+            failNextUpdate = false
+            return errSecIO
+        }
+        items[key(query)] = attributesToUpdate[kSecValueData as String] as? Data
+        return errSecSuccess
+    }
+
+    func delete(_ query: [String: Any]) -> OSStatus {
+        items.removeValue(forKey: key(query))
+        return errSecSuccess
+    }
 }
 
 /// Records every `(baseURL, session)` call it's given; a fake `SessionTransport` that copies the
@@ -350,6 +407,131 @@ final class SessionControllerTests: XCTestCase {
         await controller.signIn()
         XCTAssertEqual(states.last, .signedOut)
     }
+
+    // MARK: - Round-2 item 6: a save that silently fails is a visible sentence, not a silent "live"
+
+    func testSignInWithFailedSaveReportsFailureNotLive() async throws {
+        let store = FakeTokenStore()
+        store.failNextSave = true
+        let transport = FakeSessionTransport()
+        transport.exchangeResult = .success(session())
+        let listener = FakeLoopbackListener()
+        listener.callbackResult = .success("the-code")
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        var states: [LinkState] = []
+        let controller = SessionController(
+            tokenStore: store, settings: settings, transport: transport,
+            opener: { _ in }, makeListener: { listener }
+        )
+        controller.onStateChange = { states.append($0) }
+        await controller.signIn()
+        guard case .failed = states.last else {
+            return XCTFail("expected .failed, got \(String(describing: states.last))")
+        }
+        XCTAssertNil(store.saved) // the fake never actually stored it either
+    }
+
+    // MARK: - Round-2 item 3: refreshedAccessToken() forces a refresh and shares the outcome
+
+    func testRefreshedAccessTokenForcesRefreshEvenWhenNotExpired() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 3600)) // nowhere near expiry — validAccessToken() would NOT refresh
+        let transport = FakeSessionTransport()
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        let token = try await controller.refreshedAccessToken()
+        XCTAssertEqual(token, "at-2")
+        XCTAssertEqual(transport.refreshCalls.count, 1)
+    }
+
+    func testRefreshedAccessTokenReturnsAlreadyNewTokenWithoutRefreshingAgain() async throws {
+        // Simulates "another caller already refreshed since the refused token was read": the
+        // store moves on to `at-2` via a path that never went through THIS controller (so
+        // `lastIssuedAccessToken` is still the stale `at-1`), and `refreshedAccessToken()` must
+        // notice and return `at-2` directly rather than refreshing a second time.
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 3600))
+        let transport = FakeSessionTransport()
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        _ = try await controller.validAccessToken() // sets lastIssuedAccessToken = "at-1"
+        store.save(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let token = try await controller.refreshedAccessToken()
+        XCTAssertEqual(token, "at-2")
+        XCTAssertEqual(transport.refreshCalls.count, 0) // never called — the newer token was already there
+    }
+
+    func testRefreshedAccessTokenSharesRefreshTaskWithValidAccessToken() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5)) // inside the margin — validAccessToken() refreshes too
+        let transport = FakeSessionTransport()
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        async let forced = controller.refreshedAccessToken()
+        async let valid = controller.validAccessToken()
+        let (a, b) = try await (forced, valid)
+        XCTAssertEqual(a, "at-2")
+        XCTAssertEqual(b, "at-2")
+        XCTAssertEqual(transport.refreshCalls.count, 1)
+    }
+
+    func testRefreshedAccessTokenThrowsNotSignedInWhenNoSession() async {
+        let controller = SessionController(tokenStore: FakeTokenStore(), settings: AppSettings(suite: AppSettings.throwawaySuite()))
+        await XCTAssertThrowsErrorAsync(try await controller.refreshedAccessToken()) {
+            XCTAssertEqual($0 as? SessionControllerError, .notSignedIn)
+        }
+    }
+
+    // MARK: - Round-2 item 5: SignedInSignal (the real "is there a session" signal Settings reads)
+
+    func testSignedInSignalTracksSignInAndSignOut() async {
+        SignedInSignal.isActive = false
+        let store = FakeTokenStore()
+        let transport = FakeSessionTransport()
+        transport.exchangeResult = .success(session())
+        let listener = FakeLoopbackListener()
+        listener.callbackResult = .success("the-code")
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(
+            tokenStore: store, settings: settings, transport: transport,
+            opener: { _ in }, makeListener: { listener }
+        )
+        await controller.signIn()
+        XCTAssertTrue(SignedInSignal.isActive)
+        controller.signOut()
+        XCTAssertFalse(SignedInSignal.isActive)
+    }
+
+    func testSignedInSignalStaysTrueAfterAnOutageDuringForcedRefresh() async throws {
+        // Round-2 item 4/5: a 503 while forcing a refresh is an outage, not a sign-out — the
+        // session (and therefore `SignedInSignal`) must survive it.
+        SignedInSignal.isActive = true
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 3600))
+        let transport = FakeSessionTransport()
+        transport.refreshResult = .failure(SessionTransportError.providerUnreachable)
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        await XCTAssertThrowsErrorAsync(try await controller.refreshedAccessToken())
+        XCTAssertTrue(SignedInSignal.isActive)
+    }
 }
 
 /// `XCTAssertThrowsError` has no `async` overload pre-Xcode 16; this keeps the suite portable.
@@ -365,20 +547,102 @@ private func XCTAssertThrowsErrorAsync<T>(
     }
 }
 
+/// Round-2 items 1/2: a real `LoopbackListener` over real loopback sockets (never the live
+/// dashboard — `127.0.0.1` only, nothing ever reaches Johnny's Mac's real network).
+final class LoopbackListenerTests: XCTestCase {
+    private func get(_ url: URL) async throws -> (data: Data, status: Int) {
+        let (data, response) = try await URLSession.shared.data(from: url)
+        return (data, (response as? HTTPURLResponse)?.statusCode ?? -1)
+    }
+
+    func testIgnoresNonCallbackRequestThenServesTheRealCallback() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind()
+        // A browser's spare connection (favicon prefetch) — must be ignored, not block the real one.
+        _ = try? await get(URL(string: "http://127.0.0.1:\(listener.port)/favicon.ico")!)
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=abc&state=xyz")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(expectedState: "xyz", timeout: 5)
+        XCTAssertEqual(code, "abc")
+    }
+
+    func testWrongStateDoesNotEndSignInSubsequentCorrectStateSucceeds() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind()
+        let (_, wrongStatus) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=wrong&state=nope")!)
+        XCTAssertEqual(wrongStatus, 200) // still gets the closing page
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=real&state=expected")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(expectedState: "expected", timeout: 5)
+        XCTAssertEqual(code, "real")
+    }
+
+    func testStopBeforeWaitForCallbackStartsStillEndsIt() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind()
+        listener.stop()
+        await XCTAssertThrowsErrorAsync(try await listener.waitForCallback(expectedState: "s", timeout: 5)) {
+            XCTAssertEqual($0 as? LoopbackError, .cancelled)
+        }
+    }
+
+    func testCallbackArrivingBeforeWaitForCallbackIsNotLost() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind()
+        // The HTTP exchange completes in full BEFORE `waitForCallback` is ever called — exactly
+        // the gap round-2 item 2 describes.
+        let (_, status) = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?code=early&state=xyz")!)
+        XCTAssertEqual(status, 200)
+        let code = try await listener.waitForCallback(expectedState: "xyz", timeout: 5)
+        XCTAssertEqual(code, "early")
+    }
+
+    func testProviderErrorEndsSignIn() async throws {
+        let listener = LoopbackListener()
+        try await listener.bind()
+        async let waiting = listener.waitForCallback(expectedState: "xyz", timeout: 5)
+        _ = try await get(URL(string: "http://127.0.0.1:\(listener.port)/callback?error=access_denied&state=xyz")!)
+        await XCTAssertThrowsErrorAsync(try await waiting) {
+            XCTAssertEqual($0 as? LoopbackError, .provider("access_denied"))
+        }
+    }
+}
+
 final class KeychainTokenStoreTests: XCTestCase {
+    // Round-2 item 6: these used to hit the real Keychain (even with a throwaway service name);
+    // every test here now goes through `FakeSecureItemStore` instead.
+
     func testRoundTripsASession() {
-        // A distinct service per test run — never the real bundle id's item, so a test run can
-        // never collide with or clobber Johnny's real signed-in session.
-        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests.\(UUID().uuidString)")
-        defer { store.clear() }
+        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests", store: FakeSecureItemStore())
         XCTAssertNil(store.load())
         let saved = session()
         store.save(saved)
         XCTAssertEqual(store.load(), saved)
+        XCTAssertFalse(store.lastSaveFailed)
         store.save(session(refreshToken: "rt-2"))
         XCTAssertEqual(store.load()?.refreshToken, "rt-2") // update, not a duplicate item
         store.clear()
         XCTAssertNil(store.load())
+    }
+
+    func testFailedAddIsVisibleNotSilent() {
+        let fake = FakeSecureItemStore()
+        fake.failNextAdd = true
+        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests", store: fake)
+        store.save(session())
+        XCTAssertTrue(store.lastSaveFailed)
+        XCTAssertNil(store.load()) // nothing was actually persisted
+    }
+
+    func testFailedUpdateIsVisibleNotSilent() {
+        let fake = FakeSecureItemStore()
+        let store = KeychainTokenStore(service: "com.collabcoders.AgentHuddle.tests", store: fake)
+        store.save(session())
+        XCTAssertFalse(store.lastSaveFailed)
+        fake.failNextUpdate = true
+        store.save(session(refreshToken: "rt-2"))
+        XCTAssertTrue(store.lastSaveFailed)
+        XCTAssertEqual(store.load()?.refreshToken, "rt-1") // the stale item was left untouched
     }
 }
 #endif

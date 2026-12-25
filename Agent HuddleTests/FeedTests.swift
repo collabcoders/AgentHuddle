@@ -364,15 +364,61 @@ final class FeedTests: XCTestCase {
         }
     }
 
-    func testTokenProviderThrowingMapsToSignedOut() async {
+    // MARK: - Round-2 item 4: only a `SignedOutError`-conforming token failure means signed out
+
+    func testTokenProviderThrowingAGenericErrorMapsToNetworkErrorNotSignedOut() async {
+        // An outage (503/network error) while `refreshedAccessToken()` forces a refresh must NOT
+        // read as "signed out" — only `SessionControllerError.notSignedIn` (which conforms to
+        // `SignedOutError`) does. A plain `Error` here is exactly what that outage looks like
+        // from `FeedClient`'s side.
         struct Boom: Error {}
         let transport = FakeTransport(steps: [.response(jsonResponse("{\"version\":1,\"generated_at\":0,\"groups\":[]}"))])
         let client = FeedClient(baseURL: baseURL, transport: transport, tokenProvider: { throw Boom() })
         do {
             _ = try await client.fetch()
+            XCTFail("expected networkError")
+        } catch {
+            XCTAssertEqual(error as? FeedClientError, .networkError)
+            XCTAssertFalse((error as? FeedClientError)?.isSignedOut ?? true)
+        }
+    }
+
+    func testTokenProviderThrowingASignedOutErrorMapsToSignedOut() async {
+        struct NotSignedIn: Error, SignedOutError {}
+        let transport = FakeTransport(steps: [.response(jsonResponse("{\"version\":1,\"generated_at\":0,\"groups\":[]}"))])
+        let client = FeedClient(baseURL: baseURL, transport: transport, tokenProvider: { throw NotSignedIn() })
+        do {
+            _ = try await client.fetch()
             XCTFail("expected signedOut")
         } catch {
             XCTAssertEqual(error as? FeedClientError, .signedOut)
+            XCTAssertTrue((error as? FeedClientError)?.isSignedOut ?? false)
+        }
+    }
+
+    func testRefreshedTokenProviderThrowingAGenericErrorMapsToNetworkErrorOnRetry() async {
+        // Same as above but on the RETRY path (`refreshedTokenProvider`, after a first 401) —
+        // the auth lane's `refreshedAccessToken()` is exactly what runs there.
+        struct Boom: Error {}
+        let transport = FakeTransport(steps: [
+            .response(TransportResponse(statusCode: 401, data: Data(), contentType: nil)),
+        ])
+        let client = FeedClient(
+            baseURL: baseURL, transport: transport,
+            refreshedTokenProvider: { throw Boom() }, tokenProvider: { "token" }
+        )
+        do {
+            _ = try await client.fetch()
+            XCTFail("expected networkError")
+        } catch {
+            XCTAssertEqual(error as? FeedClientError, .networkError)
+        }
+    }
+
+    func testFeedClientErrorIsSignedOutOnlyForSignedOutCase() {
+        XCTAssertTrue(FeedClientError.signedOut.isSignedOut)
+        for other: FeedClientError in [.notInstalled, .serverError, .networkError, .needsUpdate, .unexpectedStatus] {
+            XCTAssertFalse(other.isSignedOut)
         }
     }
 
