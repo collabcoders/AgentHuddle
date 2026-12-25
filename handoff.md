@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 1: PromptRules.deadline (brief item 12 groundwork)
+- What changed: `Core/Answer/PromptRules.swift` — new `deadline(from:)` reads `deadline_at` from a
+  raw prompt dict; `ResumeOutcome` gained a `deadlines: [String: Double]` field (`prompt_id` ->
+  `deadline_at`, only for prompts that carry one — `HuddleRequest` itself is frozen, no room for
+  this field there). Groundwork for item 12 (expiring a card locally): gateway research confirmed
+  `gateway/session_pending_controls.py::snapshot` (lines ~111-123) is the ONLY thing that publishes
+  `.settled` for a prompt no longer active, and it only runs when a client calls `session.resume`
+  or `approval.respond`/`clarify.respond` — an already-attached, long-lived socket (this app's own)
+  never spontaneously hears about a crossed `deadline_at` (`session_prompt_ledger.py:121`'s
+  `is_expired` is read lazily, only when answering). `PromptWatcher` will use `deadlines` to expire
+  overdue cards itself.
+- Current state: `bash Tools/test.sh` 205/205 (was 203, +2: `testDeadlineReadsDeadlineAtWhenPresent`,
+  `testResumeOutcomeCollectsDeadlinesOnlyForPromptsThatCarryOne`).
+- Next steps: full `PromptWatcher.swift` rewrite for round-3 items 1,2,3,4,5,6,7,8,9,10,12,13; then
+  `AnswerFrames`/`AnswerSocket` for items 11,13; then `docs/design/answer-path.md` corrections.
+- Blockers: none.
+
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane prompts after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: PromptWatcher.swift written, never parsed or tested; askedSessionId(forLive:) has a wrong first branch.
 - Current state: not mergeable.

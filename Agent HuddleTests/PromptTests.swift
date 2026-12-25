@@ -202,6 +202,26 @@ final class PromptTests: XCTestCase {
         XCTAssertNil(PromptRules.resumeOutcome(result: ["subscription_id": "sub-1"], askedSessionId: "s1", receivedAt: 1))
         XCTAssertNil(PromptRules.resumeOutcome(result: ["session_id": "s1"], askedSessionId: "s1", receivedAt: 1))
     }
+
+    // MARK: - deadline(from:) / resumeOutcome's deadlines (brief round 3 item 12)
+
+    func testDeadlineReadsDeadlineAtWhenPresent() {
+        XCTAssertEqual(PromptRules.deadline(from: ["deadline_at": 123.5]), 123.5)
+        XCTAssertEqual(PromptRules.deadline(from: ["deadline_at": 123]), 123, "an Int literal bridges too")
+        XCTAssertNil(PromptRules.deadline(from: [:]), "no timeout on this prompt: never invented")
+    }
+
+    func testResumeOutcomeCollectsDeadlinesOnlyForPromptsThatCarryOne() throws {
+        let result: [String: Any] = [
+            "session_id": "s1", "subscription_id": "sub-1",
+            "prompts": [
+                ["kind": "approval", "prompt_id": "p1", "command": "ls", "choices": ["once", "deny"]],
+                ["kind": "clarify", "prompt_id": "q1", "question": "?", "deadline_at": 999.0],
+            ],
+        ]
+        let outcome = try XCTUnwrap(PromptRules.resumeOutcome(result: result, askedSessionId: "s1", receivedAt: 1))
+        XCTAssertEqual(outcome.deadlines, ["q1": 999.0])
+    }
 }
 
 #if canImport(HuddleCore)

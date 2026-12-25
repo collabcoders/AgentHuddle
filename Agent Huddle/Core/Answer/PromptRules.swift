@@ -141,7 +141,12 @@ public enum PromptRules {
         let prompts = rawPrompts
             .compactMap { request(from: $0, sessionId: askedSessionId, receivedAt: receivedAt) }
             .sorted { $0.createdAt < $1.createdAt }
-        return ResumeOutcome(liveSessionId: liveSessionId, subscriptionId: subscriptionId, prompts: prompts)
+        var deadlines: [String: Double] = [:]
+        for raw in rawPrompts {
+            guard let id = raw["prompt_id"] as? String, let deadlineAt = deadline(from: raw) else { continue }
+            deadlines[id] = deadlineAt
+        }
+        return ResumeOutcome(liveSessionId: liveSessionId, subscriptionId: subscriptionId, prompts: prompts, deadlines: deadlines)
     }
 
     public struct ResumeOutcome: Equatable {
@@ -151,6 +156,16 @@ public enum PromptRules {
         public let subscriptionId: String
         /// Already open when this connection attached, tagged with the ASKED session id.
         public let prompts: [HuddleRequest]
+        /// `prompt_id` -> `deadline_at` for whichever of `prompts` carry one (brief item 12) —
+        /// kept separately since `HuddleRequest` (frozen) has no field for it.
+        public let deadlines: [String: Double]
+    }
+
+    /// `payload["deadline_at"]` (brief item 12) — present only for a prompt with a viewer timeout
+    /// (`gateway/session_pending_controls.py::_stamps`: absent otherwise). `PromptWatcher` uses
+    /// this to expire a card locally; `HuddleRequest` itself (frozen) carries no such field.
+    public static func deadline(from payload: [String: Any]) -> Double? {
+        asDouble(payload["deadline_at"])
     }
 
     /// `value as? Double` straight-up misses a plain Swift `Int` (only an `NSNumber` bridges to
