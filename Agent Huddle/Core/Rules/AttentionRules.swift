@@ -34,25 +34,30 @@ public enum AttentionRules {
         return nil
     }
 
-    /// At most this many characters of a permission request's command ever reach a notification
-    /// body — the full command never does (D11/security: Johnny must see the whole command in
-    /// the app itself before acting, never approve blind from a notification banner).
+    /// At most this many characters of a request's notification body ever reach a notification —
+    /// never the full command/question (D11/security: Johnny must see the whole thing in the app
+    /// itself before acting, never approve blind from a notification banner).
     public static let maxNotificationBodyCharacters = 80
 
     /// The text a notification shows for this request: the clarify prompt's own `question` for
-    /// `.question` (not a command, shown in full), the redacted command `summary` truncated for
-    /// `.permission`/`.unknown` (both carry a command-shaped summary).
+    /// `.question`, the redacted command `summary` for `.permission`/`.unknown` (both carry a
+    /// command-shaped summary) — both capped at `maxNotificationBodyCharacters` (item 7: a
+    /// question used to show in full, unbounded).
     public static func notificationBody(for request: HuddleRequest) -> String {
         switch request.kind {
         case .question:
-            return request.question ?? request.summary
+            return truncated(request.question ?? request.summary)
         case .permission, .unknown:
-            return truncatedCommand(request.summary)
+            return truncated(request.summary)
         }
     }
 
-    public static func truncatedCommand(_ text: String) -> String {
-        text.count > maxNotificationBodyCharacters ? String(text.prefix(maxNotificationBodyCharacters)) : text
+    /// Cuts `text` to `maxNotificationBodyCharacters`, ending cut text with "…" (item 7) so
+    /// Johnny can always tell it was shortened rather than reading a hard cut as the whole
+    /// command/question. Text at or under the limit is returned untouched.
+    public static func truncated(_ text: String) -> String {
+        guard text.count > maxNotificationBodyCharacters else { return text }
+        return String(text.prefix(maxNotificationBodyCharacters - 1)) + "…"
     }
 
     /// Delivered notification ids that no longer match an open request, so `Notifier.removeAnswered`

@@ -22,17 +22,20 @@ public enum AnswerResultText {
 /// the request's own shape actually supports it — the old `allow`/`deny` sent an answer
 /// unconditionally. `HuddleStore` enforces this before ever calling `respond`; the requests
 /// lane's card uses the same rule to decide which buttons to even show.
+///
+/// Wire item 8: this used to be its own copy of the requests lane's `RequestRules
+/// .showsAllowButton`/`showsDenyButton` — two independent copies of the same decision — and
+/// `canDeny`'s copy was missing the `kind == .permission` check `showsDenyButton` has, so the
+/// `D` key could deny a QUESTION whose `choices` happened to include the literal string
+/// `"deny"`. Delegating to `RequestRules` (requests lane owns those signatures, frozen) means
+/// there is exactly one rule for both the keyboard and the card's buttons.
 public enum AllowDenyRules {
-    /// Allow needs `.permission`, no `hasJobs` (a batched schedule card this app can't build the
-    /// `include` answer for), and `"once"` among the prompt's own `choices`.
     public static func canAllow(_ request: HuddleRequest) -> Bool {
-        request.kind == .permission && !request.hasJobs && request.choices.contains("once")
+        RequestRules.showsAllowButton(request)
     }
 
-    /// Deny just needs `"deny"` among the prompt's own `choices` (always true for a real
-    /// permission prompt, but never assumed).
     public static func canDeny(_ request: HuddleRequest) -> Bool {
-        request.choices.contains("deny")
+        RequestRules.showsDenyButton(request)
     }
 }
 
@@ -41,23 +44,20 @@ public enum AllowDenyRules {
 /// would see it as brand new and re-fire `onNewRequest` (with sound) for something already
 /// handled. `HuddleStore` remembers every id it has answered until the feed itself stops
 /// listing it, filtering those requests out of every poll's feed before diffing.
+///
+/// `AgentCopy` below is the shared copy both this file and `HuddleStore.removeRequestFromFeed`
+/// use (round-3 items 3/4) — kept in this already-registered file rather than its own, since a
+/// lane may not touch the generated Xcode project (claimed-footprint rule) and a brand new file
+/// needs a new project entry.
 public enum AnsweredRequestFilter {
-    /// `feed` with every request whose id is in `answeredIds` removed from its agent, that
-    /// agent's state folded back to `.working` (or to its next remaining request's kind).
+    /// `feed` with every request whose id is in `answeredIds` removed from its agent (via the
+    /// shared `AgentCopy.withRemainingRequests`, round-3 item 3 — this used to hand-rebuild the
+    /// agent itself and silently dropped `sessionId`).
     public static func removingAnswered(_ feed: HuddleFeed, answeredIds: Set<String>) -> HuddleFeed {
         guard !answeredIds.isEmpty else { return feed }
         return HuddleFeed(version: feed.version, generatedAt: feed.generatedAt, groups: feed.groups.map { group in
             HuddleGroup(id: group.id, title: group.title, slackUrl: group.slackUrl, agents: group.agents.map { agent in
-                let remaining = agent.requests.filter { !answeredIds.contains($0.id) }
-                guard remaining.count != agent.requests.count else { return agent }
-                let newState: AgentState = remaining.isEmpty ? .working
-                    : (remaining[0].kind == .question ? .asksQuestion : .needsPermission)
-                return HuddleAgent(
-                    id: agent.id, groupId: agent.groupId, role: agent.role, title: agent.title,
-                    statusLine: agent.statusLine, state: newState, progress: agent.progress,
-                    steps: agent.steps, terminal: agent.terminal, slackUrl: agent.slackUrl,
-                    requests: remaining, updatedAt: agent.updatedAt, workingSince: agent.workingSince
-                )
+                AgentCopy.withRemainingRequests(agent, removing: answeredIds)
             })
         })
     }
@@ -69,5 +69,32 @@ public enum AnsweredRequestFilter {
         guard !answeredIds.isEmpty else { return answeredIds }
         let present = Set(feed.groups.flatMap(\.agents).flatMap(\.requests).map(\.id))
         return answeredIds.intersection(present)
+    }
+}
+
+/// One shared copy for "this agent's open requests changed" (round-3 items 3 and 4). Two call
+/// sites (`AnsweredRequestFilter.removingAnswered` above and `HuddleStore.removeRequestFromFeed`)
+/// used to each hand-rebuild a `HuddleAgent` with its own explicit field list, and both dropped
+/// `sessionId` (item 3 — silently detaching the agent from the prompt watcher's attachment point,
+/// since nothing else ever reads it back in) while one of them also stamped `updatedAt` with the
+/// Mac's own clock instead of keeping the feed's (item 4 — dismissals compare against the feed's
+/// clock, defect 13). A single helper makes "every field but `requests`/`state` survives
+/// untouched" true by construction instead of by each call site remembering the whole list.
+public enum AgentCopy {
+    /// `agent` with every request whose id is in `ids` removed, `state` folded back to
+    /// `.working` (or to its next remaining request's kind) when that changes anything; `agent`
+    /// itself, unchanged, when `ids` removes nothing (same early-out both original call sites had).
+    public static func withRemainingRequests(_ agent: HuddleAgent, removing ids: Set<String>) -> HuddleAgent {
+        let remaining = agent.requests.filter { !ids.contains($0.id) }
+        guard remaining.count != agent.requests.count else { return agent }
+        let newState: AgentState = remaining.isEmpty ? .working
+            : (remaining[0].kind == .question ? .asksQuestion : .needsPermission)
+        return HuddleAgent(
+            id: agent.id, groupId: agent.groupId, role: agent.role, title: agent.title,
+            statusLine: agent.statusLine, state: newState, progress: agent.progress,
+            steps: agent.steps, terminal: agent.terminal, slackUrl: agent.slackUrl,
+            requests: remaining, updatedAt: agent.updatedAt, workingSince: agent.workingSince,
+            sessionId: agent.sessionId
+        )
     }
 }

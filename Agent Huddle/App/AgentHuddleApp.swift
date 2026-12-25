@@ -59,12 +59,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let sessionController = SessionController(tokenStore: tokenStore, settings: settings)
         self.sessionController = sessionController
 
-        let (feedSource, responder) = buildServices()
-        store = HuddleStore(settings: settings, feedSource: feedSource, responder: responder, jumpOpener: BrowserOpener.open)
+        let (feedSource, responder, promptWatcher) = buildServices()
+        store = HuddleStore(settings: settings, feedSource: feedSource, responder: responder, promptWatcher: promptWatcher, jumpOpener: BrowserOpener.open)
         sessionController.onStateChange = { [weak self] state in self?.store.linkState = state }
         store.signInAction = { [weak self, sessionController] in
+            guard let self else { return }
+            // Item 1: `isSigningIn` is the explicit signal `HuddleStore.poll()` checks instead of
+            // ever reading `linkState` for this — `.connecting` alone doesn't mean a sign-in is
+            // running (board contract, queen 17:51). A count, not a flag: `beginSignIn`/
+            // `endSignIn` nest correctly even if a cancelled attempt's cleanup runs after a new
+            // one already began.
+            self.store.beginSignIn()
             await sessionController.signIn()
-            self?.store.connectionChanged()
+            self.store.endSignIn()
+            // Item 1: only a SUCCESSFUL sign-in may rebuild services — this used to run
+            // unconditionally and wiped out a failed/cancelled sign-in's error sentence the
+            // instant `signIn()` returned. `onStateChange(.live)` (the only state `signIn()`
+            // reports on success) already updated `store.linkState` synchronously by here.
+            if self.store.linkState == .live {
+                self.store.connectionChanged()
+            }
         }
         store.signOutAction = { [weak self, sessionController] in
             sessionController.signOut()
@@ -75,8 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // in/out. `HuddleStore.dashboardURL`'s own setter already calls this too.
         store.connectionChanged = { [weak self] in
             guard let self else { return }
-            let (feedSource, responder) = self.buildServices()
-            self.store.configure(feedSource: feedSource, responder: responder)
+            let (feedSource, responder, promptWatcher) = self.buildServices()
+            self.store.configure(feedSource: feedSource, responder: responder, promptWatcher: promptWatcher)
         }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -99,6 +113,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.closePopover = { [weak self] in self?.popover.performClose(nil) }
         store.onNewRequest = { [weak self] request in self?.showAttention(for: request) }
         store.onFinished = { [weak self] agent in self?.handleFinished(agent) }
+        // Item 6: the sound decision is made ONCE PER POLL (`AttentionRules.soundToPlay`), not
+        // once per event — `showAttention`/`handleFinished` below are for per-item UI effects
+        // only (opening the panel, a notification) and never touch `Sound` themselves, so several
+        // new requests or finishes arriving in the same poll still play at most one sound, and a
+        // finished agent plays `playFinished()` (it used to incorrectly reuse `playAttention()`,
+        // the "needs you" sound, via `handleFinished`).
+        store.onPollEvents = { [weak self] newRequestCount, finishedAgentCount in
+            guard let self, let sound = AttentionRules.soundToPlay(
+                newRequestCount: newRequestCount, finishedAgentCount: finishedAgentCount, soundOn: self.store.soundOn
+            ) else { return }
+            switch sound {
+            case .needsYou: Sound.playAttention()
+            case .finished: Sound.playFinished()
+            }
+        }
         notifier = Notifier(store: store) { [weak self] agentId in self?.openFromNotification(agentId: agentId) }
 
         store.objectWillChange
@@ -143,17 +172,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Defect 8: built fresh from `AppSettings`/`SessionController` every time the connection
     /// might have changed (launch, URL save, sign in/out, demo-override toggle) — demo mode (no
     /// URL yet, or the explicit `showDemoOverride` switch) or `HUDDLE_DEMO` means no services at
-    /// all (demo/signed-out, decided by `HuddleStore.resetFeedForCurrentConnection`).
-    private func buildServices() -> (FeedSource?, RequestResponder?) {
+    /// all (demo/signed-out, decided by `HuddleStore.resetFeedForCurrentConnection`). Item 1: the
+    /// real `AnswerSocket(baseURL:tokenProvider:)` (was the never-sending no-arg stub) and
+    /// `FeedClient(refreshedTokenProvider:)` (so a 401's retry uses a forced refresh, not the
+    /// token the server just refused). Item 2: one `PromptWatcher` per connection, same lifecycle.
+    private func buildServices() -> (FeedSource?, RequestResponder?, PromptWatching?) {
         guard DemoTeam.envVariant == nil, !settings.showDemoOverride,
               !settings.dashboardURL.isEmpty, let baseURL = URL(string: settings.dashboardURL) else {
-            return (nil, nil)
+            return (nil, nil, nil)
         }
-        let feedClient = FeedClient(baseURL: baseURL, transport: URLSessionTransport()) { [sessionController] in
+        let tokenProvider: @Sendable () async throws -> String = { [sessionController] in
             try await sessionController.validAccessToken()
         }
-        let answerSocket = AnswerSocket()
-        return (feedClient, answerSocket)
+        let feedClient = FeedClient(
+            baseURL: baseURL, transport: URLSessionTransport(),
+            refreshedTokenProvider: { [sessionController] in try await sessionController.refreshedAccessToken() },
+            tokenProvider: tokenProvider
+        )
+        let answerSocket = AnswerSocket(baseURL: baseURL, tokenProvider: tokenProvider)
+        let promptWatcher = PromptWatcher(baseURL: baseURL, tokenProvider: tokenProvider)
+        return (feedClient, answerSocket, promptWatcher)
     }
 
     private func openFromNotification(agentId: String) {
@@ -166,15 +204,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     /// D2: never takes keyboard focus (no `PanelFocus.focus` here) and never changes the screen
     /// if Johnny is already looking at an open request. D11: when the menu bar is hidden
-    /// (a full-screen app is in front), notify only — never open the panel then.
+    /// (a full-screen app is in front), notify only — never open the panel then. Item 6: the
+    /// sound itself is decided once per poll by `store.onPollEvents`, never here.
     private func showAttention(for request: HuddleRequest) {
         guard NSMenu.menuBarVisible() else {
             notifier?.notify(request)
             return
         }
-        // Defect 10: only when sound is on (`AttentionRules` is the home of this family of
-        // rules; the old code played the sound unconditionally, ignoring the setting entirely).
-        if store.soundOn { Sound.playAttention() }
         if popover.isShown {
             if !isCurrentlyShowingAnOpenRequest() { store.route = .list }
             return
@@ -187,11 +223,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.setPanelOpen(true)
     }
 
-    /// Defect 10: the sound still plays regardless of whether the panel is visible (same as
-    /// `showAttention`'s own sound), but the finished NOTIFICATION only goes out when the menu
-    /// bar is hidden (D11) — the panel itself already shows a finished row when it's visible.
+    /// Item 6: the finished sound (now `Sound.playFinished()`, once-per-poll via
+    /// `store.onPollEvents` — it used to incorrectly replay `playAttention()`, the "needs you"
+    /// sound, from here) is no longer decided in this function. The finished NOTIFICATION still
+    /// only goes out when the menu bar is hidden (D11) — the panel itself already shows a
+    /// finished row when it's visible.
     private func handleFinished(_ agent: HuddleAgent) {
-        if store.soundOn { Sound.playAttention() }
         guard !NSMenu.menuBarVisible() else { return }
         notifier?.notifyFinished(agent)
     }

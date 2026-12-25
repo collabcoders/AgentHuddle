@@ -364,6 +364,238 @@
 
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane prompts after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: PromptWatcher.swift written, never parsed or tested; askedSessionId(forLive:) has a wrong first branch.
+## 2026-12-25 18:09 — wire lane — DONE: r3-wire.md complete, Mac CI green
+- What changed: nothing further; this entry closes out `briefs/r3-wire.md`. Mac CI run
+  51826755675 on `8a1073d` is green: build (`TEST BUILD SUCCEEDED`), test (`Executed 226 tests,
+  with 0 failures`), server plugin (42 passed), headless app launch (8s), snapshots (13 PNGs).
+  Arithmetic: 217 (prior wire total, itself 205 base + 12 r2 additions) + 9 r3 additions = 226 —
+  2 `AgentCopy` field-survival tests, 3 sign-in-tracking/signed-out-halts `HuddleStoreTests`, 1
+  onChange-before-first-feed test, 3 `NotifierTests` (queue/refuse/withdraw). All 7
+  `r3-wire.md` items done (see the five entries below for the item-by-item detail and exact SHAs):
+  item 1 (THE BLOCKER — sign-in-in-progress tracking replaces the wrong `linkState != .connecting`
+  guard; a signed-out poll now halts timer+prompt watcher+clears `promptProblem`; `setPanelOpen`
+  respects the halt; `signInAction` only rebuilds services on actual success), item 2 (`onChange`
+  merges over the last RAW feed, never `self.feed`), items 3/4 (shared `AgentCopy` — `sessionId`
+  and the feed's own `updatedAt` both survive), item 5 (`Notifier` queues while permission is
+  pending), item 6 (class comment restored), item 7 (confirmed `AgentHuddleApp.swift:141`).
+  Self-caught along the way (not brief items, but real): an out-of-footprint pbxproj regen (fixed
+  by folding `AgentCopy` into an already-registered file, posted a `gotcha`) and a Task-scheduling
+  test flake in `NotifierTests` (same class of issue as r2's flake, same fix: `async` + a short
+  `Task.sleep`).
+- Current state: pushed, CI green, posted `done` to the swarm board (`done.wire.180909`). Ready
+  for the PM to merge. Noted, out of scope: `look`'s 17:59:42 contract for
+  `RequestRules.allowBlockedByUnseenCommand`/`allowBlockedHintText` + a `HuddleStore.
+  expandedCommandIds`/`setCommandExpanded` seam is explicitly "at the merge" — left for the PM's
+  integration pass, not this brief.
+- Next steps: none for this lane; PM merges `harness/20261225-152257-7eb7/wire` at `8a1073d`.
+- Blockers: none.
+
+## 2026-12-25 18:08 — wire lane — r3 step 6: fixed a Task-scheduling flake in NotifierTests
+- What changed: first Mac CI dispatch of the footprint fix (run 51826483757 on `9a919c5`) failed
+  one assertion: `testSecondNotificationQueuesWhileTheFirstGrantIsStillPendingThenBothPostOnGrant`
+  saw `[]` instead of `["r1", "r2"]`. Same root cause as the earlier `HuddleStoreTests` flake
+  (step 4 of r2's gates pass) — `Notifier.post`'s flush runs inside `Task { @MainActor in ... }`,
+  which is NEVER synchronous even when called from the MainActor already; the fake center's
+  `authorizationCompletion` closure is called directly from the (synchronous) test body, so the
+  flush `Task` hadn't been scheduled yet by the time the assertion ran. Made all three
+  `NotifierTests` methods `async` and added a 50ms `Task.sleep` after triggering
+  `authorizationCompletion`, so the already-started flush `Task` gets a turn first.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 191/191 (unaffected, Linux doesn't
+  compile this file's Mac-only body). Re-dispatching Mac CI on this fix next.
+- Next steps: push, dispatch CI, confirm green + test-count arithmetic, post `done`.
+- Blockers: none.
+
+## 2026-12-25 18:06 — wire lane — r3 step 5: footprint fix — moved AgentCopy, reverted pbxproj
+- What changed: `harness verify wire` flagged the earlier `AgentCopy.swift`-as-its-own-file
+  approach as OUT OF FOOTPRINT — regenerating `Agent Huddle.xcodeproj/project.pbxproj` to register
+  the new file touched a path outside this lane's claimed footprint (`harness brief wire` lists
+  exactly which files/dirs are claimed; the generated Xcode project isn't one of them for any
+  lane — it's reconciled centrally, not per-lane). Fix: moved `AgentCopy`'s definition into
+  `Core/Store/AnswerOutcome.swift` (already registered, already in-footprint, already the file
+  that calls it most) instead of its own file; deleted `Core/Store/AgentCopy.swift`; reverted the
+  pbxproj to its state at `7774197` (the commit before this round started touched it) via `git
+  checkout 7774197 -- "Agent Huddle.xcodeproj/project.pbxproj"`. Posted a `gotcha` to the board so
+  the other lanes don't hit the same trap.
+- Current state: `python3 Tools/gen_xcodeproj.py` against the reverted file tree now produces
+  BYTE-IDENTICAL output to the reverted pbxproj (`git diff --exit-code`: no drift, 62 app files —
+  matches the pre-this-round count). `swiftc -parse` clean. `bash Tools/test.sh` 191/191
+  (unchanged — same tests, just relocated). All 7 `r3-wire.md` items done, footprint-clean.
+- Next steps: `harness verify wire` again, push, dispatch Mac CI, confirm green + test-count
+  arithmetic, post `done`.
+- Blockers: none (self-resolved before it became one).
+
+## 2026-12-25 18:03 — wire lane — r3 step 4: item 5 (Notifier queues) + item 7 (confirmed)
+- What changed (`briefs/r3-wire.md` item 5): `App/Shell/Notifier.swift`'s `askedPermission: Bool`
+  replaced with `PermissionState { unknown, asking, granted, denied }` + `pendingNotifications:
+  [UNNotificationRequest]`. The bug: `askedPermission` flipped true the instant the FIRST `post`
+  called `requestAuthorization` — a SECOND request arriving while that OS dialog was still open
+  saw "already asked" and posted immediately via `center.add`, racing (and normally losing to) the
+  still-pending real grant, so it was silently dropped. Now `.unknown`/`.asking` both queue;
+  `.granted` posts straight away; `.denied` never posts again this session; the first call's
+  `requestAuthorization` completion flips the state and flushes the WHOLE queue (posts all if
+  granted, none if refused). `removeAnswered` also prunes `pendingNotifications` for any id it
+  withdraws — a request answered while its notification was still queued must never post once the
+  grant finally arrives. New Mac-only `NotifierTests` (appended to `AttentionRulesTests.swift`,
+  same `#if canImport(HuddleCore)` split as `HuddleStoreTests`): a `FakeNotificationCenter` holds
+  the authorization completion instead of calling it, so a test controls exactly when the "grant"
+  arrives — no real `UNUserNotificationCenter`, no sound, no system prompt, every `HuddleStore` on
+  `AppSettings.throwawaySuite()` (never `.standard`). 3 tests: second notification queues then
+  both post on grant; nothing ever posts once refused (including a third notification after the
+  refusal); `removeAnswered` drops a queued one before its grant arrives.
+  Item 7: confirmed — `App/AgentHuddleApp.swift:141`, `store.start()`, called unconditionally in
+  `applicationDidFinishLaunching` (after the `HUDDLE_SNAPSHOT_DIR`/`HUDDLE_CI_HEADLESS` early
+  returns) right after `updateButton()`; `HuddleStore.start()` itself no-ops unless `feedSource !=
+  nil`, so with a saved URL (a real `feedSource` from `buildServices()`) this line genuinely
+  begins polling at launch. No code change needed for item 7.
+- Current state: `swiftc -parse` clean on `Notifier.swift`/`AttentionRulesTests.swift`. `bash
+  Tools/test.sh` 191/191 (unchanged — the 3 new tests are Mac-only). `python3
+  Tools/gen_xcodeproj.py` + `git diff --exit-code` on the pbxproj: no drift (no new files this
+  step). All 7 `r3-wire.md` items now done.
+- Next steps: `harness verify wire`, push, dispatch Mac CI, confirm green with the test-count
+  arithmetic, post `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 18:01 — wire lane — r3 step 3: item 2 — merge over the last RAW feed, not self.feed
+- What changed (`briefs/r3-wire.md` item 2): new `lastRawFeed: HuddleFeed?` — the server's raw
+  feed from the most recent successful poll, never anything already merged with prompts.
+  `applyNewFeed` now stores it before merging; `attachPromptWatcher`'s `onChange` merges
+  `lastPrompts` over `lastRawFeed` instead of `self.feed` (the bug: `self.feed` already carries
+  whatever a PREVIOUS merge placed on it, and `PromptRules.merging` leaves an agent absent from
+  the `prompts` dictionary untouched rather than explicitly clearing it — a request answered in
+  Slack would keep its stale Allow/Deny card forever, since merging over the already-merged
+  `self.feed` can never remove something `self.feed` itself still carries). Corrected the wrong
+  doc comment (claimed `onChange` merges "over the currently displayed feed"). Before the first
+  feed ever arrives (`lastRawFeed` nil), `onChange` only remembers the prompts, same as the brief
+  asks. Reset `lastRawFeed = nil` in `configure` alongside `lastPrompts`/`promptProblem`.
+  `PromptRules.merging` is still this worktree's stub (prompts' real merge lives on their own
+  branch, not yet integrated here per the brief), so the actual "a stale prompt clears" behaviour
+  isn't demonstrable yet — added `testOnChangeBeforeAnyPollOnlyStoresThePromptsAndNeverTouchesThe
+  Feed` (what IS testable here) plus a code comment spelling out the exact 3-step test to add once
+  the real merge lands (poll with empty raw requests -> onChange attaches a prompt -> poll AGAIN
+  with the same empty raw shape, no new onChange -> assert the prompt is gone), for the PM's
+  integration pass.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 191/191 (unchanged — new coverage is
+  one Mac-only `HuddleStoreTests` case). Items 5, 7 of `r3-wire.md` still open.
+- Next steps: item 5 (`Notifier` queues notifications while permission is being asked), item 7
+  (confirm + cite), then harness verify + Mac CI. Noted but out of scope for this brief: `look`
+  posted a new contract (17:59:42) for `RequestRules.allowBlockedByUnseenCommand`/
+  `allowBlockedHintText` + a `HuddleStore.expandedCommandIds`/`setCommandExpanded` seam, explicitly
+  "at the merge" (the PM's integration pass) — not an item in `r3-wire.md`, left for then.
+- Blockers: none.
+
+## 2026-12-25 18:00 — wire lane — r3 step 2: item 1 (THE BLOCKER) — sign-in tracking
+- What changed (`briefs/r3-wire.md` item 1): `HuddleStore` gains `signInAttempts` (a COUNT, not a
+  bool — a cancelled attempt's cleanup running after a newer one began must not clear the newer
+  one's state) + `isSigningIn`/`beginSignIn()`/`endSignIn()`. `poll()`'s catch now guards on
+  `isSigningIn` instead of the r2 fix's `linkState != .connecting` (board contract, queen 17:51:
+  `.connecting` does NOT mean a sign-in is running — it also covers first load, a URL save, or a
+  demo switch; the old guard therefore never fired on launch-without-a-session, sign-out, or a
+  cancelled/failed sign-in, since `resetFeedForCurrentConnection`/`configure` already set
+  `.connecting` before that first poll ever ran). A real signed-out result now also halts: `stop()`
+  (timer + in-flight poll task), `promptWatcher?.stop()`, `promptProblem = nil` — nothing to poll
+  without a session, and a later poll would just overwrite the sign-in error with more noise.
+  `setPanelOpen` no longer resumes the timer while `linkState == .signedOut` (opening/focusing the
+  panel must not silently restart dead polling); `configure` (sign-in success) and `refreshNow`
+  (Retry) still work since neither goes through that guard. `AgentHuddleApp.swift`'s
+  `signInAction` wraps `sessionController.signIn()` with `beginSignIn`/`endSignIn`, and only calls
+  `connectionChanged()` when `store.linkState == .live` afterward (was unconditional — wiped a
+  failed/cancelled sign-in's error sentence the instant `signIn()` returned, since
+  `onStateChange(.live)` is the one state `signIn()` reports synchronously on success, before
+  returning, so reading `linkState` right after `await` is a reliable success signal).
+- Current state: `swiftc -parse` clean on `HuddleStore.swift`/`AgentHuddleApp.swift`/
+  `StoreRulesTests.swift`. `bash Tools/test.sh` 191/191 (unchanged — the new coverage is 3
+  Mac-only `HuddleStoreTests`: halts polling + stops the prompt watcher + Retry resumes;
+  signed-out never overrides an actually-running sign-in; `endSignIn` is a count). Items 2, 5, 7
+  still open.
+- Next steps: item 2 (keep the last raw feed from the server; merge `onChange` and polls over
+  that, not over `self.feed`), item 5 (`Notifier` queues while permission is being asked), item 7
+  (confirm + cite `store.start()`'s exact call site), then harness verify + Mac CI.
+- Blockers: none.
+
+## 2026-12-25 17:58 — wire lane — r3 step 1: items 3, 4, 6 (shared AgentCopy, class-comment placement)
+- What changed (PM review of `02b451b`, `briefs/r3-wire.md`): item 6 — the `PromptWatching`
+  protocol's doc comment had merged into `HuddleStore`'s own class comment (no blank line between
+  them in `02b451b`, so both attached to `PromptWatching`, leaving `HuddleStore` undocumented);
+  reordered so `PromptWatching`+its comment come first, then `HuddleStore`'s original comment
+  sits directly above the class again. Items 3/4 — new `Core/Store/AgentCopy.swift`:
+  `AgentCopy.withRemainingRequests(_:removing:)`, one shared copy both
+  `AnsweredRequestFilter.removingAnswered` and `HuddleStore.removeRequestFromFeed` now call
+  instead of each hand-rebuilding a `HuddleAgent` with its own field list — both had silently
+  dropped `sessionId` (item 3: detaches the agent from the prompt watcher's attachment point) and
+  `removeRequestFromFeed` additionally stamped `updatedAt` with the Mac's own clock instead of the
+  feed's own (item 4 — dismissals compare against the feed's clock, defect 13). Regenerated
+  `Agent Huddle.xcodeproj/project.pbxproj` (`python3 Tools/gen_xcodeproj.py`, 63 app files, was 62)
+  since this added a new file.
+- Current state: `swiftc -parse` clean on all three touched Swift files. `bash Tools/test.sh`
+  191/191 (+2 new: `testWithRemainingRequestsCarriesEveryOtherFieldForward` — full-field agent,
+  asserts every field but `requests`/`state` survives; `testWithRemainingRequestsReturnsTheSame
+  AgentWhenNothingMatches`). Items 1, 2, 5, 7 of `r3-wire.md` still open.
+- Next steps: item 1 (the blocker — sign-in-in-progress tracking + poll's signed-out halt), then
+  item 2 (keep the last raw feed, merge `onChange`/polls over that), item 5 (`Notifier` queues
+  while permission is being asked), item 7 (confirm + cite `store.start()`'s call site), then
+  harness verify + Mac CI.
+- Blockers: none.
+
+## 2026-12-25 17:48 — wire lane — DONE: Mac CI green, brief complete
+- What changed: nothing further; this entry closes out the brief
+  (`/opt/data/projects/agent-huddle-work/briefs/r2-wire-full.md`), all 10 items landed across
+  SHAs `1af1d5b`, `a8cca53`, `2d160c4`, `dcd8f88` (see the three entries below for the
+  item-by-item detail). Mac CI run 51824181147 on `dcd8f88` is green: build (`TEST BUILD
+  SUCCEEDED`), test (`Executed 217 tests, with 0 failures`), server plugin (42 passed), headless
+  app launch (8s, no crash), snapshots (13 PNGs rendered). Arithmetic: base 205 (the merged tree
+  before this lane's test additions) + 12 wire additions = 217 — 1 in `AttentionRulesTests`
+  (a short-question notification-body case), 5 in `StoreRulesTests` (`canDeny` vs. a question +
+  4 `LinkStateErrorRules` cases), 6 new `HuddleStoreTests` (Mac-only, item 10). Confirmed the
+  store tests use fakes only: `FakeFeedSource`/`FakeResponder`/`FakePromptWatcher` are in-memory,
+  no `URLSession`/`NSSound`/`UNUserNotificationCenter` anywhere in the file; every `HuddleStore`
+  in the new tests is constructed on `AppSettings(suite: AppSettings.throwawaySuite())` (grepped —
+  the only `AppSettings(` construction in the file), never `.standard`, so none of them touch the
+  owner's real `UserDefaults`, play a sound, or pop a system notification prompt.
+- Current state: pushed, CI green, posted `done` to the swarm board
+  (`done.wire.174856`). Ready for the PM to merge.
+- Next steps: none for this lane; PM merges `harness/20261225-152257-7eb7/wire` at `dcd8f88`.
+- Blockers: none.
+
+## 2026-12-25 17:47 — wire lane — step 4: fixed a flaky test found by the first real Mac CI compile
+- What changed: dispatched Mac CI (run 51823939321) on `2d160c4` — the first real compile of all
+  of wire's App/UI changes plus `HuddleStoreTests`. Build green (`TEST BUILD SUCCEEDED`); Test
+  failed exactly one assertion: `testHandleKeyIgnoredForEveryKeyWhileAnAnswerIsSending` saw
+  `responder.calls.count == 0`, not `1`. Not a real bug — `respond()` sets `.sending`
+  synchronously (what the key-guards correctly rely on, and did pass), but it only actually calls
+  `responder.respond(to:with:)` once the `Task` it starts gets scheduled by the cooperative
+  thread pool; the test asserted the call count immediately after the four `handleKey` calls with
+  no `await` in between, racing that scheduling. Added a 30ms `Task.sleep` before that one
+  assertion so the already-started `Task` gets a turn first.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 189/189 (Linux, unaffected — this
+  bug only showed up on the real Mac XCTest run, never on Linux, since `HuddleStoreTests` doesn't
+  compile there). Re-dispatching Mac CI on this fix next.
+- Next steps: push, dispatch CI again, confirm green with the matching test count arithmetic
+  (base 205 + wire's additions), post `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 17:44 — wire lane — step 3: item 10 polish (realSettings helper), verified on Linux
+- What changed: polish pass on the `HuddleStoreTests` section PM committed as `e2461e9` (wip,
+  unverified) — added a `realSettings()` helper (throwaway `UserDefaults` suite +
+  `dashboardURL` set) and switched every test that hands `HuddleStore` a real fake `FeedSource`
+  to use it, instead of a bare throwaway-suite settings with no URL. Without a saved URL,
+  `resetFeedForCurrentConnection` puts the store in `.demo` regardless of which `feedSource` it
+  was given (the empty-URL branch in that function doesn't look at `feedSource` at all) — every
+  assertion still happened to hold either way (a successful fetch overwrites `.demo` -> `.live`
+  before any assertion ran), but `realSettings()` matches what `AppDelegate.buildServices()`
+  actually requires before it builds a real `FeedSource`, so the tests exercise the same
+  precondition production code does. All six `HuddleStoreTests` still use only the throwaway
+  `UserDefaults` suite (`AppSettings.throwawaySuite()`, a fresh random suite name, never
+  `.standard`) — none of them, nor `FakeFeedSource`/`FakeResponder`/`FakePromptWatcher`, touch a
+  real network, `NSSound`, `UNUserNotificationCenter`, or the owner's real `UserDefaults`.
+- Current state: `swiftc -parse` clean on `StoreRulesTests.swift`. `bash Tools/test.sh` 189/189
+  (Linux `HuddleCore` package; the new `HuddleStoreTests` class is inside the `#else` branch and
+  only compiles under Xcode on the Mac — this is still its first real compile). `harness verify
+  wire` next, then pushing to dispatch Mac CI for the actual build+test of these files.
+- Next steps: `harness verify wire`, push, confirm Mac CI green, post `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 17:41 — PM (Johnny5), saving lane wire after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: HuddleStoreTests added to StoreRulesTests.swift, never compiled on the Mac.
 - Current state: not mergeable.
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
@@ -873,6 +1105,75 @@
 - Current state: not mergeable.
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
+
+## 2026-12-25 15:40 — wire lane — step 2: real services, prompts wiring, remaining defects (1,2,4,5,6,7,9)
+- What changed (`briefs/r2-wire-full.md`): `App/AgentHuddleApp.swift`'s `buildServices()` now
+  returns `(FeedSource?, RequestResponder?, PromptWatching?)` and builds the REAL
+  `AnswerSocket(baseURL:tokenProvider:)` (item 1 — was the never-sending no-arg stub),
+  `FeedClient(refreshedTokenProvider: sessionController.refreshedAccessToken, tokenProvider:
+  sessionController.validAccessToken)`, and one `PromptWatcher(baseURL:tokenProvider:)` per
+  connection (item 2). `App/HuddleStore.swift`: new `PromptWatching` protocol +
+  `extension PromptWatcher: PromptWatching {}` (a structural seam onto the prompts lane's frozen
+  concrete class, same trick as `SessionControllerError: SignedOutError`, so a fake can stand in
+  for tests without touching that lane's file); `configure`/`init` take a `promptWatcher` param;
+  `attachPromptWatcher` stops the old one and wires `onChange` (re-merges `PromptRules.merging`
+  over the CURRENTLY DISPLAYED feed through the same `applyMergedFeed` pipeline a poll uses, so a
+  prompt shows at once and — because the next poll's merge diffs against that same already-merged
+  `feed` — never fires `onNewRequest` twice) and `onProblem` (new `@Published promptProblem`,
+  item 2's one visible line that never hides the list). `applyNewFeed`/`applyMergedFeed` split:
+  the poll path merges prompts BEFORE `FeedDiff` and calls `promptWatcher.watch(sessionIds:
+  PromptRules.sessionIds(in:))` after every feed (item 2); the shared tail (defect-4 filtering,
+  diff, per-item callbacks) now also fires a new `onPollEvents(newRequestCount:finishedAgentCount:)`
+  exactly once per call (item 6 — a sound decision must happen once per poll, not once per event).
+  `poll()`'s catch now calls `LinkStateErrorRules.isSignedOut` (step 1's new pure function,
+  item 3) and skips the `.signedOut` overwrite while `linkState == .connecting` (item 4: a poll
+  racing a sign-in attempt must not stomp `.connecting`). `respond`'s `.alreadyResolved` branch
+  now calls a new `applyAlreadyAnsweredOutcome` — shown 2s then removed like a sent answer, its id
+  remembered the same way (item 5: it used to sit on the card forever, uncleared).
+  `App/Shell/Notifier.swift`: first notification waited for the real `requestAuthorization`
+  grant before posting (step 1 shipped the 80-char/ellipsis half of item 7; this is the race
+  half). `UI/HuddleRoot.swift`: removed the per-event `Sound.playAttention()` calls from
+  `AppDelegate.showAttention`/`handleFinished`, replaced with one `store.onPollEvents` closure
+  using `AttentionRules.soundToPlay` + `Sound.playAttention()`/`playFinished()` (item 6 — a
+  finished agent used to incorrectly replay the "needs you" sound via `handleFinished`, never
+  `playFinished()`); added `promptProblemLine` (item 2's visible line) and scroll-position-aware
+  fade (`ScrollBottomKey` preference, item 9 — the fade used to show even once Johnny had
+  scrolled all the way to the bottom, since it only ever checked total content height).
+- Current state: `bash Tools/test.sh` 189/189 (unchanged this commit — these are App/UI files,
+  Mac-only, not part of the Linux `HuddleCore` package; `swiftc -parse` clean on all four touched
+  files: `HuddleStore.swift`, `AgentHuddleApp.swift`, `HuddleRoot.swift`, `Notifier.swift`).
+  `bash Tools/test-server.sh` unaffected (3/3, not re-run this commit — no server file touched).
+  Item 10 (Mac-only `HuddleStore` tests with fakes) is next, then CI.
+- Next steps: add Mac-only `HuddleStoreTests` (fakes for `FeedSource`/`RequestResponder`/
+  `PromptWatching`) to `StoreRulesTests.swift`, re-run Linux gates, push, dispatch Mac CI.
+- Blockers: none.
+
+## 2026-12-25 15:33 — wire lane — step 1: AllowDenyRules/LinkStateErrorRules/notification truncation
+- What changed (items 3, 7, 8 of `briefs/r2-wire-full.md`): `Core/Store/AnswerOutcome.swift`'s
+  `AllowDenyRules.canAllow`/`canDeny` now delegate to `RequestRules.showsAllowButton`/
+  `showsDenyButton` (requests lane's frozen signatures) instead of keeping their own copy —
+  `canDeny`'s copy was missing the `kind == .permission` check, so the `D` key could deny a
+  QUESTION whose `choices` happened to include the literal string `"deny"` (item 8).
+  `Core/Store/PollingRules.swift`: new `LinkStateErrorRules.isSignedOut(_:)` — `is
+  SignedOutError` alone never matched a feed error (`FeedClientError` deliberately doesn't
+  conform, per that file's own doc comment), so this matches `FeedClientError.signedOut`
+  directly too (board contract: until lane `auth` lands `FeedClientError.isSignedOut`). Not yet
+  wired into `HuddleStore.poll()` — next commit. `Core/Rules/AttentionRules.swift`:
+  `notificationBody` now caps a QUESTION's text at 80 characters too (it used to show in full,
+  unbounded) and cut text always ends with "…" (item 7) — renamed `truncatedCommand` to
+  `truncated` since it now applies to both branches (no other file called the old name).
+  `App/Shell/Notifier.swift`'s "ask after grant" half of item 7 is still open — next commit.
+  Tests: `AttentionRulesTests.swift` rewritten for the new truncation (ellipsis, question also
+  capped); `StoreRulesTests.swift` +5 (`canDeny` vs. a question, 4 `LinkStateErrorRules` cases).
+- Current state: `bash Tools/test.sh` 189/189 (was 184 pre-this-commit — the repo's Linux-visible
+  baseline in this freshly-cut worktree; Mac-only sections add more on CI). `bash
+  Tools/test-server.sh` not yet re-run this commit (untouched by these files). Remaining brief
+  items (1 real services, 2 prompts wiring, 4 connecting-not-signed-out guard, 5 already-answered
+  2s hold, 6 one-sound-per-poll, 7's Notifier half, 9 fade-at-scroll-bottom, 10 Mac HuddleStore
+  tests) are next, in `HuddleStore.swift`/`AgentHuddleApp.swift`/`Notifier.swift`/`HuddleRoot.swift`.
+- Next steps: wire real services + prompts into `HuddleStore`/`AgentHuddleApp`, fix `Notifier`'s
+  grant race, fix the scroll-aware fade, add Mac-only `HuddleStore` tests, then CI.
+- Blockers: none.
 
 ## 2026-12-25 15:35 — PM (Johnny5), after merging the nine lanes
 - What changed: run 20261225-144714-21a1 merged and pushed (`e8ca56f`). Its harness test gate stayed red only because `build` cannot run on Linux; the Mac build of the same commit is green (run 51805901085). Now pinned for the next run: `HuddleAgent.session_id`, stubs `PromptRules`/`PromptWatcher`, `SessionController.refreshedAccessToken()`, `FeedClient(refreshedTokenProvider:)`.

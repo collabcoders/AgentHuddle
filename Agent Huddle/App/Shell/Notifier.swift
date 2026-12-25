@@ -31,7 +31,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private let centerProvider: () -> NotificationCentering?
     /// Ids of notifications this instance has posted and not yet withdrawn (`AttentionRules.idsToWithdraw`).
     private var deliveredIds = Set<String>()
-    private var askedPermission = false
+    /// Round-3 item 5: a plain `askedPermission` bool conflated "the question was ASKED" with
+    /// "the question was ANSWERED" — it flipped true the instant the first `post` called
+    /// `requestAuthorization`, so a second request arriving while the OS dialog was still on
+    /// screen took the "already asked" branch and posted immediately, before the grant (or
+    /// refusal) actually arrived, racing (and usually losing to) the real permission state.
+    private enum PermissionState { case unknown, asking, granted, denied }
+    private var permissionState: PermissionState = .unknown
+    /// Notifications queued while `permissionState == .asking`; flushed (all posted) once
+    /// granted, dropped entirely (none posted) once denied. `removeAnswered` also prunes this —
+    /// a request answered while its notification was still queued must never be posted once the
+    /// grant finally arrives.
+    private var pendingNotifications: [UNNotificationRequest] = []
 
     private static var isHeadless: Bool {
         let env = ProcessInfo.processInfo.environment
@@ -56,30 +67,28 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     }
 
     /// A permission or question prompt waiting on Johnny: posts the agent's title and what it
-    /// needs (`AttentionRules.notificationBody` — at most 80 characters of a command, never the
-    /// full thing). No Allow/Deny action on the notification in v1: he has to open the app and
-    /// see the whole command before acting, so no `UNNotificationCategory` is registered.
+    /// needs (`AttentionRules.notificationBody` — at most 80 characters of a command/question,
+    /// never the full thing). No Allow/Deny action on the notification in v1: he has to open the
+    /// app and see the whole command before acting, so no `UNNotificationCategory` is registered.
     func notify(_ request: HuddleRequest) {
         guard let center = centerProvider() else { return }
-        requestPermissionIfNeeded(center)
         let content = UNMutableNotificationContent()
         content.title = store.agent(request.agentId)?.title ?? "Agent Huddle"
         content.body = AttentionRules.notificationBody(for: request)
         content.userInfo = ["agentId": request.agentId]
-        center.add(UNNotificationRequest(identifier: request.id, content: content, trigger: nil), withCompletionHandler: nil)
+        post(UNNotificationRequest(identifier: request.id, content: content, trigger: nil), on: center)
         deliveredIds.insert(request.id)
     }
 
     /// The "an agent finished" notification (D11).
     func notifyFinished(_ agent: HuddleAgent) {
         guard let center = centerProvider() else { return }
-        requestPermissionIfNeeded(center)
         let content = UNMutableNotificationContent()
         content.title = agent.title
         content.body = "Finished"
         content.userInfo = ["agentId": agent.id]
         let identifier = "finished-\(agent.id)-\(agent.updatedAt)"
-        center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil), withCompletionHandler: nil)
+        post(UNNotificationRequest(identifier: identifier, content: content, trigger: nil), on: center)
     }
 
     /// Withdraws notifications whose request is gone (answered elsewhere, e.g. in Slack). Called
@@ -93,12 +102,40 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         guard !gone.isEmpty else { return }
         center.removeDeliveredNotifications(withIdentifiers: Array(gone))
         deliveredIds.subtract(gone)
+        // Item 5: a request answered while its notification was still queued (permission not yet
+        // resolved) must never be posted once the grant finally arrives.
+        pendingNotifications.removeAll { gone.contains($0.identifier) }
     }
 
-    private func requestPermissionIfNeeded(_ center: NotificationCentering) {
-        guard !askedPermission else { return }
-        askedPermission = true
-        center.requestAuthorization(options: [.alert]) { _, _ in }
+    /// Item 7's race fix (the very first notification must wait for the real grant) plus item 5
+    /// (a SECOND notification arriving while that first grant is still pending must queue, not
+    /// post immediately and lose the race itself): `.unknown` asks and queues; `.asking` just
+    /// queues (the first call's `requestAuthorization` completion flushes everything queued);
+    /// `.granted` posts straight away; `.denied` never posts again, ever, this session.
+    private func post(_ notificationRequest: UNNotificationRequest, on center: NotificationCentering) {
+        switch permissionState {
+        case .granted:
+            center.add(notificationRequest, withCompletionHandler: nil)
+        case .denied:
+            break
+        case .asking:
+            pendingNotifications.append(notificationRequest)
+        case .unknown:
+            permissionState = .asking
+            pendingNotifications.append(notificationRequest)
+            center.requestAuthorization(options: [.alert]) { [weak self] granted, _ in
+                Task { @MainActor in
+                    guard let self else { return }
+                    self.permissionState = granted ? .granted : .denied
+                    let queued = self.pendingNotifications
+                    self.pendingNotifications = []
+                    guard granted else { return }
+                    for queuedRequest in queued {
+                        center.add(queuedRequest, withCompletionHandler: nil)
+                    }
+                }
+            }
+        }
     }
 
     /// Clicking a notification opens that agent — the only action available (no Allow button).
