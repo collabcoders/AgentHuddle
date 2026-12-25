@@ -11,6 +11,32 @@
 
 ## Log
 
+## 2026-12-25 — lane `detail` — header/checklist/terminal to the brief
+- What changed (files owned by `detail` only): `Core/Presentation/DetailText.swift` gained
+  `visibleSteps(_:limit:)` — a pure, tested window function that keeps the running step (and its
+  surroundings) on screen instead of silently truncating a long checklist, falling back to the
+  last `limit` steps when nothing is running; `hiddenEarlierLabel(_:)` for the "N earlier" row;
+  `commandLine(_:)`/`outputLines(_:limit:)` replacing the old single-string `terminalLines` so the
+  Terminal panel can show up to 5 lines of real output, always the LAST lines (split on `\n`).
+  `UI/Detail/Checklist.swift`: now takes `compact`, applies the window (limit 8, or 4 in compact —
+  matches the MIT source's shortening) and renders the "N earlier" row above the list when steps
+  are hidden. `UI/Detail/TerminalPanel.swift`: added the `Terminal` label with its icon as its own
+  header row (was an overlay on top of the text, which could run text under the icon on long
+  output — now icon and text never share a line) and switched to `commandLine`/`outputLines`.
+  `UI/Detail/TerminalPanel.swift`'s `DetailScreen`: checklist is now unconditional (it already
+  renders "No steps yet" itself) — compact mode only shortens it per the brief, it no longer
+  vanishes entirely; the terminal panel still fully hides in compact, per the brief. `Agent
+  HuddleTests/DetailTextTests.swift`: rewritten/extended for all of the above (window at/under/
+  over limit, running step near start/middle/end, no running step, output truncation, label
+  format) — net +11 tests.
+- Current state: `bash Tools/test.sh` 79/79 (was 68 base-contract-pin), `bash Tools/test-server.sh`
+  3/3, `swiftc -parse` clean on all three touched UI files. Nothing else in the footprint touched;
+  `git status` shows only the 4 owned files. Dispatching Mac CI next.
+- Next steps: CI dispatch + wait, download snapshots, compare `detail`/`permission-detail`/
+  `team-request` screens to `docs/reference/sheet.jpg`, post `done` on the board.
+- Blockers: none. No cross-lane contract needed — detail only consumes frozen `Core/Contract`
+  types and `HuddleStore`/`Components`/`RequestCard` already pinned by other lanes' contracts.
+
 ## 2026-12-25 14:50 — PM (Johnny5), review of round 2
 - What changed: contract pins before the lanes start. `HuddleAgent.working_since` (crossed-off rows need it), `RequestResponder` returns an `AnswerReceipt`, `HuddleStore.staleAge` (age of the feed, not of the row) and `connectionChanged`. The `AnswerSocket` stub now throws instead of reporting an unsent answer as allowed.
 - Current state: PM re-ran the test and server gates; ready to merge to `main` once CI is green on this commit.

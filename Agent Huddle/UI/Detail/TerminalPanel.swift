@@ -6,10 +6,21 @@ struct TerminalPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            ForEach(Array(DetailText.terminalLines(snapshot).enumerated()), id: \.offset) { index, line in
-                Text(line)
-                    .foregroundStyle(index == 0 ? Color.huddleLime : Color.white.opacity(0.7))
-                    .lineLimit(5)
+            // Label row first so the icon never sits over the command/output text below it.
+            HStack(spacing: 4) {
+                Image(systemName: "terminal")
+                    .font(.system(size: 10))
+                Text("Terminal")
+                    .font(.system(size: 10, weight: .semibold))
+                    .tracking(0.4)
+            }
+            .foregroundStyle(Color.huddleFaint)
+            Text(DetailText.commandLine(snapshot))
+                .foregroundStyle(Color.huddleLime)
+                .lineLimit(2)
+                .truncationMode(.tail)
+            ForEach(Array(DetailText.outputLines(snapshot).enumerated()), id: \.offset) { _, line in
+                Text(line).foregroundStyle(Color.white.opacity(0.7))
             }
         }
         .font(.system(size: 10.5, design: .monospaced))
@@ -17,12 +28,6 @@ struct TerminalPanel: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.huddleInset))
-        .overlay(alignment: .topTrailing) {
-            Image(systemName: "terminal")
-                .font(.system(size: 10))
-                .foregroundStyle(Color.huddleFaint)
-                .padding(8)
-        }
     }
 }
 
@@ -49,9 +54,9 @@ struct DetailScreen: View {
             if let request {
                 RequestCard(request: request, agent: agent)
             }
-            if !store.compact {
-                Checklist(agent: agent)
-            }
+            // Checklist is always shown (it handles its own "No steps yet" state); compact mode
+            // only shortens it (MIT source), it never disappears — unlike the terminal panel.
+            Checklist(agent: agent, compact: store.compact)
             if let terminal = agent.terminal, !store.compact {
                 TerminalPanel(snapshot: terminal)
             }
