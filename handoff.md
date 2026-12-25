@@ -11,6 +11,30 @@
 
 ## Log
 
+## 2026-12-25 20:35 — server lane round 3 item 2: redact() class coverage — attack.py 0/84
+- What changed: `redact()` now runs `_CLI_FLAG_SECRET_RE`/`_BARE_KV_SECRET` BEFORE Hermes (its own
+  env-assignment pass stops at the first whitespace, so a QUOTED value containing a space —
+  `password="P@ss w0rd!..."`, `--password "value with space"` — came back only partially masked
+  if Hermes saw it first; checked directly). New dedicated patterns for every shape `attack.py`
+  found: sshpass (both quoting styles), mysql/mysqldump/psql glued `-p` (with a negative
+  lookbehind fix — the bare `-p` was matching the SECOND `-p` inside `--password` itself,
+  replacing the flag and leaving the real value after the space untouched), lftp's comma-password,
+  htpasswd's trailing arg, a CLI long-flag pattern (`--password VALUE`, space form), a SAS/Azure
+  `sig=` query param, a Slack webhook URL, a "the password is X" sentence form, an XML sensitive
+  element, and JSON `code`/`code_verifier`. `_BARE_KV_SECRET`'s/`_JSON_KV_SECRET`'s keyword sets
+  now use bare `pass` (subsuming password/passwd/passphrase/anypass as a word or name part, per
+  the brief's own phrasing) instead of listing each form. Every vendor prefix in `_SECRET_PATTERNS`
+  dropped its minimum body length to 4+ (was 10-30+) so a CUT-OFF prefix (a log tail stopping
+  mid-token) still gets fully redacted; added `shpat_`/`SG.`/`ya29.`/`dop_v1_`/`gitlab_`/`glpat-`/
+  `sk-proj-`/`rk_live_`/`xapp-`/`npm_`/`hf_`, missing before. 16 new regression tests (own
+  concatenation-built fakes, distinct from `attack.py`'s own seed/values) lock in every class.
+- Current state: `attack.py` — **84 cases, leaking: 0; over-redacted: []** — with BOTH
+  `/opt/hermes/.venv/bin/python3` and the project's own venv interpreter. `bash Tools/test-server.sh`
+  91/91 green, both with Hermes importable and with it import-blocked (Mac-CI simulation).
+- Next steps: items 3-7 (fail-closed free text, working_since drift, PM title dedup, slug
+  prettify, group ordering), then the real-box counts, docs, gates, CI, `done`.
+- Blockers: none.
+
 ## 2026-12-25 20:10 — server lane round 3 item 1: withhold, don't mask, for tool-call content
 - What changed: PM's own `attack.py` run (18/84 leaking: sshpass, mysql -p, lftp, htpasswd, curl
   glued -u, cut vendor prefixes, SAS sig, Slack webhook, "password is X" sentences, XML, JSON

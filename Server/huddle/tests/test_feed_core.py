@@ -200,6 +200,119 @@ def test_redact_fails_closed_without_the_real_redactor(monkeypatch):
     assert _no_leak(value, feed_core.redact(f"MY_SECRET={value}"))
 
 
+# ------------------------------------------------- round 3 item 2: redact() class coverage
+#
+# Locks in the gap `attack.py` found (18/84 leaking) and the fix: every case below is built by
+# concatenation with its own distinct seed/value, never imported from attack.py.
+
+def test_redact_sshpass_both_quoting_styles():
+    secret = "sshsecret1234"
+    assert _no_leak(secret, feed_core.redact(f"sshpass -p {secret} ssh host"))
+    assert _no_leak(secret, feed_core.redact(f"sshpass -p '{secret}' ssh host"))
+
+
+def test_redact_mysql_family_dash_p_glued():
+    secret = "mysqlsecret99"
+    assert _no_leak(secret, feed_core.redact(f"mysql -u root -p{secret} db"))
+    assert _no_leak(secret, feed_core.redact(f"mysqldump -u root -p{secret} db > out.sql"))
+    assert _no_leak(secret, feed_core.redact(f"psql -U admin -p{secret} mydb"))
+
+
+def test_redact_mysqldump_password_flag_not_confused_with_dash_p():
+    """Regression: `_DB_DASH_P_RE`'s bare `-p` once matched INSIDE `--password` (the second `-p`
+    of `--password`), replacing the flag itself and leaving the real value after the space
+    untouched. A negative lookbehind now keeps it from firing there."""
+    secret = "longformsecret7"
+    out = feed_core.redact(f"mysqldump --password {secret} db")
+    assert _no_leak(secret, out)
+    assert "--password" in out or "[redacted]" in out
+
+
+def test_redact_lftp_comma_password():
+    secret = "lftpsecret42"
+    assert _no_leak(secret, feed_core.redact(f"lftp -u myuser,{secret} ftp://host"))
+
+
+def test_redact_htpasswd_trailing_password():
+    secret = "htpwsecret7"
+    assert _no_leak(secret, feed_core.redact(f"htpasswd -b /etc/pw myuser {secret}"))
+
+
+def test_redact_cli_long_flag_with_quoted_spaced_value():
+    """`--password "value with a space"` — a space-separated long flag whose quoted value itself
+    contains whitespace; Hermes' own env-assignment pass stops at the first space and only
+    partially masks this if it runs first (checked directly), so this module's own pattern runs
+    before Hermes."""
+    secret = "spacey value 123"
+    assert _no_leak(secret, feed_core.redact(f'--password "{secret}" db'))
+    assert _no_leak(secret, feed_core.redact(f"--api-key '{secret}' run"))
+
+
+def test_redact_bare_assignment_with_quoted_spaced_value():
+    secret = "P@ss w0rd!9"
+    assert _no_leak(secret, feed_core.redact(f'password="{secret}"'))
+
+
+def test_redact_cut_off_vendor_prefixes():
+    """A log tail that stops mid-token still fully hides the fragment (brief: "a known vendor
+    prefix, also with a cut-off rest")."""
+    for prefix, body in (("AIza", "cutAIzaBody1"), ("SG.", "cutSGBody12"),
+                         ("shpat_", "cutShopBody1"), ("ya29.", "cutGoogBody1")):
+        secret = body
+        out = feed_core.redact(f"got {prefix}{secret}")
+        assert _no_leak(secret, out)
+
+
+def test_redact_shopify_vendor_token_full():
+    token = "shpat_" + "q" * 32
+    assert _no_leak(token, feed_core.redact(f"got {token} ok"))
+
+
+def test_redact_sas_signature_query_param():
+    sig = "sassignaturevalue1234567890"
+    out = feed_core.redact(f"https://h/b?sv=1&sig={sig}&se=2")
+    assert _no_leak(sig, out)
+
+
+def test_redact_slack_webhook_url():
+    secret = "slackwebhookpath123456"
+    out = feed_core.redact(f"https://hooks.slack.com/services/T000/B000/{secret}")
+    assert _no_leak(secret, out)
+
+
+def test_redact_password_is_sentence():
+    secret = "sentencesecret1"
+    out = feed_core.redact(f"the password is {secret} ok")
+    assert _no_leak(secret, out)
+    assert "the password is" in out   # a normal sentence stays readable around the hidden value
+
+
+def test_redact_xml_sensitive_element():
+    secret = "xmlsecretvalue1"
+    out = feed_core.redact(f"<password>{secret}</password>")
+    assert _no_leak(secret, out)
+
+
+def test_redact_passphrase_bare_assignment():
+    secret = "passphrasesecret1"
+    out = feed_core.redact(f"passphrase={secret}")
+    assert _no_leak(secret, out)
+
+
+def test_redact_pin_json_code_field():
+    """OAuth `code` / PKCE `code_verifier` JSON fields (brief: "JSON `code`")."""
+    secret = "oauthcodevalue1234567890"
+    out = feed_core.redact('{"code": "' + secret + '", "code_verifier": "zz"}')
+    assert _no_leak(secret, out)
+
+
+def test_redact_normal_sentences_stay_readable():
+    """The brief's own examples: free text with an innocuous word near "token"/"password" must
+    not get mangled into nonsense."""
+    assert feed_core.redact("token refresh tests") == "token refresh tests"
+    assert feed_core.redact("fix password reset screen") == "fix password reset screen"
+
+
 # ------------------------------------------------------- round 3 item 1: withhold, don't mask
 #
 # "attack.py calls redact() only, so it does not prove item 1": this section sends every SHAPE

@@ -116,15 +116,32 @@ def redactor_available() -> bool:
 # any secret-body character beyond the fixed public prefix as a leak, so these run first and
 # replace the WHOLE match (including the prefix) with a flat marker — nothing of the real body
 # is ever handed to Hermes' own, weaker reveal for these specific shapes.
+#
+# Round 3: minimum body lengths dropped low (4+, was 10-30+) so a CUT-OFF prefix (a log tail that
+# stops mid-token) still gets fully redacted, not just a full-length one — these prefixes do not
+# occur in ordinary prose, so a short match is still worth it; `\b` keeps a prefix like "sk-" from
+# firing inside an unrelated word (checked directly: "disk-image" has no word boundary before its
+# own "sk-", since both neighbouring characters are word characters).
 _SECRET_PATTERNS = [
-    re.compile(r"\bghp_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(r"\bgh[osur]_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"),
-    re.compile(r"\bsk_live_[A-Za-z0-9]{10,}\b"),
-    re.compile(r"\bxox[a-eprs]-[A-Za-z0-9-]{10,}\b"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),                      # AWS access key id
-    re.compile(r"\bAIza[A-Za-z0-9_-]{30,}\b"),                # Google API key
+    re.compile(r"\bghp_[A-Za-z0-9]{4,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{4,}\b"),
+    re.compile(r"\bgh[osur]_[A-Za-z0-9]{4,}\b"),
+    re.compile(r"\bgitlab_[A-Za-z0-9_-]{4,}\b"),
+    re.compile(r"\bglpat-[A-Za-z0-9_-]{4,}\b"),
+    re.compile(r"\bsk-proj-[A-Za-z0-9_-]{4,}\b"),
+    re.compile(r"\bsk_live_[A-Za-z0-9]{4,}\b"),
+    re.compile(r"\brk_live_[A-Za-z0-9]{4,}\b"),
+    re.compile(r"\bsk-[A-Za-z0-9_-]{4,}\b"),
+    re.compile(r"\bxox[a-eprs]-[A-Za-z0-9-]{4,}\b"),
+    re.compile(r"\bxapp-[A-Za-z0-9-]{4,}\b"),
+    re.compile(r"\bnpm_[A-Za-z0-9]{4,}\b"),
+    re.compile(r"\bhf_[A-Za-z0-9]{4,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{4,}\b"),                        # AWS access key id
+    re.compile(r"\bAIza[A-Za-z0-9_-]{4,}\b"),                   # Google API key
+    re.compile(r"\bSG\.[A-Za-z0-9_-]{4,}\b"),                   # SendGrid
+    re.compile(r"\bdop_v1_[A-Za-z0-9]{4,}\b"),                  # DigitalOcean
+    re.compile(r"\bshpat_[A-Za-z0-9]{4,}\b"),                   # Shopify
+    re.compile(r"\bya29\.[A-Za-z0-9_-]{4,}\b"),                 # Google OAuth access token
     re.compile(r"\baws_secret_access_key\s*[=:]\s*\S+", re.I),
     re.compile(r"\bey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),  # JWT
     re.compile(r"\bBearer\s+\S+", re.I),
@@ -132,10 +149,13 @@ _SECRET_PATTERNS = [
     re.compile(r"(?i)\bPwd\s*=\s*[^;]+", 0),                  # "Pwd=...;" connection strings
     re.compile(r"\b[a-zA-Z][a-zA-Z0-9+.-]*://[^\s/:@]+:[^\s/:@]+@\S+"),  # URL with credentials
 ]
-# "curl -u user:pass" / "curl --user user:pass" — Hermes' own CLI-flag redaction has no entry for
-# curl's basic-auth flags (checked directly, see handoff.md); this module's own pattern instead.
+# "curl -u user:pass" / "curl --user user:pass" / glued "curl -uuser:pass" (no space at all) —
+# Hermes' own CLI-flag redaction has no entry for curl's/wget's basic-auth flags (checked
+# directly, see handoff.md); this module's own pattern instead. `-u\s*` (zero-or-more) is
+# deliberate: `-uadmin:secret` (glued, no space before the username) is a real shape attack.py
+# proved leaks with `-u\s+` (one-or-more).
 _CURL_BASIC_AUTH = re.compile(
-    r"(--user[= ]|-u\s+)([\"']?)([^\s\"':]+):([^\s\"']+)\2",
+    r"(--user[= ]|-u\s*)([\"']?)([^\s\"':]+):([^\s\"']+)\2",
 )
 
 _PRIVATE_KEY_OPEN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
@@ -164,13 +184,15 @@ def _mask_curl_basic_auth(m: "re.Match[str]") -> str:
     return f"{m.group(1)}{m.group(2)}{m.group(3)}:***{m.group(2)}"
 
 
-# Bare "key=value" / "key: value" assignments whose NAME contains key/token/secret/password/pwd/
-# credential, matched ANYWHERE in the text (not just at a line start or after a joining "_" —
-# Hermes' own lowercase env-assignment pass requires one of those two shapes, so "db password=x
-# connect" sitting mid-sentence slips past it; checked directly against the real import, see
-# handoff.md). Applied ALWAYS, on top of Hermes' own pass, never only as a fallback.
+# Bare "key=value" / "key: value" assignments whose NAME contains key/token/secret/pass/pwd/
+# credential — "pass" alone subsumes password/passwd/passphrase/anypass as a word or name part
+# (brief round 3 item 1's own phrasing), matched ANYWHERE in the text (not just at a line start or
+# after a joining "_" — Hermes' own lowercase env-assignment pass requires one of those two
+# shapes, so "db password=x connect" sitting mid-sentence slips past it; checked directly against
+# the real import, see handoff.md). Applied ALWAYS, on top of Hermes' own pass, never only as a
+# fallback.
 _BARE_KV_SECRET = re.compile(
-    r"\b([A-Za-z0-9_-]*(?:key|token|secret|password|passwd|pwd|credential)[A-Za-z0-9_-]*)"
+    r"\b([A-Za-z0-9_-]*(?:key|token|secret|pass|pwd|credential)[A-Za-z0-9_-]*)"
     r"\s*[:=]\s*(\"[^\"]*\"|'[^']*'|\S+)",
     re.I,
 )
@@ -178,15 +200,73 @@ _BARE_KV_SECRET = re.compile(
 _URL_CREDENTIALS = re.compile(r"\b([a-zA-Z][a-zA-Z0-9+.-]*://)([^\s/:@]+):([^\s/:@]+)@")
 
 # A JSON (or escaped-JSON-in-JSON — logs hold JSON inside JSON) key:value pair whose key contains
-# key/token/secret/password/pwd/credential, e.g. {"password": "..."} or \"api_key\": \"...\" —
-# one of the brief's explicit hard-gate cases. Applied ALWAYS and FIRST, independent of whether
-# the real Hermes redactor is importable at all: this is too basic/universal a shape to leave to a
-# single dependency, even though Hermes' own JSON-field pass (when available) also covers it.
+# key/token/secret/pass/pwd/credential/code (an OAuth authorization `code`/PKCE `code_verifier`),
+# e.g. {"password": "..."} or \"api_key\": \"...\" — one of the brief's explicit hard-gate cases.
+# Applied ALWAYS and FIRST, independent of whether the real Hermes redactor is importable at all:
+# this is too basic/universal a shape to leave to a single dependency, even though Hermes' own
+# JSON-field pass (when available) also covers it.
 _JSON_KV_SECRET = re.compile(
-    r'(\\?"[A-Za-z0-9_-]*(?:key|token|secret|password|passwd|pwd|credential)[A-Za-z0-9_-]*\\?"'
+    r'(\\?"[A-Za-z0-9_-]*(?:key|token|secret|pass|pwd|credential|code)[A-Za-z0-9_-]*\\?"'
     r'\s*:\s*)\\?"([^"\\]*(?:\\.[^"\\]*)*)\\?"',
     re.I,
 )
+
+# Round 3 item 2 — shapes attack.py proved leaked, applied ALWAYS, each keeping its own
+# surrounding command/text readable and masking only the secret portion.
+_SSHPASS_RE = re.compile(r"(\bsshpass\s+-p\s+)([\"']?)(\S+?)\2(?=\s|$)")
+_DB_DASH_P_RE = re.compile(r"\b(mysql|mysqldump|psql)\b([^\n]{0,80}?)(?<!-)-p(\S+)")
+_LFTP_RE = re.compile(r"(\blftp\s+-u\s+[^,\s]+,)(\S+)")
+_HTPASSWD_RE = re.compile(r"(\bhtpasswd\b.*\s)(\S+)\s*$", re.M)
+_SAS_SIG_RE = re.compile(r"([?&]sig=)([^&\s]+)")
+_SLACK_WEBHOOK_RE = re.compile(r"https://hooks\.slack\.com/services/\S+")
+# "the password is X" / "my passphrase is X" — a sensitive word followed by "is VALUE", no `:`/`=`
+# separator at all (so `_BARE_KV_SECRET` never sees it).
+_SENSITIVE_IS_RE = re.compile(r"\b(password|passphrase|secret|token|pwd|credential)(\s+is\s+)(\S+)", re.I)
+# <password>X</password> — an XML element whose tag names a sensitive word.
+_XML_SENSITIVE_RE = re.compile(
+    r"(<(\w*(?:key|token|secret|pass|pwd|credential)\w*)>)([^<]*)(</\2>)", re.I)
+
+
+# "--password VALUE" / "--password 'VALUE'" — a space-separated long CLI flag (not `--flag=value`,
+# already covered by `_BARE_KV_SECRET`'s `[:=]` separator) whose own value can be a QUOTED span
+# containing a space; matched and masked BEFORE Hermes gets a chance to run its OWN env-assignment
+# pass on it (Hermes stops at the first whitespace, partially masking a quoted multi-word value —
+# checked directly, see handoff.md).
+_CLI_FLAG_SECRET_RE = re.compile(
+    r"(--[\w-]*(?:key|token|secret|pass|pwd|credential)[\w-]*[= ])(\"[^\"]*\"|'[^']*'|\S+)",
+    re.I,
+)
+
+
+def _mask_cli_flag_secret(m: "re.Match[str]") -> str:
+    value = m.group(2)
+    if value in ("***", '"***"', "'***'") or "[redacted" in value:
+        return m.group(0)
+    return f"{m.group(1)}[redacted]"
+
+
+def _mask_sshpass(m: "re.Match[str]") -> str:
+    return f"{m.group(1)}{m.group(2)}[redacted]{m.group(2)}"
+
+
+def _mask_db_dash_p(m: "re.Match[str]") -> str:
+    return f"{m.group(1)}{m.group(2)}-p[redacted]"
+
+
+def _mask_lftp(m: "re.Match[str]") -> str:
+    return f"{m.group(1)}[redacted]"
+
+
+def _mask_htpasswd(m: "re.Match[str]") -> str:
+    return f"{m.group(1)}[redacted]"
+
+
+def _mask_sensitive_is(m: "re.Match[str]") -> str:
+    return f"{m.group(1)}{m.group(2)}[redacted]"
+
+
+def _mask_xml_sensitive(m: "re.Match[str]") -> str:
+    return f"{m.group(1)}[redacted]{m.group(4)}"
 
 
 def _mask_bare_kv_secret(m: "re.Match[str]") -> str:
@@ -213,6 +293,19 @@ def redact(text: Optional[str]) -> str:
     out = _CURL_BASIC_AUTH.sub(_mask_curl_basic_auth, out)
     out = _JSON_KV_SECRET.sub(_mask_json_kv_secret, out)
     out = _PRIVATE_KEY_BLOCK.sub("[redacted-private-key]", out)
+    out = _SSHPASS_RE.sub(_mask_sshpass, out)
+    out = _DB_DASH_P_RE.sub(_mask_db_dash_p, out)
+    out = _LFTP_RE.sub(_mask_lftp, out)
+    out = _HTPASSWD_RE.sub(_mask_htpasswd, out)
+    out = _SAS_SIG_RE.sub(r"\1[redacted]", out)
+    out = _SLACK_WEBHOOK_RE.sub("[redacted-slack-webhook]", out)
+    out = _XML_SENSITIVE_RE.sub(_mask_xml_sensitive, out)
+    # These two run BEFORE Hermes on purpose: Hermes' own env-assignment pass stops at the first
+    # whitespace, so a QUOTED value that itself contains a space ("password=\"P@ss w0rd!\"")
+    # comes back only partially masked if Hermes sees it first (checked directly) — matching the
+    # whole quoted span ourselves first means Hermes never gets a chance to mangle it.
+    out = _CLI_FLAG_SECRET_RE.sub(_mask_cli_flag_secret, out)
+    out = _BARE_KV_SECRET.sub(_mask_bare_kv_secret, out)
     for pat in _SECRET_PATTERNS:
         out = pat.sub("[redacted]", out)
     if _HERMES_REDACT is not None:
@@ -230,8 +323,12 @@ def redact(text: Optional[str]) -> str:
     # Applied unconditionally (brief: "plus your own patterns"), catching what Hermes' own pass
     # does not: a bare "key=value"/"password=value" mid-sentence, and URL-embedded credentials
     # that survived the coarser whole-URL pattern above (e.g. a scheme this module doesn't know).
+    # Run again here (idempotent — both mask functions skip an already-redacted value) in case
+    # Hermes' own pass exposed a new bare assignment it did not fully finish masking itself.
+    out = _CLI_FLAG_SECRET_RE.sub(_mask_cli_flag_secret, out)
     out = _BARE_KV_SECRET.sub(_mask_bare_kv_secret, out)
     out = _URL_CREDENTIALS.sub(r"\1\2:***@", out)
+    out = _SENSITIVE_IS_RE.sub(_mask_sensitive_is, out)
     return out
 
 
