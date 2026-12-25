@@ -1018,5 +1018,93 @@ final class PromptWatcherTests: XCTestCase {
                        "a brand-new id's own first attach must never flash 'Can't read requests'")
         subject.stop()
     }
+
+    // MARK: - Round 4, item 4: expiry stops while offline
+
+    /// Round-4 item 4: the sweep must keep running the whole time a session is disconnected, not
+    /// just while a connection happens to be up. `minReconnectDelaySeconds` is set absurdly high
+    /// so NO reconnect can possibly succeed in time — only the independent sweep loop could
+    /// remove this overdue prompt within the test's timeout.
+    func testExpirySweepKeepsRunningWhileDisconnected() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1", deadlineAt: 1_000.2)])])
+        let transport = FakePromptTransport(connections: [connection])
+        let clock = TestClock(1_000)
+        let subject = watcher(transport, minReconnectDelaySeconds: 9_999, expirySweepIntervalSeconds: 1, clock: clock.provider())
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        connection.simulateServerDrop()  // disconnected for the rest of this test (9999s reconnect delay)
+        clock.advance(by: 1)  // past p1's deadline_at (1000.2)
+        try await waitFor(timeout: 3) { (latest["s1"] ?? []).isEmpty }
+        subject.stop()
+    }
+
+    /// Round-4 item 4: a prompt kept across a drop (round-3 item 7) whose `deadline_at` elapsed
+    /// WHILE disconnected must disappear the moment the socket comes back, not up to
+    /// `expirySweepIntervalSeconds` later — `expirySweepIntervalSeconds` is set absurdly high so
+    /// only the immediate post-reconnect sweep (not the periodic loop) could clear it in time.
+    func testExpirySweepsOnceImmediatelyAfterAReconnectSucceeds() async throws {
+        let first = FakePromptConnection(resumeBehaviors: ["s1": .ok(prompts: [approvalPayload(id: "p1", deadlineAt: 1_000.1)])])
+        let second = FakePromptConnection(resumeBehaviors: ["s1": .ok()])  // the fresh snapshot itself reports nothing open
+        let transport = FakePromptTransport(connections: [first, second])
+        let clock = TestClock(1_000)
+        let subject = watcher(transport, minReconnectDelaySeconds: 0, expirySweepIntervalSeconds: 9_999, clock: clock.provider())
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s1"])
+        try await waitFor { latest["s1"]?.map(\.id) == ["p1"] }
+        clock.advance(by: 1)  // now 1001, past p1's deadline_at (1000.1) — nothing settles it server-side
+        first.simulateServerDrop()
+        try await waitFor(timeout: 3) { (latest["s1"] ?? []).isEmpty }
+        subject.stop()
+    }
+
+    // MARK: - Round 4, item 5: subscription left behind
+
+    /// Round-4 item 5: an id that leaves the watched set while its OWN `session.resume` has
+    /// already been sent (but not yet replied to) must still be detached once that reply names a
+    /// subscription — otherwise the gateway keeps thinking this connection is subscribed forever.
+    /// Both `watch` calls run with no `await` between them (synchronous method calls), so s1's
+    /// resume is provably still in flight (its id sits in `pendingResumeRpcIds`, unread) when it
+    /// leaves the watched set — deterministic, not a timing race.
+    func testLeavingTheWatchedSetWhileResumeIsInFlightStillDetaches() async throws {
+        let connection = FakePromptConnection(resumeBehaviors: [
+            "s0": .ok(prompts: [approvalPayload(id: "p0")]), "s1": .ok(subscriptionId: "sub-9"),
+        ])
+        let subject = watcher(FakePromptTransport(connections: [connection]))
+        var latest: [String: [HuddleRequest]] = [:]
+        subject.onChange = { latest = $0 }
+        subject.watch(sessionIds: ["s0"])
+        try await waitFor { latest["s0"]?.map(\.id) == ["p0"] }  // the connection is fully up
+        subject.watch(sessionIds: ["s0", "s1"])  // s1's resume is sent (synchronously registered)...
+        subject.watch(sessionIds: ["s0"])  // ...then s1 leaves again before its reply is ever read
+        try await waitFor { connection.sentMethods().contains("session.detach") }
+        let detachFrame = connection.sentFrames.first { $0["method"] as? String == "session.detach" }
+        let params = try XCTUnwrap(detachFrame?["params"] as? [String: Any])
+        XCTAssertEqual(params["session_id"] as? String, "s1")
+        XCTAssertEqual(params["subscription_id"] as? String, "sub-9")
+        XCTAssertEqual(Set(params.keys), ["session_id", "subscription_id"], "never an end_reason")
+        subject.stop()
+    }
+
+    // MARK: - Round 4, item 6: sendPing's handler firing twice must never crash
+
+    /// `firstCallOnlyContinuation` (used by `URLSessionPromptConnection.ping()`) exercised
+    /// directly: a real `URLSessionWebSocketTask` can't be made to double-invoke its completion
+    /// handler on demand from a unit test, so this proves the GUARD itself with a fake `register`
+    /// closure that deliberately calls back twice — reaching the assertions at all, without a
+    /// crash, already proves the second call never resumes an already-resumed continuation.
+    func testFirstCallOnlyContinuationIgnoresEveryCallAfterTheFirst() async throws {
+        struct SecondCallError: Error {}
+        var sawSecondCallAttempt = false
+        let value = try await firstCallOnlyContinuation { (completion: @escaping (Result<Int, Error>) -> Void) in
+            completion(.success(42))
+            sawSecondCallAttempt = true
+            completion(.failure(SecondCallError()))  // a stray second call — must be silently dropped
+        }
+        XCTAssertEqual(value, 42, "only the first call's result is ever used")
+        XCTAssertTrue(sawSecondCallAttempt, "reaching this line at all already proves no crash happened")
+    }
 }
 #endif

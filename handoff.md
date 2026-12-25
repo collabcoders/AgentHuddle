@@ -11,6 +11,27 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 4 step 4: tests for items 4, 5, 6
+- What changed: `Agent HuddleTests/PromptTests.swift` — item 4:
+  `testExpirySweepKeepsRunningWhileDisconnected` (`minReconnectDelaySeconds: 9_999` so no reconnect
+  could possibly succeed in time — only the independent sweep loop clears the overdue prompt) and
+  `testExpirySweepsOnceImmediatelyAfterAReconnectSucceeds` (`expirySweepIntervalSeconds: 9_999` so
+  only the immediate post-reconnect catch-up sweep, not the periodic loop, could clear it in
+  time). Item 5: `testLeavingTheWatchedSetWhileResumeIsInFlightStillDetaches` — two `watch` calls
+  back-to-back with NO `await` between them (both synchronous, non-suspending methods) makes s1's
+  resume provably still in flight (its rpc id sits in `pendingResumeRpcIds`, unread) when it
+  leaves the watched set, deterministically, not a timing race; proves the detach still goes out
+  once the reply names a subscription. Item 6:
+  `testFirstCallOnlyContinuationIgnoresEveryCallAfterTheFirst` exercises the extracted guard
+  directly with a fake `register` closure that deliberately calls back twice (a real
+  `URLSessionWebSocketTask` can't be made to double-invoke its handler on demand) — reaching the
+  assertions at all, without a crash, is the proof.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+  All 6 round-4 items now have tests; 11 new `PromptWatcherTests` total this round.
+- Next steps: `docs/design/answer-path.md` (matching the round-4 fixes), `harness verify prompts`,
+  Mac CI (the first real compile of these fixes), fix anything it finds, `swarm post ... done`.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 4 step 3: tests for items 1, 2, 3
 - What changed: `Agent HuddleTests/PromptTests.swift` — item 1:
   `testOneDropGivesExactlyOneNewConnectAndOneDoubling` (connectCount stays at 2 well past where an
