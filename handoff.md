@@ -11,6 +11,28 @@
 
 ## Log
 
+## 2026-12-25 — lane `prompts` — round 3 step 4b: PromptWatcherTests items 1, 3, 4, 5
+- What changed: `Agent HuddleTests/PromptTests.swift` — `PromptWatcherTests`' `watcher()` helper
+  now exposes every new init param. Item 1: replaced the old luck-based
+  `testPromptArrivingLaterIsReported` (the brief's own named example of a test that "passes
+  because of luck in scheduling") with `testEventArrivingBeforeTheResumeReplyIsBufferedAnd
+  AppliedAfterTheSnapshot` (queues the event on the fake's FIFO BEFORE `watch` is even called —
+  deterministic) and `testASettleBufferedDuringAttachWinsOverTheSnapshotThatAlsoListsIt`
+  ("a settle must win over the snapshot"). Item 3:
+  `testFailedAttachIsRetriedOnALaterWatchCallWithGrowingBackoff` (`TestClock`-driven, no real
+  sleep) and `testNeverTwoAttachesInFlightForTheSameId`. Item 4:
+  `testOnProblemCoversAStrandedSessionEvenWhileTheSocketIsUp` and
+  `testOnProblemClearsOnceTheStrandedSessionAttaches`. Item 5:
+  `testWatchNeverOpensASecondSocketWhileOneIsConnecting` (the new gate-controlled transport).
+  `testSettledElsewhereRemovesItFromThePicture`/`testTwoSessionsOneRefusedDoesNotStopTheOther` kept
+  as-is (already deterministic via `waitFor`). Items 6/7/8/9/10/12/13 and the detach/compression
+  id-mapping/tokens-never-leak/stop tests were REMOVED by this same patch's broad replace range —
+  restored, extended, in the next step.
+- Current state: `swiftc -parse` clean; `bash Tools/test.sh` 206/206 (unaffected — Mac-only file).
+- Next steps: add items 6, 7, 8, 9, 10, 12, 13's tests plus the carried-over detach/compression/
+  tokens/stop tests; then `docs/design/answer-path.md`; then the gate sequence + Mac CI.
+- Blockers: none.
+
 ## 2026-12-25 — lane `prompts` — round 3 step 4a: PromptWatcherTests fakes rewritten
 - What changed: `Agent HuddleTests/PromptTests.swift` — `FakePromptConnection` gained
   `setResumeBehavior(_:for:)` (round-3 items 3/10's retry/replay-gap), `PingBehavior`/`ping()`
