@@ -14,7 +14,7 @@
 ## 2026-12-26 21:39 — PM (Johnny5), live test passed
 - What changed: nothing in code. Johnny answered a real Slack question from the app: the panel opened by itself, the app opened its answer socket at 21:39:01 UTC and the question resolved in the same second, with no Slack button press logged.
 - Current state: sign-in, live feed, auto-open and answering questions work live. NOT proven live: Allow/Deny cards (the VPS auto-approves commands) and the notification shown over a full-screen app.
-- Next steps: Johnny decides whether to raise Hermes' 90-second question timeout.
+- Next steps: none open. Johnny chose a 10-minute question timeout; it is set on the VPS.
 - Blockers: none.
 
 ## 2026-12-26 21:28 — PM (Johnny5), Slack questions never reached the app
