@@ -1173,8 +1173,8 @@ def test_pm_turn_activity_appends_final_reply_sentence_as_last_step(tmp_path, fo
         (3, "s1", "assistant", "All done here. Thanks!", now - 10, "stop", None, None),
     ])
     activity = feed_core.pm_turn_activity(db, "s1")
-    assert activity["steps"][-1] == {"kind": "other", "label": "All done here."}
-    assert activity["status_line"] == "All done here."
+    assert activity["steps"][-1] == {"kind": "other", "label": "All done here. Thanks!"}
+    assert activity["status_line"] == "All done here. Thanks!"
 
 
 def test_pm_turn_activity_sentence_changed_by_redact_is_dropped_not_masked(tmp_path, force_redactor):
@@ -1191,6 +1191,47 @@ def test_pm_turn_activity_sentence_changed_by_redact_is_dropped_not_masked(tmp_p
     labels = [s["label"] for s in activity["steps"]]
     assert not any(secret in label for label in labels)
     assert not any("token is" in label for label in labels)
+
+
+def _activity_of(tmp_path, *assistant_texts):
+    db = str(tmp_path / f"a{abs(hash(assistant_texts))}.db")
+    rows = [(1, "s1", "user", "ask", 1.0, None, None, None)]
+    rows += [(i, "s1", "assistant", text, float(i), "tool_calls", None, json.dumps([_tc("terminal", "ls")]))
+             for i, text in enumerate(assistant_texts, start=2)]
+    _activity_state_db(db, messages=rows)
+    return feed_core.pm_turn_activity(db, "s1")
+
+
+def test_pm_status_line_is_the_newest_update(tmp_path, force_redactor):
+    newer_sentence = _activity_of(tmp_path, "PROGRESS: 10% \u2014 cause found", "Reviewing the code.")
+    assert newer_sentence["status_line"] == "Reviewing the code."
+    assert newer_sentence["percent"] == 10
+    newer_progress = _activity_of(tmp_path, "Reviewing the code.", "Next.\n\nPROGRESS: 20% \u2014 tests running")
+    assert newer_progress["status_line"] == "tests running"
+
+
+def test_pm_sentences_are_plain_and_filled_up(tmp_path, force_redactor):
+    steps = _activity_of(tmp_path, "**Gates pass.** I am running `Tools/test.sh` next.")["steps"]
+    assert steps[0]["label"] == "Gates pass. I am running Tools/test.sh next."
+    long = _activity_of(tmp_path, "Gates pass. " + "word " * 60)["steps"][0]["label"]
+    assert long == "Gates pass."
+
+
+@pytest.mark.parametrize("text", [
+    "I used Falconorchid42! as the FTP password.",
+    "Signed in as bob / Falconorchid42 on the portal.",
+    "Your login code is 482913, use it now.",
+    "Falconorchid42 " + "and all of that looked fine to me, " * 5 + "so that is still the password.",
+])
+def test_pm_sentence_that_could_hold_a_secret_is_dropped(tmp_path, force_redactor, text):
+    activity = _activity_of(tmp_path, text)
+    assert activity["status_line"] is None
+    assert [s["label"] for s in activity["steps"]] == ["Run a command"]
+
+
+def test_pm_sentence_about_sign_in_without_a_secret_stays(tmp_path, force_redactor):
+    text = "The sign-in page is fixed in v1.0.140."
+    assert _activity_of(tmp_path, text)["steps"][0]["label"] == text
 
 
 def test_pm_turn_activity_without_hermes_no_sentences_but_labels_stay(tmp_path, monkeypatch):

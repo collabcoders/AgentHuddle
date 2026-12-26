@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-26 22:07 — PM (Johnny5), review of round 6
+- What changed: prose about secrets is dropped by a stricter rule (`_safe_line`, checked on the whole line before shortening): `attack4.py` found 8 of 26 sentence shapes leaking, now 0 on 4 seeds. The newest update wins over an older PROGRESS line, Markdown marks are removed, short sentences are filled up to 120 characters.
+- Current state: see the CI run for this commit.
+- Next steps: merge to `main`, copy to `/opt/data/plugins/huddle/dashboard`, restart the dashboard.
+- Blockers: none.
+
 ## 2026-12-26 22:45 — pm-activity round 6: real-box timing, Tools/test.sh green
 - What changed: no code. Measured `build_feed()` real-box time on the real `/opt/data`, 3 steady
   runs each: BEFORE (parent commit 58607b3) ~0.016s, AFTER (this branch) ~0.033-0.044s — the

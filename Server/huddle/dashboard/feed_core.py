@@ -1193,29 +1193,59 @@ def pm_state_and_working_since(*, is_working: bool,
 
 # ------------------------------------------------------------- round 6 items 2-3: PM activity
 
-_FIRST_SENTENCE_RE = re.compile(r"(.*?[.!?])(?:\s|$)", re.S)
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_MD_MARKS_RE = re.compile(r"\*\*|__|`|^\s*(?:#{1,6}|>|[-*])\s+")
 
 
-def _first_sentence(text: str, limit: int = 110) -> str:
-    """The first sentence of ``text``, cut at a WORD boundary near ``limit`` characters (brief
-    item 2). Falls back to the whole first line when no sentence terminator is found."""
-    first_line = (text or "").strip().splitlines()[0].strip() if (text or "").strip() else ""
-    if not first_line:
-        return ""
-    m = _FIRST_SENTENCE_RE.match(first_line)
-    sentence = m.group(1).strip() if m else first_line
-    if len(sentence) <= limit:
-        return sentence
-    cut = sentence[:limit].rsplit(" ", 1)[0]
-    return (cut or sentence[:limit]).rstrip() + "\u2026"
+def _plain_first_line(text: str) -> str:
+    """The first non-empty line without Markdown marks."""
+    for line in (text or "").splitlines():
+        plain = _MD_MARKS_RE.sub("", _MD_LINK_RE.sub(r"\1", line)).strip()
+        if plain:
+            return plain
+    return ""
 
 
-def _safe_sentence(text: str) -> Optional[str]:
-    """Brief item 4: a sentence `redact()` changes or wipes is DROPPED, never shown masked.
-    ``None`` for that case or an empty/falsy input."""
-    if not text:
+def _opening(line: str, limit: int = 120) -> str:
+    """As many whole sentences of ``line`` as fit in ``limit`` ("Gates pass." alone says little),
+    at least the first one, cut at a word when that one is too long."""
+    out = ""
+    for sentence in _SENTENCE_END_RE.split(line):
+        joined = f"{out} {sentence}".strip()
+        if len(joined) > limit:
+            break
+        out = joined
+    if out:
+        return out
+    return (line[:limit].rsplit(" ", 1)[0] or line[:limit]).rstrip() + "\u2026"
+
+
+# PM sentences are prose, which `redact()`'s key=value patterns do not cover ("I used X as the FTP
+# password"). A line that talks about a secret AND holds a token that could be one is dropped.
+_SECRET_TALK_RE = re.compile(
+    r"\b(?:pass(?:word|phrase|code|wd)s?|pwd?|pin|otp|secrets?|tokens?|cred(?:ential)?s?|(?:api[ -]?)?keys?"
+    r"|logins?|(?:log|sign)(?:ged|ed)?[ -]?in|auth"
+    r"|(?:login|access|verification|security|one-time|2fa) codes?|code is)\b", re.I)
+_HARMLESS_NUMBER_RE = re.compile(r"(?:v?\d+(?:\.\d+)+|\d{1,3}%?)")
+
+
+def _could_be_secret_token(token: str) -> bool:
+    token = token.strip(".,;:()\"'")
+    if _HARMLESS_NUMBER_RE.fullmatch(token):
+        return False
+    return any(c.isdigit() for c in token) or bool(re.search(r"\w[!#$%^&*]", token))
+
+
+def _safe_line(raw: str) -> Optional[str]:
+    """``raw`` without Markdown, or ``None`` when any part of the WHOLE line could be a secret.
+    Always called before shortening: a keyword after the cut must still count."""
+    plain = _plain_first_line(raw)
+    if not plain or redact(plain) != plain or redact(raw) != raw:
         return None
-    return text if redact(text) == text else None
+    if _SECRET_TALK_RE.search(plain) and any(_could_be_secret_token(t) for t in plain.split()):
+        return None
+    return plain
 
 
 def _tool_call_name_and_command(tc: Any) -> tuple:
@@ -1256,7 +1286,7 @@ def pm_turn_activity(state_db: str, session_id: Optional[str]) -> dict:
     reasoning column; bounded to the last 200 rows (this is polled every few seconds against
     sessions with hundreds of large rows — brief's own cost note). Every sentence (a PROGRESS
     line, an assistant message's own first sentence, a finished turn's final reply) goes through
-    `_safe_sentence` — the SAME `redact()`/wipe gate as today's status lines — and is DROPPED,
+    `_safe_line` — `redact()` plus a stricter rule for prose about secrets — and is DROPPED,
     never shown masked, the moment that gate changes it. Without the real Hermes redactor: no
     sentence steps or PROGRESS line at all, constant tool labels only (brief item 4).
     Degrades to ``{"steps": [], "status_line": None, "percent": None}`` on any read error."""
@@ -1289,8 +1319,7 @@ def pm_turn_activity(state_db: str, session_id: Optional[str]) -> dict:
     available = redactor_available()
     steps: list = []
     percent: Optional[int] = None
-    progress_line: Optional[str] = None
-    newest_sentence: Optional[str] = None
+    status_line: Optional[str] = None   # the newest update wins, PROGRESS line or sentence
 
     for idx, (role, finish_reason, display_kind, tool_calls_raw, content) in enumerate(turn_rows):
         if role != "assistant":
@@ -1310,6 +1339,13 @@ def pm_turn_activity(state_db: str, session_id: Optional[str]) -> dict:
         is_last_row = idx == len(turn_rows) - 1
         is_final_reply = has_text and not has_tools and finish_reason == "stop"
 
+        progress_line: Optional[str] = None
+        sentence: Optional[str] = None
+        if available and has_text and (has_tools or (is_last_row and is_final_reply)):
+            first_line = next((ln for ln in text.splitlines() if ln.strip()), "")
+            safe = None if _PCT_RE.search(first_line) else _safe_line(first_line)
+            sentence = _opening(safe) if safe else None
+
         if has_text:
             m = None
             for m in _PCT_RE.finditer(text):
@@ -1318,15 +1354,12 @@ def pm_turn_activity(state_db: str, session_id: Optional[str]) -> dict:
                 percent = int(m.group(1))   # the NUMBER alone is never sensitive; always kept
                 if available:
                     raw_line = m.group(2).strip().splitlines()[0] if m.group(2).strip() else ""
-                    safe_line = _safe_sentence(raw_line) if raw_line else None
-                    if safe_line:
-                        progress_line = redact(safe_line, "working")[:160]
+                    safe = _safe_line(raw_line)
+                    progress_line = _opening(safe) if safe else None
 
-        if available and has_text and has_tools:
-            sentence = _safe_sentence(_first_sentence(text))
-            if sentence:
-                steps.append({"kind": "other", "label": sentence[:160], "_sentence": True})
-                newest_sentence = sentence
+        status_line = progress_line or sentence or status_line
+        if sentence:   # goes before the tool calls it announces
+            steps.append({"kind": "other", "label": sentence, "_sentence": True})
 
         if has_tools:
             for tc in tool_calls:
@@ -1337,15 +1370,6 @@ def pm_turn_activity(state_db: str, session_id: Optional[str]) -> dict:
                 if last and not last["_sentence"] and last["kind"] == kind and last["label"] == label:
                     continue   # brief item 2: consecutive identical labels collapse into one
                 steps.append({"kind": kind, "label": label, "_sentence": False})
-
-        # brief item 2: "when the turn is over, its steps stay visible, plus the first sentence
-        # of the final reply as the last step" — the final reply itself never has tool calls, so
-        # the "has_text and has_tools" rule above never adds it; this is the one place it is.
-        if available and is_last_row and is_final_reply:
-            sentence = _safe_sentence(_first_sentence(text))
-            if sentence:
-                steps.append({"kind": "other", "label": sentence[:160], "_sentence": True})
-                newest_sentence = sentence
 
     has_sentence_step = any(s["_sentence"] for s in steps)
     if has_sentence_step:
@@ -1367,7 +1391,7 @@ def pm_turn_activity(state_db: str, session_id: Optional[str]) -> dict:
 
     for s in steps:
         s.pop("_sentence", None)   # internal only, never part of the feed contract
-    return {"steps": steps, "status_line": progress_line or newest_sentence, "percent": percent}
+    return {"steps": steps, "status_line": status_line, "percent": percent}
 
 
 def build_pm_agent_row(roots: dict, session_id: str, group_id: str, slack_url: Optional[str],
