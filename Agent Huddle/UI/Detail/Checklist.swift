@@ -58,8 +58,8 @@ struct StepRow: View {
             Text(step.label)
                 .font(.system(size: 12, weight: step.state == .running ? .medium : .regular))
                 .foregroundStyle(step.state == .running ? Color.white : Color.white.opacity(0.72))
-                .lineLimit(1)
-                .truncationMode(.middle)
+                .lineLimit(2)
+                .truncationMode(.tail)
         }
     }
 }

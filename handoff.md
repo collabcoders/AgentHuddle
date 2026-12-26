@@ -11,6 +11,15 @@
 
 ## Log
 
+## 2026-12-26 22:20 — pm-activity round 6 item 5: StepRow shows 2 lines, tail truncation
+- What changed: `Checklist.swift`'s `StepRow` text was `.lineLimit(1)`/`.truncationMode(.middle)`
+  — fine for a short "Run git status" label, but round 6 items 2-3 now put real sentences there
+  ("Gates pass, moving on to the next file.", cut near 110 characters). Changed to `.lineLimit(2)`/
+  `.truncationMode(.tail)` so a sentence reads naturally instead of being chopped from the middle.
+- Current state: one-line Swift change; no test referenced the old modifiers directly.
+- Next steps: item 6 (docs), real-box `build_feed` timing before/after, `Tools/test.sh`, CI.
+- Blockers: none.
+
 ## 2026-12-26 22:10 — pm-activity round 6 items 1-4: live PM state, steps and status line
 - What changed (Johnny's own complaint: a PM "just says working for a long time"):
   - **Item 1**: `pm_is_working` — a running delegation always wins; otherwise a LIVE row in
