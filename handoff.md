@@ -11,6 +11,15 @@
 
 ## Log
 
+## 2026-12-26 22:30 — pm-activity round 6 item 6: docs (feed-contract.md, README.md)
+- What changed: `feed-contract.md`'s `steps: [HuddleStep]` field gained a 2-line note (PM rows
+  now populate it too, built from the current turn, `[]` only while nothing has happened yet).
+  `Server/huddle/README.md` gained a 3-line "Round 6" section pointing at `pm_is_working`/
+  `pm_turn_activity`.
+- Current state: `bash Tools/test-server.sh` 132/132 green, docs match the code.
+- Next steps: real-box `build_feed` timing before/after, `Tools/test.sh`, CI, report per item.
+- Blockers: none.
+
 ## 2026-12-26 22:20 — pm-activity round 6 item 5: StepRow shows 2 lines, tail truncation
 - What changed: `Checklist.swift`'s `StepRow` text was `.lineLimit(1)`/`.truncationMode(.middle)`
   — fine for a short "Run git status" label, but round 6 items 2-3 now put real sentences there

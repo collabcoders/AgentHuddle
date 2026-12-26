@@ -181,4 +181,10 @@ its output.
 - **What's left**: `redact()` (titles, status/progress lines) is still pattern-based, filtering
   sentences the agents themselves wrote — it is not claimed complete, same as round 3/4.
 
+## Round 6: a PM row's own steps and status line, from its CURRENT turn
+
+`pm_is_working` reads the gateway's own `session_turn_leases` (falling back to the last message's
+shape, then the activity window); `pm_turn_activity` builds steps/status line from the latest
+real `user` row onward, reading only assistant rows — a sentence `redact()` changes is dropped.
+
 

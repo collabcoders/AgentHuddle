@@ -48,7 +48,9 @@ HuddleAgent
   status_line: String
   state: "working" | "needs_permission" | "asks_question" | "done" | "failed" | "idle"
   progress: HuddleProgress?
-  steps: [HuddleStep]
+  steps: [HuddleStep]          -- round 6: a PM row now has its own steps too, built from the
+                                -- CURRENT turn only (constant tool labels plus short sentences
+                                -- the PM itself wrote); [] only while nothing has happened yet.
   terminal: TerminalSnapshot?
   slack_url: String?
   requests: [HuddleRequest]   -- usually 0 or 1; more than 1 means a queue
