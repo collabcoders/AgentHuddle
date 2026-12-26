@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-26 21:39 — PM (Johnny5), live test passed
+- What changed: nothing in code. Johnny answered a real Slack question from the app: the panel opened by itself, the app opened its answer socket at 21:39:01 UTC and the question resolved in the same second, with no Slack button press logged.
+- Current state: sign-in, live feed, auto-open and answering questions work live. NOT proven live: Allow/Deny cards (the VPS auto-approves commands) and the notification shown over a full-screen app.
+- Next steps: Johnny decides whether to raise Hermes' 90-second question timeout.
+- Blockers: none.
+
 ## 2026-12-26 21:28 — PM (Johnny5), Slack questions never reached the app
 - What changed: no app code. On the VPS, `dashboard.sessions` is now `gateway` and the dashboard was restarted. Undo: set it to `legacy` and restart the dashboard.
 - Current state: sign-in and the live feed work. A read-only `session.resume` straight to the gateway returned `subscription_id` and `prompts`. NOT proven: the same through the signed-in app, the panel opening by itself, an answer sent from the app.
