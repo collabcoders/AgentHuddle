@@ -1221,6 +1221,9 @@ def test_pm_sentences_are_plain_and_filled_up(tmp_path, force_redactor):
     "I used Falconorchid42! as the FTP password.",
     "Signed in as bob / Falconorchid42 on the portal.",
     "Your login code is 482913, use it now.",
+    "Running sqlcmd -S h -U sa -P Falconorchid now.",
+    "Mapped the drive with Falconorchid42 for bob.",
+    "Mapped it with Fal\u200bcon for bob.",
     "Falconorchid42 " + "and all of that looked fine to me, " * 5 + "so that is still the password.",
 ])
 def test_pm_sentence_that_could_hold_a_secret_is_dropped(tmp_path, force_redactor, text):

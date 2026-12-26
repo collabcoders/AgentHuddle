@@ -1227,7 +1227,21 @@ _SECRET_TALK_RE = re.compile(
     r"\b(?:pass(?:word|phrase|code|wd)s?|pwd?|pin|otp|secrets?|tokens?|cred(?:ential)?s?|(?:api[ -]?)?keys?"
     r"|logins?|(?:log|sign)(?:ged|ed)?[ -]?in|auth"
     r"|(?:login|access|verification|security|one-time|2fa) codes?|code is)\b", re.I)
+# A command line with options quoted in prose ("running sqlcmd -P X"), or a user:value pair: dropped.
+_COMMAND_IN_PROSE_RE = re.compile(r"(?:^|\s)-{1,2}[A-Za-z]|\S:[^\s/]*\d|(?:^|\s)[A-Za-z_]+=\S")
 _HARMLESS_NUMBER_RE = re.compile(r"(?:v?\d+(?:\.\d+)+|\d{1,3}%?)")
+
+
+_SHORT_SHA_RE = re.compile(r"[0-9a-f]{7,12}")
+
+
+def _is_mixed_token(token: str) -> bool:
+    """A long word mixing letters and digits that is neither a version nor a short commit id: the
+    shape most passwords and keys have, whatever the sentence around it says."""
+    token = token.strip(".,;:()\"'")
+    if len(token) < 8 or _HARMLESS_NUMBER_RE.fullmatch(token) or _SHORT_SHA_RE.fullmatch(token):
+        return False
+    return any(c.isdigit() for c in token) and any(c.isalpha() for c in token)
 
 
 def _could_be_secret_token(token: str) -> bool:
@@ -1242,6 +1256,10 @@ def _safe_line(raw: str) -> Optional[str]:
     Always called before shortening: a keyword after the cut must still count."""
     plain = _plain_first_line(raw)
     if not plain or redact(plain) != plain or redact(raw) != raw:
+        return None
+    if not plain.isprintable() or _COMMAND_IN_PROSE_RE.search(plain):
+        return None
+    if any(_is_mixed_token(t) for t in plain.split()):
         return None
     if _SECRET_TALK_RE.search(plain) and any(_could_be_secret_token(t) for t in plain.split()):
         return None

@@ -12,7 +12,7 @@
 ## Log
 
 ## 2026-12-26 22:07 — PM (Johnny5), review of round 6
-- What changed: prose about secrets is dropped by a stricter rule (`_safe_line`, checked on the whole line before shortening): `attack4.py` found 8 of 26 sentence shapes leaking, now 0 on 4 seeds. The newest update wins over an older PROGRESS line, Markdown marks are removed, short sentences are filled up to 120 characters.
+- What changed: prose about secrets is dropped by a stricter rule (`_safe_line`, checked on the whole line before shortening): `attack4.py` found 8 of 26 sentence shapes leaking, and 26 of the 67 `attack2.py` commands leaked when quoted in a sentence; both 0 now. 1373 of the last 1500 real PM first lines are still shown. The newest update wins over an older PROGRESS line, Markdown marks are removed, short sentences are filled up to 120 characters.
 - Current state: see the CI run for this commit.
 - Next steps: merge to `main`, copy to `/opt/data/plugins/huddle/dashboard`, restart the dashboard.
 - Blockers: none.
