@@ -11,6 +11,17 @@
 
 ## Log
 
+## 2026-12-26 22:45 — pm-activity round 6: real-box timing, Tools/test.sh green
+- What changed: no code. Measured `build_feed()` real-box time on the real `/opt/data`, 3 steady
+  runs each: BEFORE (parent commit 58607b3) ~0.016s, AFTER (this branch) ~0.033-0.044s — the
+  extra `session_turn_leases`/last-message/200-row-per-PM reads roughly double the time, still
+  far inside the "polled every few seconds" budget, 3 real groups both times. `bash Tools/test.sh`
+  (the Swift CorePackage, Linux-buildable): 266 passed, 0 failed.
+- Current state: `bash Tools/test-server.sh` 132/132 (both ways), `attack.py`/`attack2.py`/
+  `attack3.py` seeds 41-45 unchanged at 0, `Tools/test.sh` 266/266.
+- Next steps: Mac CI (`workflow_dispatch` on `ci.yml`) on the final SHA, report per item.
+- Blockers: none.
+
 ## 2026-12-26 22:30 — pm-activity round 6 item 6: docs (feed-contract.md, README.md)
 - What changed: `feed-contract.md`'s `steps: [HuddleStep]` field gained a 2-line note (PM rows
   now populate it too, built from the current turn, `[]` only while nothing has happened yet).
