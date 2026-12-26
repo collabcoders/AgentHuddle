@@ -1500,6 +1500,407 @@
 
 ## 2026-12-25 17:41 — PM (Johnny5), saving lane look after the budget stop
 - What changed: work in progress committed as found, UNVERIFIED: Components, GroupRow, TeamScreen, QuestionCard edited, untested; DemoTeam and SnapshotRunner not started.
+## 2026-12-25 23:05 — server lane round 5 item 6: README rewritten to ~10 lines, confirms terminal:null
+- What changed: round 4's README section (allowlist tables, what to add) is fully obsolete now
+  that round 5 deletes the mechanism it described; replaced with a ~10-line round 5 section
+  (`command_label`/`output_label`/`_step_label`, how to add a program, what's left). Round 3's
+  section trimmed to its still-true part (`redact()` pattern extensions, attack.py 0/84) with a
+  pointer to `handoff.md` for the deleted withhold-mechanism history. Fixed round 2's stale
+  "Fail closed" bullet in place (claimed `build_terminal`/`build_steps` "no longer depend on
+  pattern-masking" — now neither depends on Hermes AT ALL, a stronger and different claim).
+  Confirmed item 6b: `docs/design/feed-contract.md` already types `terminal: TerminalSnapshot?`
+  (nullable) with a `"terminal": null` example in its own sample payload — no change needed.
+- Current state: `bash Tools/test-server.sh` 115/115 green, docs match the code.
+- Next steps: `harness verify server`, CI on the final SHA, real-box counts confirmed, `done`.
+- Blockers: none.
+
+## 2026-12-25 22:40 — server lane round 5 items 1-5: constant labels, no copied text
+- What changed: PM's 3rd attack (attack3.py) found secrets still passing as ARGUMENTS of an
+  allowed command (18/38) and in the OUTPUT of allowed tools — round 4's allowlist gate still
+  COPIED the recognized command/output text through once a gate passed, and any gate built from
+  rules (not a fixed enumeration) always has a shape nobody excluded. The PM ends the filtering:
+  the feed no longer copies ANY character of a command or its output. This round mostly deletes
+  code: both allowlists, the segment-rule functions, `hide_tool_text`, `HIDDEN_LINE`/
+  `OUTPUT_HIDDEN`, their tests and stats are gone. `redact()`, `_free_text_should_wipe`, and
+  `_final_document_scrub` stay (unchanged).
+  - **Item 1**: `command_label(raw) -> Optional[str]` — recognizes a known command shape and
+    returns ONLY a constant string from a fixed table (git subcommands, swift/swiftc/xcodebuild,
+    dotnet/npm family/npx subcommands, pytest/ffmpeg/ffprobe, harness subcommands, 3 exact
+    `bash Tools/*.sh` names) — never a piece of the input, recognized or not. Splitting (on `&&`,
+    single `&`, `||`, `|`, `|&`, `;`, `#`, `\r`, a real or literal `\n` — per the user's own
+    correction, "good enough to pick a constant", not a real shell parser) only decides WHICH
+    table entry matched; an unrecognized piece (a leading `cd`, a secret standing in for a
+    program name, a path-disguised program, an env assignment, …) is silently skipped, its own
+    content never examined beyond "does it match a known shape". For a chain, the label is the
+    first RECOGNIZED piece (per the user's own correction) — not "a leading cd, then the very
+    next piece" as originally drafted.
+  - **Item 2**: `output_label(label, raw_output)` — `""` unless `label` is one of a fixed set of
+    test/build/render labels AND a known result pattern is found in the raw output; then a line
+    built ONLY from that pattern's own (<=5 digit) integers, in this module's own words
+    (`"N passed, M failed"`, `"Build succeeded"`/`"Build failed"`, `"rendering frame N/M"`).
+  - **Item 3**: `_step_label` — terminal reuses `command_label`; read/edit show a base name only
+    when its extension is on a fixed list (swift/py/ts/tsx/js/html/css/scss/md/json/yml/cs/kt/xml/
+    sh/txt/glsl/plist/png/jpg/mp4) and it passes the present per-line rule, else `"Read a file"`/
+    `"Edit a file"`; search is always `"Search the code"` (no argument inspection at all now);
+    web is `"Search the web"`/`"Read a page"` by tool, never a host; everything else is a fixed
+    phrase per kind (`"Delegate a task"`/`"Call a tool"`). Nothing here depends on Hermes
+    anymore — every result is a table constant/fixed phrase/allowed-extension base name, so
+    `build_terminal`/`build_steps` no longer gate on `redactor_available()` at all (verified:
+    identical results with Hermes blocked, new test added).
+  - **Item 4**: unchanged (kept per the brief).
+  - **Item 5**: `stats` now carries `commands_total`/`commands_labelled` only (the old
+    line/shown-block counters are gone with the mechanism they measured).
+  - Property test added (`test_property_*`, 3 tests): for commands/outputs/step arguments with
+    random words mixed in, every string in `terminal`/`steps` is built only from table constants,
+    a fixed phrase, <=5-digit numbers, or an allowed file name.
+  - 60+ new/updated tests; net test count 104 (was 132 — this round deletes far more tests than
+    it adds, matching "this round mostly deletes code").
+- Current state: `bash Tools/test-server.sh` 115/115 green (with AND without Hermes — verified
+  both before pushing). `attack.py` 0/84 both interpreters. `attack2.py`/`attack3.py` seeds
+  41-45: 0 for EVERY line in both files (command/output/"output after build (info)"/cut output/
+  step/attack3's 4 categories), all attack2 controls "ok". Real `/opt/data`: 6 groups ~0.11s,
+  commands 10 labelled / 35 unlabelled of 45, Hermes re-scan of the full feed JSON unchanged.
+- Next steps: item 6 (README, <=10 lines), contract confirmation (item 6b), then the full Done
+  checklist (harness verify, CI, board).
+- Blockers: none.
+
+## 2026-12-25 21:50 — server lane round 4 items 1-5: allowlist, not denylist
+- What changed: PM's own 2nd attack (attack2.py) found 25-29/67 new shapes still leaking through
+  round 3's per-line DENYLIST for terminal/steps. The rule is turned around:
+  - **Item 1 (command allowlist)**: `command_is_harmless`/`build_command_display` — `shlex`
+    (punctuation-aware) splits a raw command into segments at `&&`/`||`/`;`/`|`/newline (real or
+    literal `\n`); EVERY segment's own program must be on a short allowlist (git subcommands,
+    ls/pwd/mkdir/swift/swiftc/xcodebuild, dotnet/npm/pnpm/yarn/npx subcommands, node/python3 with
+    a script file never `-c`/`-e`, bash with a `Tools/` script, pytest/harness/ffmpeg/ffprobe,
+    bare `cd`), none may contain `$(`/backtick/`<`/`>`/`<<` (checked on the RAW segment text, not
+    rejoined tokens — `shlex`'s own punctuation tokens lose that adjacency), none may be an env
+    assignment, and (except git/mkdir/ls) none may carry a short `-p -P -a -w -N -u -U` flag
+    (glued or not). Otherwise only the first segment's own program name is shown, and only when
+    it is itself a plain word, does not ALSO trip the present per-line rule, AND the command had
+    more than that one bare token (a single-token "command" IS the secret, not a name + hidden
+    args — this was the one real gap PM's "command" surface still had after the first pass: 7/67
+    single-token fakes like a bare dropbox/slack/square/mapbox/ssh-key/jwt-shaped token leaked as
+    their own "program name"). A shown command still passes the present per-line rule underneath
+    (defense in depth, not a replacement).
+  - **Item 2 (output allowlist)**: `output_is_allowed`/`build_output_display` — output is shown
+    only after a SHOWN command whose own program is on a SECOND, smaller list (same minus
+    `git diff`/`show`/`log`, and minus node/python3/cd entirely — nothing that can print a file's
+    own contents). Otherwise the whole output collapses to one line, `OUTPUT_HIDDEN`. A result
+    line whose JSON did not parse (the log writer cut it) never shows output either way.
+  - **Item 3 (steps)**: `_step_label` per kind — terminal reuses rule 1; read/edit show the
+    file's own base name only (never shown unless it looks like `name.ext` and passes the
+    per-line rule); search shows a base name too but ONLY from the text after the first comma —
+    the pattern itself is never shown, matched or not; web shows the URL's host only; everything
+    else (agent/other) shows its verb, no argument ever.
+  - **Item 4 (free text whole-wipe)**: `redact()` gained an optional `replacement` parameter and a
+    new first check, `_free_text_should_wipe` — an opaque run, a known vendor prefix, or a
+    password tool WITH ARGUMENTS (requires non-whitespace text after the match; a bare mention
+    with nothing after it is an ordinary sentence and is untouched) replaces the WHOLE text with
+    `replacement` (the caller's own role/state word: PM title -> "PM", a progress/status label ->
+    "working", a task title -> its own role). An ordinary sentence with none of these three shapes
+    still goes through the existing per-pattern masking exactly as before.
+  - **Item 5**: `stats` gained `commands_total`/`commands_shown`, `output_blocks_total`/
+    `output_blocks_shown` (one count per whole command/output block, not per line, matching the
+    brief's own phrasing) alongside the existing per-line `steps_total`/`steps_hidden`.
+  - Per the user's own correction: every "0 leaks" test added is paired with its OWN positive
+    control proving the SAME function still shows real, harmless content through a REAL
+    `-> terminal(...)`/`-> read_file(...)` log line (not a bare string) — otherwise hiding
+    everything unconditionally would also pass "0 leaks" and prove nothing. 38 new tests; no
+    patterns added for individual tool names (per the brief's own instruction) — the allowlist
+    and the three structural item-4 triggers are the only new surface.
+- Current state: `bash Tools/test-server.sh` 132/132 green (both with Hermes importable and
+  blocked). `attack.py` unaffected: 0/84 leaking. `attack2.py` seeds 11-15: 0 leaks for command,
+  output, cut output and step; every one of the six control commands "shown". Real `/opt/data`:
+  6 groups ~0.14s; commands 9 shown/34 hidden of 43; output blocks 2 shown/41 hidden of 43; steps
+  129 shown/388 hidden of 517; Hermes re-scan of the full feed JSON unchanged.
+  NOT chased (explicitly outside the brief's own Done line, and would mean "patterns for single
+  shapes" for item 4, which the brief forbids): `attack2.py`'s "output after build (info)" path
+  (29/67, an ALLOWED-output command whose own text still trips the present per-line rule — a
+  defense-in-depth gap, not an allowlist gap) and "free text" path (38/67, mostly new
+  password-CLI tool NAMES the round-3 `_PASSWORD_TOOL_RE` does not recognize).
+- Next steps: item 6 (README), then the full Done checklist (harness verify, CI, board).
+- Blockers: none.
+
+## 2026-12-25 22:05 — server lane round 4 item 6: README documents the allowlists
+- What changed: added a "Round 4" README section: the allowlists themselves (and how to add a
+  program to either one), the per-kind step rules, the free-text whole-wipe rule, and the counts.
+  Corrected round 3's own "ONLY this mechanism" claim in place (a denylist has the same losing
+  race a masking allowlist does — round 4's own 2nd attack proved it) rather than leaving it to
+  silently contradict round 4. Stated plainly what is left, per the brief's own instruction: a
+  build/test tool on the output allowlist whose own stdout holds a secret shape the present
+  per-line rule does not recognize, and a free-text sentence naming a password tool outside
+  `_PASSWORD_TOOL_RE`'s fixed list — both acknowledged gaps in the per-line safety net, not a
+  false claim about the allowlist gate.
+- Current state: `bash Tools/test-server.sh` 132/132 green, docs match the code.
+- Next steps: `harness verify server`, CI on the final SHA, `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 22:20 — server lane round 4, Mac CI found 8 new tests assumed Hermes everywhere
+- What changed: Mac CI (run 51846942030) failed 8 of the new round-4 tests because the Mac
+  runner has no `/opt/hermes` — the EXACT mistake made (and fixed) earlier in round 3, repeated
+  for the brand-new tests this round added. Added `force_redactor` to all 8 (the positive
+  controls for command/step/read/web, the cut-result-JSON test, 2 step-label tests, 1 new-fixture
+  output test). Verified BOTH with Hermes importable and with it import-blocked (local Mac-CI
+  simulation) before pushing this time, not just assumed.
+- Current state: `bash Tools/test-server.sh` 132/132 green both ways.
+- Next steps: re-dispatch Mac CI on the new SHA and wait for green, then `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 21:05 — server lane round 3 items 3-7: fail-closed, working_since, titles, order
+- What changed:
+  - **Item 3**: `_reduced_free_text(state, percent)` — without the real Hermes redactor, a task's
+    title/status line reduce to state words + percent (not the goal/progress text itself); a PM's
+    status line does the same. Progress `label` is nulled (percent/completed/total stay).
+  - **Item 4 (real bug fix)**: `pm_state_and_working_since` no longer uses `last_activity_at` for
+    `working_since` when no delegation is running — that value moves on every step, so a row
+    Johnny crossed off mentally kept coming back. It now uses the session's own LATEST `user`
+    message timestamp (the start of the current turn), read by `pm_progress` from the same
+    `messages` scan it already does, stable across every assistant/tool row until a genuinely new
+    user message arrives. The running-delegation branch is untouched (already used the earliest
+    dispatch, immune to a second delegation in the same turn).
+  - **Item 5 (real bug)**: multiple active Slack threads in one project/channel each produced
+    their own PM row, all titled identically "<project> PM". New `_dedupe_pm_titles_in_group`:
+    the single newest PM (by `updated_at`) keeps a bare "PM" (the group header already names the
+    project — round 2's "<project> PM" repeated it, which was itself the bug); every other PM
+    row gets its own session title (already redacted), cut to 40 characters, or "PM · <n>" when
+    it has none (or when Hermes is unavailable — no free text trusted there either). `pm_title()`
+    is kept only as a harmless no-op shim for any external caller of the old name.
+  - **Item 6 (real bug)**: `project_title_for_channel` now prettifies a registry `## ` header
+    that is ITSELF just a lowercase slug ("## agent-huddle" -> "Agent Huddle"); a header that
+    already has real casing is left verbatim. `channel_name_fallback`/`read_slack_channel_sessions`
+    strip a chat name's own leading "#" (real data had one).
+  - **Item 7**: groups now return in `_group_sort_key` order — any group with a `working` agent
+    first, then newest activity, ties by id — so the list never visibly reshuffles between polls
+    of the same real state.
+  - 17 new tests (unit-level for `pm_state_and_working_since`/`pm_progress`/
+    `_dedupe_pm_titles_in_group`/`_group_sort_key`/`channel_name_fallback`, plus a fail-closed
+    free-text test and two registry-prettify tests); 3 existing tests updated for the new bare
+    "PM" title and the prettified-slug title.
+- Current state: `bash Tools/test-server.sh` 103/103 green. `attack.py` still 84 cases, leaking: 0,
+  over-redacted: [] (unaffected, different surface). Both with Hermes importable and blocked.
+- Next steps: real-box run (counts, timing, hidden/shown line counts), docs, `harness verify
+  server`, CI, `done`.
+- Blockers: none.
+
+## 2026-12-25 21:15 — server lane round 3, README corrected to describe withholding
+- What changed: `Server/huddle/README.md` gained a "Round 3" section explaining item 1's
+  withhold-not-mask mechanism for tool-call content, and the real bugs items 4-7 fixed
+  (`working_since` drift, duplicate PM titles, slug group titles, group order). The round-2
+  "Fail closed" and "Titles" bullets, which no longer describe reality, are corrected in place to
+  point at round 3 instead of silently contradicting it (the brief's own "Done" requirement: the
+  README must describe withholding, not claim complete pattern coverage).
+- Current state: `bash Tools/test-server.sh` 103/103 green, docs match the code.
+- Next steps: the real `/opt/data` read-only run (counts, timing, hidden/shown line counts),
+  `harness verify server`, CI, `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 21:25 — server lane round 3, real-box run found a real bug: hash-slug channels
+- What changed: the real-box run (`test_build_feed_real_opt_data`) showed a group literally
+  titled "#brainstorming" — item 6's channel-name "#" strip only touched `chat_name` fallbacks,
+  not the ROOT CAUSE: registry.md's own channel-index line for a "no project" channel is
+  sometimes just `C0X \u2192 #brainstorming (executive, no project)` — the registry's OWN slug
+  carries the "#", so both the group id and (since `_prettify_slug` can't un-capitalize a "#")
+  its title kept it. Fixed at the source: `_parse_registry_channel_map` strips a leading "#" off
+  the slug the moment it is parsed, so neither the id nor the prettified title ever carries one.
+  Also added `stats` dict wiring to the real-data test, reporting the brief's own "how many
+  terminal lines/steps are hidden" counts (never content).
+- Current state (real `/opt/data`, this run): 6 groups (Agent Huddle, Anybodygottalight,
+  Mixemergency Api, Brainstorming, Scratchvision Mobile, Legendsonly) in ~0.22s; terminal lines
+  21 hidden of 92 total; steps 48 hidden of 493 total; Hermes re-scan of the full feed JSON:
+  unchanged. `bash Tools/test-server.sh` 104/104 green. `attack.py` unaffected: 0/84 leaking,
+  over-redacted: [].
+- Next steps: `harness verify server`, CI on the final SHA, `done` on the board, report per item.
+- Blockers: none.
+
+## 2026-12-25 21:35 — server lane round 3, Mac CI found 2 tests assuming Hermes everywhere
+- What changed: Mac CI (run 51844290230) failed two existing e2e tests
+  (`test_build_feed_end_to_end`, `test_build_feed_older_finished_batch_drops_but_keeps_still_running`)
+  because the Mac runner has no `/opt/hermes` — item 3's new fail-closed free-text reduction
+  correctly kicked in there, so task titles came back as `"idle 40%"`/`"working"` instead of the
+  real `"server"`/`"beta"`/`"gamma"` the tests expected. Both tests predate the `force_redactor`
+  fixture (round 2) and never adopted it; added it to both, same as every other structural test
+  that checks real title/label content rather than Hermes' own redaction.
+- Current state: `bash Tools/test-server.sh` 104/104 green, verified BOTH with Hermes importable
+  (this box) and with it import-blocked (local Mac-CI simulation) before pushing, not just
+  assumed this time.
+- Next steps: re-dispatch Mac CI on the new SHA and wait for green, then `done` on the board.
+- Blockers: none.
+
+## 2026-12-25 20:35 — server lane round 3 item 2: redact() class coverage — attack.py 0/84
+- What changed: `redact()` now runs `_CLI_FLAG_SECRET_RE`/`_BARE_KV_SECRET` BEFORE Hermes (its own
+  env-assignment pass stops at the first whitespace, so a QUOTED value containing a space —
+  `password="P@ss w0rd!..."`, `--password "value with space"` — came back only partially masked
+  if Hermes saw it first; checked directly). New dedicated patterns for every shape `attack.py`
+  found: sshpass (both quoting styles), mysql/mysqldump/psql glued `-p` (with a negative
+  lookbehind fix — the bare `-p` was matching the SECOND `-p` inside `--password` itself,
+  replacing the flag and leaving the real value after the space untouched), lftp's comma-password,
+  htpasswd's trailing arg, a CLI long-flag pattern (`--password VALUE`, space form), a SAS/Azure
+  `sig=` query param, a Slack webhook URL, a "the password is X" sentence form, an XML sensitive
+  element, and JSON `code`/`code_verifier`. `_BARE_KV_SECRET`'s/`_JSON_KV_SECRET`'s keyword sets
+  now use bare `pass` (subsuming password/passwd/passphrase/anypass as a word or name part, per
+  the brief's own phrasing) instead of listing each form. Every vendor prefix in `_SECRET_PATTERNS`
+  dropped its minimum body length to 4+ (was 10-30+) so a CUT-OFF prefix (a log tail stopping
+  mid-token) still gets fully redacted; added `shpat_`/`SG.`/`ya29.`/`dop_v1_`/`gitlab_`/`glpat-`/
+  `sk-proj-`/`rk_live_`/`xapp-`/`npm_`/`hf_`, missing before. 16 new regression tests (own
+  concatenation-built fakes, distinct from `attack.py`'s own seed/values) lock in every class.
+- Current state: `attack.py` — **84 cases, leaking: 0; over-redacted: []** — with BOTH
+  `/opt/hermes/.venv/bin/python3` and the project's own venv interpreter. `bash Tools/test-server.sh`
+  91/91 green, both with Hermes importable and with it import-blocked (Mac-CI simulation).
+- Next steps: items 3-7 (fail-closed free text, working_since drift, PM title dedup, slug
+  prettify, group ordering), then the real-box counts, docs, gates, CI, `done`.
+- Blockers: none.
+
+## 2026-12-25 20:10 — server lane round 3 item 1: withhold, don't mask, for tool-call content
+- What changed: PM's own `attack.py` run (18/84 leaking: sshpass, mysql -p, lftp, htpasswd, curl
+  glued -u, cut vendor prefixes, SAS sig, Slack webhook, "password is X" sentences, XML, JSON
+  `code`, quoted values with spaces) proved pattern-masking cannot be the primary defense for
+  arbitrary tool output. New `hide_tool_text(text) -> (result, total_lines, hidden_lines)`:
+  decides per RAW line, before any cut, whether it could hold a secret — `redact()`/Hermes
+  changes it, a sensitive word anywhere (even inside a longer name: pass/pwd/secret/token/
+  credential/api key/access key/private key/auth/cookie/bearer/signature/sig=/code_verifier/
+  webhook), a password-taking CLI (sshpass/htpasswd/lftp/mysql+family/curl+wget -u/--user incl.
+  glued/openssl/docker login/security/ftp), a known vendor prefix even cut off, or an opaque
+  20+ char run mixing letters+digits (allowing 40-char hex/UUIDs/short path segments) — and
+  replaces the WHOLE line with `HIDDEN_LINE`, never a partial mask. A private-key block hides
+  every line from BEGIN through END or to end-of-text; a line that opens a sensitive key with no
+  value yet also hides the next line. `build_terminal`/`build_steps` now use this (NOT `redact()`
+  patterns) for command/output/step-argument content — pattern masking there is REPLACED, not
+  supplemented, per the brief. Both gained an optional `stats` dict param (never part of the feed
+  contract) that tallies `terminal_lines_total/hidden` and `steps_total/hidden`, threaded through
+  `build_agent_from_task`/`build_feed`, for the brief's own "how many are hidden" ask.
+  New tests send every attack.py SHAPE class (built fresh here, different seed/values) through
+  `build_terminal` as command AND output, and through `build_steps` as a step argument, asserting
+  no 6-char slice of the fake secret survives anywhere — proving item 1 directly (attack.py itself
+  only exercises `redact()`, never this surface).
+- Current state: `bash Tools/test-server.sh` 75/75 green, both with Hermes importable and with it
+  blocked. `attack.py` still 18/84 leaking (expected: it calls `redact()` only — item 2, next).
+- Next steps: item 2 (extend `redact()`'s own patterns with the leaked shapes) to get `attack.py`
+  to 0, then items 3-7.
+- Blockers: none.
+
+## 2026-12-25 17:55 — server lane round 2, fixing gap 1/2 of the budget-stop list
+- What changed: `feed_core.redact()` now runs this module's own vendor-prefixed/opaque token
+  patterns (`ghp_`, `ghs_`/`gho_`/`ghu_`/`ghr_`, `github_pat_`, `AIza`, `sk-`, `sk_live_`, `AKIA`,
+  JWT, `xox*`, `Bearer`/`Basic`, `Pwd=...;`, credential URLs) FIRST and ALWAYS, fully replacing the
+  whole match — Hermes' own `redact_sensitive_text` masks these with a partial head/tail reveal
+  ("ghp_ab...klmn") that leaks real secret-BODY characters beyond the public vendor prefix, which
+  the brief's hard gate (now confirmed directly by Johnny) treats as a leak. Added
+  `_BARE_KV_SECRET` (a bare `key=value`/`password=value` match anywhere in the text — Hermes' own
+  lowercase env-assignment pass only fires at a line start or after an underscore-joined prefix,
+  so "db password=x connect" slipped through; proven by running the real import directly, not
+  assumed) and `_URL_CREDENTIALS`, both applied unconditionally on top of Hermes. Rewrote the
+  `test_build_terminal_redacts_and_caps_output` assertion to check the real secret body is absent
+  (not the literal substring `"ghp_"`, which a partial-reveal mask can legitimately still contain).
+- Current state: `bash Tools/test-server.sh` 50/51 (one known failure: `test_build_feed_end_to_end`
+  needs the `sessions` fixture schema extended for the new columns — next commit).
+- Next steps: fixture schema, then tests for items 3-8, then docs, then the real-data run.
+- Blockers: none.
+
+## 2026-12-25 18:05 — server lane round 2, sessions fixture schema (gap 3)
+- What changed: `_make_state_db`'s `sessions` fixture table extended with the columns round-2 code
+  actually reads (`source`, `parent_session_id`, `model_config`, `end_reason`, `chat_id`,
+  `chat_type`, `origin_json`); a keyword-friendly `_session(...)` helper replaces bare positional
+  tuples at call sites. `test_build_feed_end_to_end` now also asserts the PM row's title
+  (`pm_title(group title)`, never the raw session `display_name`) and `session_id` (set on the PM,
+  null on every member row).
+- Current state: `bash Tools/test-server.sh` 51/51 green again.
+- Next steps: tests for items 3-8 (finished-agent step states, PM working/done/idle +
+  working_since, PM-without-delegation groups, batch pruning), then docs, then the real-data run.
+- Blockers: none.
+
+## 2026-12-25 18:20 — server lane round 2, tests for items 3-8
+- What changed: new tests covering every remaining brief item: `test_build_steps_last_step_state_matches_agent_state`
+  (item 3, done/failed/idle finish the checklist correctly, only "working" still shows "running");
+  `pm_state_and_working_since` tests (item 4: a running delegation or recent activity means
+  working, a stale PROGRESS line alone does not, done/idle split on last percent==100);
+  `compression_lineage_root`/`pm_session_id` tests (item 6: walks a real continuation chain,
+  stops at a branch/delegate fork, degrades on a missing row/older schema, null for every
+  non-Slack source); `pm_title` (item 7); `read_slack_channel_sessions` (item 5: filters
+  `source == "slack"` + `chat_type == "group"` + the 24h window) plus a full
+  `build_feed` end-to-end proving a PM-only group appears for a session that never delegated; and
+  a `build_feed` end-to-end for item 8 proving an older FINISHED delegation batch's member drops
+  while a still-RUNNING older-batch member and the newest batch both survive (the "still running"
+  member uses its own freshly-timestamped log, not the shared fixture log, so the proof is really
+  about the batch rule and not a staleness coincidence).
+- Current state: `bash Tools/test-server.sh` 64/64 green.
+- Next steps: README/MEMORY docs for round 2, then the real `/opt/data` read-only run (counts,
+  timing, group titles, before/after Hermes redactor comparison), then the gates.
+- Blockers: none.
+
+## 2026-12-25 18:35 — server lane round 2, docs
+- What changed: `Server/huddle/README.md` gained a "Round 2" section documenting the layered
+  redaction order (own private-key/vendor-token full-strip → Hermes' real redactor → own bare
+  key=value/URL-credential patterns, fail-closed when Hermes is unimportable) and the true-state/
+  session-id/PM-without-subagents/title/batch-pruning rules. `docs/design/feed-contract.md`'s
+  `session_id` field gained one clarifying line: it resolves to the compression-lineage root
+  `session.resume` actually accepts, not necessarily the dispatching session's raw id. `MEMORY.md`
+  gained one architecture-decision bullet on the redaction layering (the prior entry's "feed's
+  redaction misses JSON-style secrets" is now resolved and explained).
+- Current state: `bash Tools/test-server.sh` 64/64 green, docs match the code.
+- Next steps: the real `/opt/data` read-only run (counts, timing, group titles, before/after
+  Hermes redactor comparison over the full JSON — no log/feed content pasted anywhere), then
+  `harness verify server`, then CI.
+- Blockers: none.
+
+## 2026-12-25 19:05 — server lane round 2, the real "Done" scan found a real gap, now closed
+- What changed: the brief's own acceptance check ("run Hermes' redactor over the complete feed
+  JSON; it must change nothing") FAILED the first time against this box's real, live data — a
+  developer agent's `terminal.output` (real content, never logged or pasted anywhere) changed
+  under a direct `redact_sensitive_text(force=True)` re-scan even though it had already been
+  through `feed_core.redact()` (which itself already calls Hermes). Proven NOT a per-call
+  non-determinism issue (two back-to-back `_HERMES_REDACT` calls on the same fixed string always
+  agree, and a value it already changed once is stable under a second call) — it is specifically
+  that going through `redact()` once, mid-pipeline, on real data can still miss something a later,
+  independent call on the SAME resulting string catches. `redact()` now loops Hermes' pass to a
+  fixed point (bounded at 4 iterations) instead of calling it once. `build_feed()` additionally
+  runs a brand-new `_final_document_scrub`: a last pass over EVERY string leaf of the assembled
+  feed dict, blanking (`"[redacted]"`) any leaf Hermes' redactor still wants to change on a direct
+  re-scan, rather than ever returning it — this is what actually makes the brief's "Done" bar true
+  for real, independent of the underlying cause. Verified 4/4 consecutive real runs: "unchanged".
+  Two new fixture tests cover `_final_document_scrub` directly (blanks a flagged leaf, leaves
+  clean siblings and non-string leaves untouched; no-ops when Hermes is unavailable).
+- Current state: `bash Tools/test-server.sh` 66/66 green. Real `/opt/data` run: 6 groups
+  (scratchvision-mobile, legendsonly, agent-huddle, mixemergency-api, anybodygottalight,
+  #brainstorming) in ~0.14s; Hermes re-scan of the full JSON: unchanged (4/4 runs). No log/feed
+  content pasted here or anywhere else.
+- Next steps: `harness verify server`, then dispatch Mac CI on this branch and wait for green.
+- Blockers: none.
+
+## 2026-12-25 19:10 — server lane, reverting an out-of-footprint edit
+- What changed: `harness verify server` flagged `docs/design/feed-contract.md` as OUT OF
+  FOOTPRINT (this lane owns only `Server/huddle/` + `Tools/test-server.sh` + `handoff.md` +
+  `MEMORY.md`) — a prior commit's clarifying line on `session_id` touched that file by mistake.
+  Reverted it to the pre-round-2 version with `git checkout 7774197 -- docs/design/feed-contract.md`;
+  the same clarification is already in `Server/huddle/README.md`'s round-2 section, which this
+  lane does own.
+- Current state: `bash Tools/test-server.sh` 66/66 green, unchanged by this revert (docs-only).
+- Next steps: `harness verify server` again, then CI.
+- Blockers: none.
+
+## 2026-12-25 19:25 — server lane round 2, CI found a real portability gap, now closed
+- What changed: Mac CI (run 51825925485) failed `Server plugin tests` — the Mac runner has no
+  `/opt/hermes` at all (this plugin's real deployment target is the VPS, which always does), so
+  `redactor_available()` correctly reported False there (fail-closed working as designed), but
+  five tests had assumed Hermes is always importable and broke: (1) `test_redact_json_secret_...`
+  genuinely needed a fix, not just the test — this module's own patterns had no JSON-quoted-key
+  coverage at all (`"password": "..."`/escaped-JSON-in-JSON), relying entirely on Hermes for one
+  of the brief's own explicit hard-gate cases; added `_JSON_KV_SECRET`, applied ALWAYS and FIRST,
+  independent of Hermes. (2) Four structural tests (`build_steps`/`build_terminal` label/shape
+  assertions) don't test Hermes' own redaction content, so they now use a new `force_redactor`
+  fixture (a pass-through stand-in for `_HERMES_REDACT`) to stay host-independent; this module's
+  own always-on patterns still run underneath it. (3)
+  `test_redactor_available_reflects_real_import` is now conditional on `/opt/hermes` actually
+  existing on the current host, asserting True on the VPS and False elsewhere, instead of assuming
+  one host everywhere.
+- Current state: `bash Tools/test-server.sh` 66/66 green BOTH with Hermes importable (normal, this
+  box) and with it deliberately blocked (simulating the Mac runner) — verified both paths directly,
+  not assumed. `bash Tools/test.sh` (Swift core, under `flock`) 183/183. `harness verify server`:
+  only the expected `build` NOT RUN (platform darwin required, this host is linux).
+- Next steps: re-dispatch Mac CI on the new SHA and wait for green.
+- Blockers: none.
+
+## 2026-12-25 17:41 — PM (Johnny5), saving lane server after the budget stop
+- What changed: work in progress committed as found, UNVERIFIED: feed_core.py redaction, states, session ids and batch pruning written; 2 redaction tests FAIL, fixture lacks new sessions columns, items 3-8 untested.
 - Current state: not mergeable.
 - Next steps: the lane finishes its brief and runs the gates.
 - Blockers: none, the budget is raised.
