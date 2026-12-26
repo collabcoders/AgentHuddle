@@ -105,10 +105,10 @@ reading more files.
      a real gap found by testing, not assumed: Hermes' own lowercase env-assignment pass only
      fires at a line start or after an underscore-joined key, so `db password=x connect` sitting
      mid-sentence slips through it.
-  - **Fail closed** (brief's hard gate, round 2; superseded in part by round 3 below —
-    `build_terminal`/`build_steps` no longer depend on pattern-masking AT ALL for tool-call
-    content, Hermes-available or not): without the real Hermes redactor, free text additionally
-    reduces to state words and a percent (round 3 item 3).
+  - **Fail closed** (brief's hard gate, round 2; superseded by round 5 — `terminal`/`steps`
+    never depended on Hermes to begin with once they became table constants/fixed phrases only):
+    without the real Hermes redactor, free text reduces to state words and a percent (round 3
+    item 3).
   - A tail read that starts mid-file (`_tail_text`) drops its own first line outright: there is no
     way to tell a genuinely truncated first line from one that merely started mid-secret, so both
     degrade the same way.
@@ -148,151 +148,37 @@ reading more files.
   members once a newer batch exists; a finished member from an older batch drops out (`build_feed`
   tracks the newest `dispatched_at` and the earliest running `dispatched_at` per PM).
 
-## Round 3: PM review found 18/84 leaking — withhold, not mask, for tool-call content
+## Round 3: PM review found 18/84 leaking — `redact()` pattern coverage extended
 
-The PM's own `attack.py` (84 fake-secret shapes run through `redact()`) found 18 leaking after
-round 2. The round-2 text above described `redact()`'s pattern list as covering terminal output
-and step arguments; **that claim was wrong and is corrected here**: pattern-masking cannot
-realistically enumerate every shape a real command or its output can take (sshpass, mysql's glued
-`-p`, lftp's comma-password, htpasswd's trailing arg, a quoted value with a space, a cut-off
-vendor prefix, an opaque token with no known prefix at all, …) — "solve the class, not the list"
-is the PM's own instruction, and a class this open-ended cannot be solved by pattern alone.
+The PM's own `attack.py` (84 fake-secret shapes) found 18 leaking through `redact()` after round 2.
+`redact()` (free text only — goal/title, status line, progress label, group/session titles) was
+extended with the shapes found missing: sshpass, mysql family glued `-p`, lftp, htpasswd, a
+space-separated `--flag VALUE` form, a SAS/Azure `sig=` query param, a Slack webhook URL, a "the
+password is X" sentence form, an XML sensitive element, JSON `code`/`code_verifier`, and a bare
+`key=value` match of `pass`. `attack.py`: **0/84 leaking**, both interpreters. (Round 3/4 also
+added, then round 5 below deleted, a separate withhold/allowlist mechanism for `terminal`/`steps`
+specifically — see `handoff.md` for that history; it no longer exists in the code.)
 
-- **Tool-call content (`terminal.command`, every line of `terminal.output`, every step
-  argument) is now WITHHELD, not masked.** `hide_tool_text(text)` decides per RAW line, before
-  any cut, whether it could hold a secret — `redact()`/Hermes changing it is only ONE of several
-  independent signals, alongside a sensitive word anywhere (even inside a longer name:
-  pass/pwd/secret/token/credential/api key/access key/private key/auth/cookie/bearer/signature/
-  sig=/code_verifier/webhook), a password-taking CLI (sshpass/htpasswd/lftp/mysql+family/
-  curl+wget `-u`/`--user` incl. glued/openssl/docker login/security/ftp), a known vendor prefix
-  even cut off mid-token, or an opaque 20+ character run mixing letters and digits (allowing
-  40-char hex/UUIDs/short path segments). A flagged line is replaced WHOLE with
-  `"[hidden: may contain a secret]"`, never a partial mask; a flagged step argument drops to just
-  its verb. A private-key block hides every line from BEGIN through END or to end-of-text; a line
-  that opens a sensitive key with no value yet also hides the line after it. `build_terminal`/
-  `build_steps` use ONLY this mechanism for command/output/argument content now — `redact()`'s
-  pattern list plays no role there at all, with or without Hermes.
-  **Superseded in round 4 below for the decision of WHAT TO SHOW** (this per-line rule still runs
-  underneath as a second, independent check): a denylist of dangerous shapes has the same losing
-  race a pattern-masking allowlist does, just mirrored, and round 4's own 2nd attack proved it.
-- **`redact()` itself** (free text only — goal/title, status line, progress label, group/session
-  titles) was extended with the shapes `attack.py` actually found missing: sshpass, mysql family
-  glued `-p` (fixed a real bug where the bare `-p` matched the SECOND `-p` inside `--password`
-  itself), lftp, htpasswd, a space-separated `--flag VALUE` CLI form, a SAS/Azure `sig=` query
-  param, a Slack webhook URL, a "the password is X" sentence form, an XML sensitive element, JSON
-  `code`/`code_verifier`, and a bare `key=value` match of pattern `pass` (subsuming password/
-  passwd/passphrase). Its own bare-assignment/CLI-flag patterns now run BEFORE Hermes: Hermes'
-  env-assignment pass stops at the first whitespace, so a QUOTED value containing a space came
-  back only partially masked if Hermes saw it first. `attack.py` now reports **0/84 leaking,
-  over-redacted: []**, with both `/opt/hermes/.venv/bin/python3` and this project's own venv.
-  **This remains a pattern list and is not claimed to be complete** — item 1's withhold mechanism
-  above, not this list, is the actual defense for arbitrary tool output.
-- **Fail closed, extended.** Without the real Hermes redactor: `build_terminal` returns no
-  terminal snapshot, `build_steps` drops every step's argument (both unconditionally — the
-  withhold mechanism above already does not depend on Hermes, this is on top of it), and free
-  text (task title, status lines, progress labels) reduces to a state word plus a percent, never
-  the underlying text. The final whole-document scrub (round 2) is unchanged.
-- **`working_since` drift (real bug, item 4).** Without a running delegation, `working_since` used
-  `last_activity_at`, which moves on every assistant/tool step — a row Johnny mentally crossed off
-  kept coming back. It now uses the session's own LATEST `user` message timestamp (the start of
-  the current turn): stable across every step until a genuinely new user message arrives. A
-  running delegation still uses the EARLIEST currently-running dispatch (a second delegation in
-  the same turn never moves it).
-- **Duplicate PM titles (real bug, item 5).** Multiple active Slack threads in one project/channel
-  each produced their own PM row, all identically titled `"<project> PM"`. The single newest PM
-  (by `updated_at`) now keeps a bare `"PM"` (the group's own header already names the project —
-  repeating it was the actual round-2 bug); every other PM row in the same group gets its own
-  session title instead (cut to 40 characters), or `"PM · <n>"` when it has none.
-- **Slug group titles (real bug, item 6).** A registry `## ` header that is itself just a
-  lowercase slug (`## agent-huddle`) is now prettified (`"Agent Huddle"`) instead of used
-  verbatim; a header that already has real casing is left alone. A chat name's own leading `#`
-  (real data had one) is stripped.
-- **Group order (item 7).** Groups return with any `working` group first, then by newest
-  activity, ties broken by id — a stable order that does not visibly reshuffle between polls of
-  the same real state.
+## Round 5: PM's 3rd attack found secrets in an allowed command's own arguments and output —
+## the feed now sends constant labels, never copied text
 
-## Round 4: PM's 2nd attack found 25-29/67 new shapes — allowlist, not denylist, for terminal/steps
+Round 4's allowlist gate still COPIED a recognized command/output through once it passed; PM's
+`attack3.py` found secrets hiding in an allowed command's own ARGUMENTS (18/38) and in an allowed
+tool's own OUTPUT. The fix: `terminal`/`steps` now never copy a single character of a command or
+its output.
 
-The PM's own 2nd attack (`attack2.py`, 67 more fake-secret shapes, different from `attack.py`'s)
-found 25-29 of them still coming through round 3's `hide_tool_text` for `terminal.command`,
-`terminal.output` and step arguments. Round 3's own text above (just above this section) claims
-that mechanism solves "the class, not the list" for tool-call content — **that claim is also
-corrected here**: a DENYLIST of dangerous shapes has the exact same losing-race problem a
-pattern-masking ALLOWLIST does, just mirrored — it needs a rule for every shape that LOOKS
-dangerous, and the next shape (`sqlcmd -P`, `redis-cli -a`, `zip -P`, `7z -p`, `ldapsearch -w`, a
-`.pgpass` line, a bare one-time code, …) always finds a gap. The rule for `terminal`/`steps` is
-turned around in this round: **show a command only when it is KNOWN HARMLESS**, not when it fails
-to look dangerous.
-
-- **Commands (`feed_core.command_is_harmless` / `build_command_display`).** A raw command is
-  parsed with `shlex` (`punctuation_chars=True`) into segments split at `&&`, `||`, `;`, `|` and a
-  newline (real or a literal two-character `\n` — a log tail can hold either). The command is
-  shown as-is only when EVERY segment:
-  - starts with a program on the allowlist below, with the right subcommand where one is listed;
-  - carries no `$(`, backtick, `<`, `>` or `<<` ANYWHERE in its own raw text (checked before
-    tokenizing — `shlex`'s own punctuation handling splits `(`/`)` into separate tokens, which
-    would otherwise lose the adjacency to a `$` the moment tokens are rejoined);
-  - is not an environment assignment (`FOO=bar ...`);
-  - carries no short `-p -P -a -w -N -u -U` flag, glued or not (except for `git`, `mkdir`, `ls`,
-    which routinely take one of these harmlessly — `mkdir -p`, `git log -p`, `git push -u`).
-  A command that fails this falls back to showing ONLY the first segment's own program name, with
-  `" [details hidden]"` — and only when: that name is itself a plain word (`[A-Za-z0-9._-]+`), it
-  does not ALSO trip the present per-line rule on its own, AND the whole command had more than
-  that one bare token. The last condition exists because a single-token "command" (no spaces at
-  all) IS the payload, not a "name" with hidden arguments after it — this was the one gap the
-  "command" surface still had after the allowlist alone: a bare dropbox/Slack/Square/Mapbox/
-  SSH-key/JWT-shaped token with no other text would otherwise have been shown whole as its own
-  "program name". A command that passes the allowlist still runs through the present per-line
-  rule underneath (`hide_tool_text`) — defense in depth, not a replacement.
-  **Allowlist** (to add a program: add its name — and, if it should be restricted to a fixed set
-  of subcommands, that set — to `_ALLOWED_SUBCOMMANDS`/`_BARE_ALLOWED_PROGRAMS` in
-  `feed_core.py`; add it to the SECOND, output list too only if its own output structurally never
-  holds a file's contents): `git` (`status add commit push pull fetch log branch checkout switch
-  merge rebase worktree rev-parse diff show`), `ls`, `pwd`, `mkdir`, `swift`, `swiftc`,
-  `xcodebuild`, `dotnet` (`build test restore publish`), `npm`/`pnpm`/`yarn` (`run test ci
-  install`), `npx` (`hyperframes tsc ng vitest eslint prettier`), `node`/`python3` with a script
-  FILE argument (never `-c`/`-e`), `bash` with a script under `Tools/`, `pytest`, `harness`,
-  `ffmpeg`, `ffprobe`, and a bare `cd <path>`.
-- **Output (`feed_core.output_is_allowed` / `build_output_display`).** Shown only after a SHOWN
-  command whose own program is on a SECOND, smaller allowlist — the same list minus `git diff`/
-  `show`/`log` (each can print a file's own contents) and minus `node`/`python3`/`cd` entirely (an
-  ad-hoc script's stdout is unpredictable; `cd` has no output worth showing). Otherwise the whole
-  output collapses to one line, `"[output hidden]"`. A result line whose own JSON did not parse —
-  the log writer cut it mid-field — never shows output either way, whatever the command. Output
-  that IS shown still passes the present per-line rule underneath, same as a shown command.
-- **Steps (`feed_core._step_label`).** Per kind: a `terminal` step reuses the command rule above
-  verbatim. A `read`/`edit` step shows the file's own BASE NAME only — extracted from the
-  argument, shown only when it looks like a real filename (has a `name.ext` shape) and the name
-  itself passes the present per-line rule; never any other part of the argument. A `search` step
-  uses the same base-name rule, but only looks for one AFTER the first comma in the argument — the
-  first part is the search PATTERN and is never shown, matched or not. A `web` step shows the
-  URL's HOST only, never its path or query. Every other kind (`agent`/`other`) shows its verb and
-  nothing else, ever.
-- **Free text (`feed_core.redact`, item 4).** `redact()` gained an optional `replacement`
-  parameter (default `"[redacted]"`) and a first check, ahead of its usual per-pattern masking:
-  when the text holds an opaque run, a known vendor prefix, or a password-taking tool WITH
-  ARGUMENTS (a bare mention of the tool with nothing after it is an ordinary sentence and is left
-  alone), the WHOLE text is replaced by `replacement` rather than partially masked — production
-  callers pass their own role/state word (a PM title becomes `"PM"`, a status/progress label
-  becomes `"working"`, a task title becomes its own role). A sentence with none of these three
-  shapes (`"token refresh tests"`) is untouched by this check and still goes through the existing
-  patterns exactly as before.
-- **Counts (item 5).** `stats` (an optional dict threaded through `build_feed`/`build_terminal`,
-  never part of the feed contract) now also carries `commands_total`/`commands_shown` and
-  `output_blocks_total`/`output_blocks_shown` — one count per whole command/output block, not per
-  line, alongside the existing `steps_total`/`steps_hidden`.
-
-**What is explicitly still left** (the brief's own ask, item 6): a build or test tool from the
-allowlist above that itself prints a secret in its own normal, structured output — in a form none
-of the per-line rules (sensitive word, opaque run, vendor prefix, password-tool mention) happens
-to catch — is shown. Two concrete examples found by `attack2.py` and left UNFIXED on purpose (both
-outside the brief's own Done line, and fixing them the obvious way — one new per-line pattern per
-tool name — is exactly the losing race item 1 was turned around to avoid): a command already on
-the OUTPUT allowlist (e.g. `swift build`) whose own stdout happens to contain a password-CLI-style
-fragment that the current per-line rule does not recognize as sensitive; and a free-text sentence
-naming a password-taking tool the current `_PASSWORD_TOOL_RE` does not enumerate (there are far
-more such CLIs in the world than any fixed list will ever cover). Both degrade safely in the
-direction of SHOWING real content, not of hiding it — they are a real, acknowledged gap in the
-per-line safety net, not a false "0 leaks" claim about the allowlist gate itself.
+- **`command_label(raw) -> Optional[str]`** recognizes a known command SHAPE and returns ONLY a
+  constant string from a fixed table in `feed_core.py` (`_LABEL_TABLE`) — never a slice of
+  `raw`, matched or not. **To add a program**: add a regex entry to `_LABEL_TABLE` (and its
+  constant build string) and, if its output structurally never holds file contents, its label to
+  `_TEST_LABELS`/`_BUILD_LABELS`/`_RENDER_LABELS` in `output_label`. Splitting (on `&&`, `&`,
+  `||`, `|`, `|&`, `;`, `#`, `\r`, newline) only has to land on the right table entry, not parse a
+  real shell — an unrecognized piece is simply skipped.
+- **`output_label`** returns a line built ONLY from <=5-digit integers off a known result
+  pattern, for test/build/render labels; everything else is `""`.
+- **`_step_label`** returns a fixed phrase, a base name from a fixed extension list, or a
+  `command_label` — never anything else; nothing here depends on Hermes anymore.
+- **What's left**: `redact()` (titles, status/progress lines) is still pattern-based, filtering
+  sentences the agents themselves wrote — it is not claimed complete, same as round 3/4.
 
 

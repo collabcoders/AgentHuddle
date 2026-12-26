@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-25 23:05 — server lane round 5 item 6: README rewritten to ~10 lines, confirms terminal:null
+- What changed: round 4's README section (allowlist tables, what to add) is fully obsolete now
+  that round 5 deletes the mechanism it described; replaced with a ~10-line round 5 section
+  (`command_label`/`output_label`/`_step_label`, how to add a program, what's left). Round 3's
+  section trimmed to its still-true part (`redact()` pattern extensions, attack.py 0/84) with a
+  pointer to `handoff.md` for the deleted withhold-mechanism history. Fixed round 2's stale
+  "Fail closed" bullet in place (claimed `build_terminal`/`build_steps` "no longer depend on
+  pattern-masking" — now neither depends on Hermes AT ALL, a stronger and different claim).
+  Confirmed item 6b: `docs/design/feed-contract.md` already types `terminal: TerminalSnapshot?`
+  (nullable) with a `"terminal": null` example in its own sample payload — no change needed.
+- Current state: `bash Tools/test-server.sh` 115/115 green, docs match the code.
+- Next steps: `harness verify server`, CI on the final SHA, real-box counts confirmed, `done`.
+- Blockers: none.
+
 ## 2026-12-25 22:40 — server lane round 5 items 1-5: constant labels, no copied text
 - What changed: PM's 3rd attack (attack3.py) found secrets still passing as ARGUMENTS of an
   allowed command (18/38) and in the OUTPUT of allowed tools — round 4's allowlist gate still
