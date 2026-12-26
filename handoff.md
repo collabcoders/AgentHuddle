@@ -11,6 +11,56 @@
 
 ## Log
 
+## 2026-12-25 22:40 — server lane round 5 items 1-5: constant labels, no copied text
+- What changed: PM's 3rd attack (attack3.py) found secrets still passing as ARGUMENTS of an
+  allowed command (18/38) and in the OUTPUT of allowed tools — round 4's allowlist gate still
+  COPIED the recognized command/output text through once a gate passed, and any gate built from
+  rules (not a fixed enumeration) always has a shape nobody excluded. The PM ends the filtering:
+  the feed no longer copies ANY character of a command or its output. This round mostly deletes
+  code: both allowlists, the segment-rule functions, `hide_tool_text`, `HIDDEN_LINE`/
+  `OUTPUT_HIDDEN`, their tests and stats are gone. `redact()`, `_free_text_should_wipe`, and
+  `_final_document_scrub` stay (unchanged).
+  - **Item 1**: `command_label(raw) -> Optional[str]` — recognizes a known command shape and
+    returns ONLY a constant string from a fixed table (git subcommands, swift/swiftc/xcodebuild,
+    dotnet/npm family/npx subcommands, pytest/ffmpeg/ffprobe, harness subcommands, 3 exact
+    `bash Tools/*.sh` names) — never a piece of the input, recognized or not. Splitting (on `&&`,
+    single `&`, `||`, `|`, `|&`, `;`, `#`, `\r`, a real or literal `\n` — per the user's own
+    correction, "good enough to pick a constant", not a real shell parser) only decides WHICH
+    table entry matched; an unrecognized piece (a leading `cd`, a secret standing in for a
+    program name, a path-disguised program, an env assignment, …) is silently skipped, its own
+    content never examined beyond "does it match a known shape". For a chain, the label is the
+    first RECOGNIZED piece (per the user's own correction) — not "a leading cd, then the very
+    next piece" as originally drafted.
+  - **Item 2**: `output_label(label, raw_output)` — `""` unless `label` is one of a fixed set of
+    test/build/render labels AND a known result pattern is found in the raw output; then a line
+    built ONLY from that pattern's own (<=5 digit) integers, in this module's own words
+    (`"N passed, M failed"`, `"Build succeeded"`/`"Build failed"`, `"rendering frame N/M"`).
+  - **Item 3**: `_step_label` — terminal reuses `command_label`; read/edit show a base name only
+    when its extension is on a fixed list (swift/py/ts/tsx/js/html/css/scss/md/json/yml/cs/kt/xml/
+    sh/txt/glsl/plist/png/jpg/mp4) and it passes the present per-line rule, else `"Read a file"`/
+    `"Edit a file"`; search is always `"Search the code"` (no argument inspection at all now);
+    web is `"Search the web"`/`"Read a page"` by tool, never a host; everything else is a fixed
+    phrase per kind (`"Delegate a task"`/`"Call a tool"`). Nothing here depends on Hermes
+    anymore — every result is a table constant/fixed phrase/allowed-extension base name, so
+    `build_terminal`/`build_steps` no longer gate on `redactor_available()` at all (verified:
+    identical results with Hermes blocked, new test added).
+  - **Item 4**: unchanged (kept per the brief).
+  - **Item 5**: `stats` now carries `commands_total`/`commands_labelled` only (the old
+    line/shown-block counters are gone with the mechanism they measured).
+  - Property test added (`test_property_*`, 3 tests): for commands/outputs/step arguments with
+    random words mixed in, every string in `terminal`/`steps` is built only from table constants,
+    a fixed phrase, <=5-digit numbers, or an allowed file name.
+  - 60+ new/updated tests; net test count 104 (was 132 — this round deletes far more tests than
+    it adds, matching "this round mostly deletes code").
+- Current state: `bash Tools/test-server.sh` 115/115 green (with AND without Hermes — verified
+  both before pushing). `attack.py` 0/84 both interpreters. `attack2.py`/`attack3.py` seeds
+  41-45: 0 for EVERY line in both files (command/output/"output after build (info)"/cut output/
+  step/attack3's 4 categories), all attack2 controls "ok". Real `/opt/data`: 6 groups ~0.11s,
+  commands 10 labelled / 35 unlabelled of 45, Hermes re-scan of the full feed JSON unchanged.
+- Next steps: item 6 (README, <=10 lines), contract confirmation (item 6b), then the full Done
+  checklist (harness verify, CI, board).
+- Blockers: none.
+
 ## 2026-12-25 21:50 — server lane round 4 items 1-5: allowlist, not denylist
 - What changed: PM's own 2nd attack (attack2.py) found 25-29/67 new shapes still leaking through
   round 3's per-line DENYLIST for terminal/steps. The rule is turned around:

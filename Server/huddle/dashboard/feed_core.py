@@ -52,7 +52,6 @@ DEFAULT_ROOTS = {
 ACTIVE_WINDOW_S = 24 * 3600          # "only agents active in the last 24 hours"
 STALE_WORKING_S = 30 * 60            # a manifest saying running whose log hasn't moved this long
 TAIL_BYTES = 16_384                  # tail read size for a task log (never read the whole file)
-MAX_TERMINAL_OUTPUT = 2048           # TerminalSnapshot.output cap, post-redaction
 MAX_STEPS = 12
 
 # ------------------------------------------------------------------------------------ redaction
@@ -343,19 +342,6 @@ def redact(text: Optional[str], replacement: str = "[redacted]") -> str:
     return out
 
 
-# -------------------------------------------------------------- round 3 item 1: withhold, don't mask
-#
-# "Masking needs a pattern for every shape; that race cannot be won." For everything that comes
-# from a tool call — terminal.command, every LINE of terminal.output, every step argument — this
-# decides per line on the RAW text, before any cut: if a line could hold a secret, the whole line
-# is replaced with HIDDEN_LINE (a step keeps only its verb). `redact()`/Hermes catching something
-# is just ONE of several signals; most of the others below exist because a shape can look
-# perfectly innocent to every pattern yet still be the kind of thing that holds a secret (a
-# password-taking CLI invocation, an opaque high-entropy run, a key: opened with its value on the
-# next line). Hiding too much is fine; letting one real secret through is not.
-
-HIDDEN_LINE = "[hidden: may contain a secret]"
-
 # Any of these words/phrases, in any case, anywhere in the line (also as part of a longer name,
 # e.g. "DB_PASSWORD", "FTP_STAGING_PASS", "AccountKey") — brief item 1's own list verbatim, "pass"
 # alone subsumes password/passwd/passphrase/anypass as a word or name part.
@@ -407,14 +393,9 @@ def _line_has_opaque_secret_shape(line: str) -> bool:
     return any(_is_opaque_secret_shape(m.group(0)) for m in _OPAQUE_CANDIDATE_RE.finditer(line))
 
 
-# A line that OPENS a sensitive key with no value on the same line yet (``"password":`` at the
-# end of a line, the value sitting on the next one) — brief item 1's own example.
-_TRAILING_OPEN_KEY_RE = re.compile(
-    r'["\']?\b\w*(?:key|token|secret|credential|pass|pwd)\w*["\']?\s*[:=]\s*$', re.I)
-
-
 def _line_could_hold_secret(line: str) -> bool:
-    """The per-line decision brief item 1 asks for. Never raises; ``""``/``None`` is safe."""
+    """Whether a candidate string (e.g. a step's extracted file base name) could itself hold a
+    secret. Never raises; ``""``/``None`` is safe."""
     if not line:
         return False
     if redact(line) != line:
@@ -444,207 +425,6 @@ def _free_text_should_wipe(text: str) -> bool:
     if m and text[m.end():].strip():
         return True
     return False
-
-
-def hide_tool_text(text: Optional[str]) -> tuple:
-    """``(result, total_lines, hidden_lines)`` for ANY text that came from a tool call (brief item
-    1). Splits on ``\\n`` (a bare command string is one line); each line is hidden outright
-    (``HIDDEN_LINE``) when `_line_could_hold_secret` says so. Two extra whole-block rules this
-    module adds on top of the per-line decision:
-      - a private-key block hides every line from its BEGIN marker through its END marker, or
-        through the end of the text when the END line never arrives (a cut tail);
-      - a line that opens a sensitive key with no value yet (brief's own example,
-        ``"password":`` alone on a line) hides the FOLLOWING line too, whatever it says.
-    Never raises; ``None``/``""`` is ``("", 0, 0)``."""
-    if not isinstance(text, str) or not text:
-        return "", 0, 0
-    raw_lines = text.split("\n")
-    hidden = [False] * len(raw_lines)
-    in_key_block = False
-    for i, line in enumerate(raw_lines):
-        if _PRIVATE_KEY_OPEN.search(line):
-            in_key_block = True
-        if in_key_block:
-            hidden[i] = True
-            if _PRIVATE_KEY_CLOSE.search(line):
-                in_key_block = False
-            continue
-        if _line_could_hold_secret(line):
-            hidden[i] = True
-    for i, line in enumerate(raw_lines):
-        if i + 1 < len(hidden) and _TRAILING_OPEN_KEY_RE.search(line.rstrip()):
-            hidden[i + 1] = True
-    out_lines = [HIDDEN_LINE if hidden[i] else raw_lines[i] for i in range(len(raw_lines))]
-    return "\n".join(out_lines), len(raw_lines), sum(hidden)
-
-
-# -------------------------------------------------- round 4 items 1-3: allowlist, not denylist
-#
-# PM's own 2nd attack (attack2.py, 67 new shapes) found 25-29 of them still coming through the
-# round-3 per-line denylist — "masking needs a pattern for every shape" turned out to be just as
-# true in reverse: a DENYLIST needs a pattern for every DANGEROUS shape, and that race cannot be
-# won either, in either direction. The rule is turned around here: show a command only when it is
-# KNOWN HARMLESS (an explicit allowlist of programs/subcommands/flags), and show output only
-# after such a command, and only when the command's own PROGRAM is on a second, smaller allowlist
-# (one whose output structurally never holds file contents). Everything else is hidden. The
-# round-3 per-line rules (`_line_could_hold_secret` via `hide_tool_text`) still run underneath —
-# defense in depth, not a replacement — so an allowed command/output whose own text still trips a
-# per-line rule (sensitive word, opaque run, …) still gets that one line hidden.
-
-OUTPUT_HIDDEN = "[output hidden]"
-
-# Command-level allowlist (item 1). Programs with a FIXED, enumerable set of harmless
-# subcommands list them explicitly; anything else for that program is refused.
-_ALLOWED_SUBCOMMANDS = {
-    "git": {"status", "add", "commit", "push", "pull", "fetch", "log", "branch", "checkout",
-            "switch", "merge", "rebase", "worktree", "rev-parse", "diff", "show"},
-    "dotnet": {"build", "test", "restore", "publish"},
-    "npm": {"run", "test", "ci", "install"},
-    "pnpm": {"run", "test", "ci", "install"},
-    "yarn": {"run", "test", "ci", "install"},
-    "npx": {"hyperframes", "tsc", "ng", "vitest", "eslint", "prettier"},
-}
-# Programs allowed bare (no subcommand restriction) — node/python3/bash are handled separately
-# below (they need a script-file argument, never an inline -c/-e).
-_BARE_ALLOWED_PROGRAMS = {"ls", "pwd", "mkdir", "swift", "swiftc", "xcodebuild", "pytest",
-                           "harness", "ffmpeg", "ffprobe"}
-
-# The SECOND, smaller output allowlist (item 2): the same programs/subcommands, MINUS whatever
-# can print a FILE'S OWN CONTENTS — "git diff"/"git show"/"git log" are deliberately absent here
-# (present for the command list) since each can dump arbitrary file text; node/python3/cat/cd
-# never appear here at all, command-only.
-_OUTPUT_ALLOWED_SUBCOMMANDS = {
-    "git": {"status", "add", "commit", "push", "pull", "fetch", "branch", "checkout", "switch",
-            "merge", "rebase", "worktree", "rev-parse"},
-    "dotnet": {"build", "test", "restore", "publish"},
-    "npm": {"run", "test", "ci", "install"},
-    "pnpm": {"run", "test", "ci", "install"},
-    "yarn": {"run", "test", "ci", "install"},
-    "npx": {"hyperframes", "tsc", "ng", "vitest", "eslint", "prettier"},
-}
-_OUTPUT_BARE_ALLOWED_PROGRAMS = {"ls", "pwd", "mkdir", "swift", "swiftc", "xcodebuild", "pytest",
-                                  "harness", "ffmpeg", "ffprobe"}
-
-_SEGMENT_SPLIT_RE = re.compile(r"&&|\|\||[;|]|\\n|\n")   # real newline AND a literal two-char \n
-_SHORT_FLAG_RE = re.compile(r"^(-p|-P|-a|-w|-N|-u|-U)")  # glued too: this is a startswith check
-_FLAG_EXEMPT_PROGRAMS = {"git", "mkdir", "ls"}            # each routinely takes one of these safely
-_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
-_PLAIN_PROGRAM_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
-_INJECTION_MARKERS = ("$(", "`", "<<", "<", ">")
-
-
-def _command_segments(command: str) -> Optional[list]:
-    """``[(raw_segment_text, [tok, tok, ...]), ...]`` — one entry per shell segment, split at
-    ``&&``/``||``/``;``/``|``/newline (real or a literal ``\\n``). ``None`` when the text does not
-    even tokenize (an unbalanced quote, or — brief item 1/2 — the log writer cut it mid-command: a
-    truncated tail degrades exactly like a tokenizer failure, never a best-effort guess). The RAW
-    segment text is kept alongside its tokens because an injection marker such as ``$(`` is only
-    reliably visible in the original text — a tokenizer that treats ``(``/``)`` as their own
-    punctuation tokens loses the adjacency to ``$`` the moment tokens are rejoined with spaces."""
-    if not isinstance(command, str) or not command.strip():
-        return None
-    segments_text = [s.strip() for s in _SEGMENT_SPLIT_RE.split(command) if s.strip()]
-    if not segments_text:
-        return None
-    out = []
-    for seg in segments_text:
-        try:
-            lexer = shlex.shlex(seg, posix=True, punctuation_chars=True)
-            lexer.whitespace_split = True
-            toks = list(lexer)
-        except ValueError:
-            return None
-        if not toks:
-            return None
-        out.append((seg, toks))
-    return out
-
-
-def _segment_is_command_harmless(raw_seg: str, tokens: list) -> bool:
-    if any(marker in raw_seg for marker in _INJECTION_MARKERS):
-        return False
-    prog = tokens[0]
-    if _ENV_ASSIGN_RE.match(prog):
-        return False
-    if prog == "cd":
-        pass   # brief item 1: "a leading cd <path> is fine"
-    elif prog in _ALLOWED_SUBCOMMANDS:
-        if len(tokens) < 2 or tokens[1] not in _ALLOWED_SUBCOMMANDS[prog]:
-            return False
-    elif prog in ("node", "python3"):
-        if len(tokens) < 2 or tokens[1] in ("-c", "-e") or tokens[1].startswith("-"):
-            return False   # a script FILE is required; never an inline -c/-e
-    elif prog == "bash":
-        if len(tokens) < 2 or not tokens[-1].startswith("Tools/"):
-            return False   # only "bash Tools/<script>"
-    elif prog in _BARE_ALLOWED_PROGRAMS:
-        pass
-    else:
-        return False
-    if prog not in _FLAG_EXEMPT_PROGRAMS:
-        if any(_SHORT_FLAG_RE.match(t) for t in tokens[1:]):
-            return False
-    return True
-
-
-def command_is_harmless(command: str) -> bool:
-    """Brief item 1: every segment is a known-harmless shape. Never raises."""
-    segments = _command_segments(command)
-    return segments is not None and all(_segment_is_command_harmless(seg, toks)
-                                         for seg, toks in segments)
-
-
-def _segment_is_output_allowed(tokens: list) -> bool:
-    prog = tokens[0]
-    allowed_sub = _OUTPUT_ALLOWED_SUBCOMMANDS.get(prog)
-    if allowed_sub is not None:
-        return len(tokens) >= 2 and tokens[1] in allowed_sub
-    if prog == "bash":
-        return len(tokens) >= 2 and tokens[-1].startswith("Tools/")
-    return prog in _OUTPUT_BARE_ALLOWED_PROGRAMS
-
-
-def output_is_allowed(command: str) -> bool:
-    """Brief item 2: every segment's own PROGRAM is on the smaller output list. Never raises."""
-    segments = _command_segments(command)
-    return segments is not None and all(_segment_is_output_allowed(toks) for _, toks in segments)
-
-
-def build_command_display(raw_command: str) -> tuple:
-    """``(display_text, shown, total_lines, hidden_lines)`` for a raw command (brief item 1).
-    When every segment is known-harmless, the command is shown as-is UNLESS the present per-line
-    rule still flags it (defense in depth). Otherwise only the first segment's own program name
-    is shown, with " [details hidden]" — and only when: it is itself a plain word safe to show,
-    the present per-line rule does not ALSO flag that name on its own, AND the command had more
-    than that one bare token (a single-token "command" with nothing else is indistinguishable
-    from the secret value itself, not a real "name + hidden arguments" shape) — anything else
-    (including when nothing even tokenizes) is `HIDDEN_LINE` in full.
-    ``total_lines``/``hidden_lines`` are for the brief's own \"how many are hidden\" count."""
-    total_lines = max(1, raw_command.count("\n") + 1) if raw_command else 1
-    if command_is_harmless(raw_command):
-        shown_text, _, hidden_ct = hide_tool_text(raw_command)
-        if hidden_ct:
-            return shown_text, False, total_lines, hidden_ct
-        return raw_command, True, total_lines, 0
-    segments = _command_segments(raw_command)
-    first_prog = segments[0][1][0] if segments and segments[0][1] else None
-    total_tokens = sum(len(toks) for _, toks in segments) if segments else 0
-    if (first_prog and total_tokens > 1 and _PLAIN_PROGRAM_NAME_RE.match(first_prog)
-            and not _line_could_hold_secret(first_prog)):
-        return f"{first_prog} [details hidden]", False, total_lines, total_lines
-    return HIDDEN_LINE, False, total_lines, total_lines
-
-
-def build_output_display(raw_output: str, raw_command: str, command_shown: bool) -> tuple:
-    """``(display_text, total_lines, hidden_lines)``. Brief item 2: output is shown ONLY after a
-    shown command whose own program is on the second, smaller allowlist — then still subject to
-    the present per-line rules, same as before. Otherwise the whole output collapses to one line,
-    `OUTPUT_HIDDEN`."""
-    total_lines = max(1, raw_output.count("\n") + 1) if raw_output else 1
-    if not command_shown or not output_is_allowed(raw_command):
-        return OUTPUT_HIDDEN, total_lines, total_lines
-    text, lines_total, hidden_ct = hide_tool_text(raw_output)
-    return text, lines_total, hidden_ct
 
 
 # -------------------------------------------------------------------------------------- caching
@@ -957,71 +737,151 @@ _VERB_BY_KIND = {"terminal": "Run", "read": "Read", "search": "Search", "edit": 
 _PATH_BASENAME = re.compile(r"(?:[\w.\-]+/)+([\w.\-]+)")
 
 
-def _short_arg(arg: str, limit: int = 60) -> str:
-    arg = redact(arg)
-    arg = re.sub(r"\s+", " ", arg).strip()
-    arg = _PATH_BASENAME.sub(r"\1", arg)  # "a/b/HuddleStore.swift" -> "HuddleStore.swift"
-    return arg if len(arg) <= limit else arg[: limit - 1] + "\u2026"
+# ------------------------------------------------- round 5: constant labels, not copied text
+#
+# PM's 3rd attack (attack3.py) found secrets still passing as ARGUMENTS of an allowed command
+# (18/38) and in the output of allowed tools — the allowlist still COPIED the command/output text
+# through once a gate passed, and any gate built from rules (not a fixed enumeration) eventually
+# has a shape nobody thought to exclude. The rule this round: the feed no longer copies ANY
+# character of a command or its output. `command_label` recognizes a known command SHAPE and
+# returns ONLY a constant string from this table — never a slice of the input, "recognized" or
+# not. Splitting a command into pieces only has to be good enough to land on the right table
+# entry (not a real shell parser, per the user's own correction): split on every shell operator
+# this round's attack found (&&, &, ||, |, |&, ;, a newline real or literal `\n`, `\r`, and a `#`
+# comment — splitting on any of these, even over-eagerly, is always SAFE, since an unrecognized
+# piece is simply skipped, never examined further), then try each piece in order against the
+# table; the first piece that matches wins. A piece that matches nothing (a leading `cd`, a
+# secret standing in for a program name, a path-disguised program, an env assignment, …) is
+# silently skipped — its own content is never looked at beyond "does it match a known shape".
+
+_LABEL_SPLIT_RE = re.compile(r"[&|;#\r]|\\n|\n")   # over-eager splitting is always safe here
+
+_GIT_SUBCOMMANDS = ("status", "add", "commit", "push", "pull", "fetch", "log", "branch",
+                     "checkout", "switch", "merge", "rebase", "worktree", "rev-parse",
+                     "diff", "show")
+_HARNESS_SUBCOMMANDS = ("verify", "merge", "test")
+_BASH_SCRIPTS = ("Tools/test.sh", "Tools/test-server.sh", "Tools/run-app.sh")
+
+# (pattern, build(match) -> constant label). Order matters only where one pattern is a prefix of
+# another (the more specific "npm run build/test" must be tried before the bare "npm test/ci/
+# install", else "npm run build" would never reach the more specific rule — not actually
+# ambiguous here since the SECOND token differs ("run" vs "test"/"ci"/"install"), but kept in
+# this order for clarity).
+_LABEL_TABLE = [
+    (re.compile(r"^git\s+(" + "|".join(_GIT_SUBCOMMANDS) + r")\b"), lambda m: f"git {m.group(1)}"),
+    (re.compile(r"^swift\s+(build|test)\b"), lambda m: f"swift {m.group(1)}"),
+    (re.compile(r"^swiftc\b"), lambda m: "swiftc"),
+    (re.compile(r"^xcodebuild\s+(build|test)\b"), lambda m: f"xcodebuild {m.group(1)}"),
+    (re.compile(r"^dotnet\s+(build|test|restore|publish)\b"), lambda m: f"dotnet {m.group(1)}"),
+    (re.compile(r"^(npm|pnpm|yarn)\s+run\s+(build|test)\b"),
+     lambda m: f"{m.group(1)} run {m.group(2)}"),
+    (re.compile(r"^(npm|pnpm|yarn)\s+(test|ci|install)\b"), lambda m: f"{m.group(1)} {m.group(2)}"),
+    (re.compile(r"^npx\s+hyperframes\s+render\b"), lambda m: "npx hyperframes render"),
+    (re.compile(r"^npx\s+(tsc|ng|vitest|eslint|prettier)\b"), lambda m: f"npx {m.group(1)}"),
+    (re.compile(r"^pytest\b"), lambda m: "pytest"),
+    (re.compile(r"^ffmpeg\b"), lambda m: "ffmpeg"),
+    (re.compile(r"^ffprobe\b"), lambda m: "ffprobe"),
+    (re.compile(r"^harness\s+(" + "|".join(_HARNESS_SUBCOMMANDS) + r")\b"),
+     lambda m: f"harness {m.group(1)}"),
+    (re.compile(r"^bash\s+(" + "|".join(re.escape(s) for s in _BASH_SCRIPTS) + r")\b"),
+     lambda m: f"bash {m.group(1)}"),
+]
 
 
-_FILE_BASENAME_RE = re.compile(r"([\w.\-]+\.[A-Za-z0-9]{1,8})(?!\w)")
-_URL_HOST_RE = re.compile(r"https?://([^/\s\"']+)")
-
-
-def _extract_file_basename(text: Optional[str]) -> Optional[str]:
-    """Brief item 3: read/edit/search steps show a FILE'S BASE NAME only — never a search
-    pattern, never any other argument. The last ``name.ext``-shaped token in the text, stripped
-    to its own trailing path component. ``None`` when no such token is present."""
-    if not text:
+def command_label(raw: Optional[str]) -> Optional[str]:
+    """Brief round 5 item 1: a CONSTANT string from `_LABEL_TABLE`, or ``None`` — never a piece of
+    ``raw``, for a recognized shape or not. Never raises."""
+    if not isinstance(raw, str) or not raw.strip():
         return None
-    matches = _FILE_BASENAME_RE.findall(text)
-    if not matches:
+    for piece in _LABEL_SPLIT_RE.split(raw):
+        piece = piece.strip()
+        if not piece:
+            continue
+        for pattern, build in _LABEL_TABLE:
+            m = pattern.match(piece)
+            if m:
+                return build(m)
+    return None
+
+
+# Output (item 2): a line built ONLY from small integers taken off a known result pattern, for
+# TEST/BUILD/RENDER labels only — every other label, or no match at all, gives "".
+_TEST_LABELS = {"pytest", "swift test", "xcodebuild test", "dotnet test", "npm test", "pnpm test",
+                "yarn test", "npm run test", "pnpm run test", "yarn run test",
+                "bash Tools/test.sh", "bash Tools/test-server.sh"}
+_BUILD_LABELS = {"swift build", "xcodebuild build", "dotnet build",
+                  "npm run build", "pnpm run build", "yarn run build"}
+_RENDER_LABELS = {"npx hyperframes render"}
+
+_PASSED_RE = re.compile(r"\b(\d{1,5})\s+passed\b")
+_FAILED_RE = re.compile(r"\b(\d{1,5})\s+failed\b")
+_BUILD_OK_RE = re.compile(r"\bBUILD SUCCEEDED\b|\bbuild succeeded\b|Build complete!", re.I)
+_BUILD_FAIL_RE = re.compile(r"\bBUILD FAILED\b|\bbuild failed\b", re.I)
+_RENDER_FRAME_RE = re.compile(r"\bframe\s+(\d{1,5})\s*/\s*(\d{1,5})\b", re.I)
+
+
+def output_label(label: str, raw_output: Optional[str]) -> str:
+    """Brief item 2: ``""`` unless ``label`` is a known test/build/render label AND a known
+    result pattern is found — then a line built from the pattern's own (<=5 digit) integers, in
+    this module's own words. Never raises."""
+    if not isinstance(raw_output, str) or not raw_output:
+        return ""
+    if label in _TEST_LABELS:
+        mp, mf = _PASSED_RE.search(raw_output), _FAILED_RE.search(raw_output)
+        if not mp and not mf:
+            return ""
+        return f"{int(mp.group(1)) if mp else 0} passed, {int(mf.group(1)) if mf else 0} failed"
+    if label in _BUILD_LABELS:
+        if _BUILD_FAIL_RE.search(raw_output):
+            return "Build failed"
+        if _BUILD_OK_RE.search(raw_output):
+            return "Build succeeded"
+        return ""
+    if label in _RENDER_LABELS:
+        m = _RENDER_FRAME_RE.search(raw_output)
+        return f"rendering frame {int(m.group(1))}/{int(m.group(2))}" if m else ""
+    return ""
+
+
+# Steps (item 3): read/edit show a base name only when its extension is on this fixed list AND
+# the name itself passes the present per-line rule; everything else is a fixed phrase.
+_READ_EDIT_EXTENSIONS = {"swift", "py", "ts", "tsx", "js", "html", "css", "scss", "md", "json",
+                          "yml", "cs", "kt", "xml", "sh", "txt", "glsl", "plist", "png", "jpg",
+                          "mp4"}
+_BASENAME_RE = re.compile(r"([\w.\-]+)\.([A-Za-z0-9]+)(?!\w)")
+
+
+def _read_edit_basename(arg: Optional[str]) -> Optional[str]:
+    """The rightmost ``name.ext``-shaped token whose extension is on `_READ_EDIT_EXTENSIONS` and
+    which itself passes the present per-line rule — the file's own base name, stripped of any
+    path. ``None`` when no such token exists."""
+    if not arg:
         return None
-    return matches[-1].rsplit("/", 1)[-1]
+    for m in reversed(list(_BASENAME_RE.finditer(arg))):
+        if m.group(2).lower() in _READ_EDIT_EXTENSIONS:
+            basename = f"{m.group(1).rsplit('/', 1)[-1]}.{m.group(2)}"
+            if not _line_could_hold_secret(basename):
+                return basename
+    return None
 
 
-def _extract_url_host(text: Optional[str]) -> Optional[str]:
-    """Brief item 3: a web step shows the HOST only — never the path or query."""
-    if not text:
-        return None
-    m = _URL_HOST_RE.search(text)
-    if not m:
-        return None
-    host = m.group(1).rsplit("@", 1)[-1].split(":", 1)[0]
-    return host or None
+_STEP_FIXED_PHRASES = {"search": "Search the code", "agent": "Delegate a task",
+                        "other": "Call a tool"}
 
 
-def _step_label(kind: str, verb: str, arg: str) -> tuple:
-    """``(label, arg_shown)`` — brief item 3's per-kind rules. Never raises.
-      - terminal: the SAME command allowlist as item 1/`build_command_display`.
-      - read/edit: the file's own base name, only when it looks like a filename (has an
-        extension) and passes the present per-line rule.
-      - search: the SAME base-name rule, but only looked for AFTER the first comma — the first
-        argument is the search PATTERN and is never shown, matched or not.
-      - web: the host of a URL argument only, never the path or query.
-      - everything else (agent/other): just the verb, no argument ever."""
+def _step_label(kind: str, tool_name: str, arg: str) -> str:
+    """Brief item 3's per-kind rule — a CONSTANT phrase, a base name from the fixed extension
+    list, or a label from `command_label`; never anything else of ``arg``."""
     if kind == "terminal":
-        display, shown, _, _ = build_command_display(arg)
-        if shown:
-            return f"{verb} {display}".strip(), True
-        return verb, False
+        label = command_label(arg)
+        return f"Run {label}" if label else "Run a command"
     if kind in ("read", "edit"):
-        basename = _extract_file_basename(arg)
-        if basename and not _line_could_hold_secret(basename):
-            return f"{verb} {basename}", True
-        return verb, False
-    if kind == "search":
-        after_pattern = arg.split(",", 1)[1] if "," in arg else ""
-        basename = _extract_file_basename(after_pattern)
-        if basename and not _line_could_hold_secret(basename):
-            return f"{verb} {basename}", True
-        return verb, False
+        verb = "Read" if kind == "read" else "Edit"
+        basename = _read_edit_basename(arg)
+        return f"{verb} {basename}" if basename else f"{verb} a file"
     if kind == "web":
-        host = _extract_url_host(arg)
-        if host and not _line_could_hold_secret(host):
-            return f"{verb} {host}", True
-        return verb, False
-    return verb, False
+        return "Search the web" if tool_name in ("web_search", "mcp__web_search") else "Read a page"
+    return _STEP_FIXED_PHRASES.get(kind, "Call a tool")
 
 
 def build_steps(lines: list, state: Optional[str] = None, stats: Optional[dict] = None) -> list:
@@ -1029,31 +889,20 @@ def build_steps(lines: list, state: Optional[str] = None, stats: Optional[dict] 
     ``state`` (brief item 3, \"finished agents\"): the checklist's own idea of \"what's happening
     now\" must match the agent's real state — a done agent shows every step done, a failed one
     shows its last step failed.
-    Brief round 4 item 3 (replacing round 3's denylist for this surface): `_step_label` decides,
-    per kind, what (if anything) of the raw argument is safe to show — never a denylist pattern
-    on the final label. Without the real Hermes redactor (``redactor_available()`` false, brief
-    item 3) EVERY step drops its argument regardless — just the verb, never the thing it acted on.
-    ``stats`` (optional, never part of the feed contract): a dict this bumps
-    ``steps_total``/``steps_hidden`` on, for the brief's own \"how many are hidden\" count."""
+    Brief round 5 item 3: `_step_label` returns ONLY a fixed phrase, a base name from a fixed
+    extension list, or a `command_label` — never a slice of the raw argument, so there is nothing
+    left for Hermes' own availability to gate here (unlike round 3/4, which hid an argument
+    outright without it)."""
     tool_lines = [(ts, rest) for ts, role, rest in lines if role == "tool"]
     tool_lines = tool_lines[-MAX_STEPS:]
-    available = redactor_available()
     steps = []
     for i, (ts, rest) in enumerate(tool_lines):
         m = _TOOL_CALL.match(rest.strip())
         tool_name = m.group(1) if m else rest.strip().split("(")[0] or "tool"
         arg = m.group(2) if m else ""
         kind = _KIND_BY_TOOL.get(tool_name, "other")
-        verb = _VERB_BY_KIND.get(kind, "Call")
-        if available:
-            label, arg_shown = _step_label(kind, verb, arg)
-        else:
-            label, arg_shown = verb, False
+        label = _step_label(kind, tool_name, arg)
         steps.append({"id": f"step-{i}", "kind": kind, "label": label[:160], "state": "done"})
-        if stats is not None:
-            stats["steps_total"] = stats.get("steps_total", 0) + 1
-            if not arg_shown:
-                stats["steps_hidden"] = stats.get("steps_hidden", 0) + 1
     if steps:
         steps[-1]["state"] = _last_step_state(state)
     return steps
@@ -1071,11 +920,9 @@ def _last_step_state(state: Optional[str]) -> str:
 
 def _extract_terminal_raw(lines: list) -> Optional[tuple]:
     """``(raw_command, raw_output, output_parsed)`` for the LAST terminal tool call in `lines`,
-    taken straight off the log with no redaction/truncation applied yet — the single source both
-    `build_terminal` and the brief's own hidden/shown counting read from, so they can never
-    disagree on what the \"real\" raw content was. None when there is no terminal call at all.
-    ``output_parsed`` is False when the result line's JSON did not parse (brief items 1/2: the log
-    writer cut it mid-field) — that case is never shown, whatever the command."""
+    taken straight off the log. None when there is no terminal call at all. ``output_parsed`` is
+    False when the result line's JSON did not parse (the log writer cut it mid-field) — that case
+    never produces an output line either way."""
     last_cmd = None
     last_idx = None
     for i, (ts, role, rest) in enumerate(lines):
@@ -1104,47 +951,29 @@ def _extract_terminal_raw(lines: list) -> Optional[tuple]:
 
 
 def build_terminal(lines: list, stats: Optional[dict] = None) -> Optional[dict]:
-    """The last terminal tool call + its paired result line (next line, if it is one).
-    Brief round 4 items 1-2 (replacing round 3's denylist for this surface): the command is
-    shown only when `command_is_harmless` (an allowlist of programs/subcommands/flags), via
-    `build_command_display`; the output is shown only after such a command AND when the
-    command's own program is on the SECOND, smaller output allowlist, via `build_output_display`
-    — everything else collapses to `HIDDEN_LINE`/`OUTPUT_HIDDEN` whole. The present per-line rule
-    (`hide_tool_text`) still runs underneath an allowed command/output as a second, independent
-    check. The ``MAX_TERMINAL_OUTPUT`` cap still applies, AFTER hiding (a secret split across
-    that cut would otherwise still be a secret, same rule as `redact()`). A result line whose own
-    JSON did not parse (the log writer cut it mid-field) never shows output, whatever the command.
-    Brief item 3, fail closed: without the real Hermes redactor this returns no terminal output at
-    all — the allowlist logic alone is not trusted as the SOLE defense when Hermes cannot also run.
-    ``stats`` (optional, never part of the feed contract): bumps `terminal_lines_total`/
-    `terminal_lines_hidden` for the brief's own \"how many are hidden\" count."""
-    if not redactor_available():
-        return None
+    """The last terminal tool call's constant label + any number-only output line.
+    Brief round 5 items 1-2 (replacing round 4's allowlist, which still COPIED a recognized
+    command/output through — PM's 3rd attack found secrets in both an allowed command's own
+    arguments and an allowed tool's own output): `command_label` recognizes a known SHAPE and
+    returns a CONSTANT string, never input text; when it returns ``None`` the WHOLE terminal
+    snapshot is omitted (the contract allows ``terminal: null``). `output_label` then builds the
+    ONLY output text ever shown — a line of small integers, for a fixed set of test/build/render
+    labels only; every other case is ``""``.
+    ``stats`` (optional, never part of the feed contract): bumps `commands_total`/
+    `commands_labelled` for the brief's own \"how many are labelled\" count."""
     raw = _extract_terminal_raw(lines)
     if raw is None:
         return None
     raw_command, raw_output, output_parsed = raw
-    command, command_shown, cmd_total, cmd_hidden = build_command_display(raw_command)
-    command = command[:300]
-    if output_parsed:
-        output, out_total, out_hidden = build_output_display(raw_output, raw_command, command_shown)
-    else:
-        out_total = max(1, raw_output.count("\n") + 1) if raw_output else 1
-        output, out_hidden = OUTPUT_HIDDEN, out_total
-    if len(output) > MAX_TERMINAL_OUTPUT:
-        output = output[:MAX_TERMINAL_OUTPUT]
+    label = command_label(raw_command)
     if stats is not None:
-        stats["terminal_lines_total"] = stats.get("terminal_lines_total", 0) + cmd_total + out_total
-        stats["terminal_lines_hidden"] = stats.get("terminal_lines_hidden", 0) + cmd_hidden + out_hidden
-        # Brief item 5's own phrasing: "how many real COMMANDS, OUTPUT BLOCKS and steps are shown
-        # and hidden" — one count per whole command/output block, not per line.
         stats["commands_total"] = stats.get("commands_total", 0) + 1
-        stats["commands_shown"] = stats.get("commands_shown", 0) + (1 if command_shown else 0)
-        stats["output_blocks_total"] = stats.get("output_blocks_total", 0) + 1
-        output_block_shown = output_parsed and command_shown and output_is_allowed(raw_command)
-        stats["output_blocks_shown"] = stats.get("output_blocks_shown", 0) + (
-            1 if output_block_shown else 0)
-    return {"command": command, "output": output}
+        stats["commands_labelled"] = stats.get("commands_labelled", 0) + (1 if label else 0)
+    if label is None:
+        return None
+    output = output_label(label, raw_output) if output_parsed else ""
+    return {"command": label, "output": output}
+
 
 
 def build_progress(lines: list) -> Optional[dict]:
