@@ -189,11 +189,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return (nil, nil, nil)
         }
         let tokenProvider: @Sendable () async throws -> String = { [sessionController] in
-            try await sessionController.validAccessToken()
+            try await sessionController.accessToken(for: baseURL)
         }
         let feedClient = FeedClient(
             baseURL: baseURL, transport: URLSessionTransport(),
-            refreshedTokenProvider: { [sessionController] in try await sessionController.refreshedAccessToken() },
+            refreshedTokenProvider: { [sessionController] in
+                try await sessionController.accessToken(for: baseURL, forceRefresh: true)
+            },
             tokenProvider: tokenProvider
         )
         let answerSocket = AnswerSocket(baseURL: baseURL, tokenProvider: tokenProvider)

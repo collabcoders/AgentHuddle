@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-26 10:05 — PM (Johnny5), review of the integration pass
+- What changed: tokens are bound to the client's server (`SessionController.accessToken(for:)`, used by every service); reopening the panel after a failed sign-in no longer polls the error sentence away; Retry restarts the timer.
+- Current state: Linux gates below; the three new tests are Mac-only, so Mac CI decides.
+- Next steps: merge lane `server`, then main, then install the plugin and test live.
+- Blockers: none.
+
 ## 2026-12-25 21:10 — integration pass — items 6, 11: RUN_LOCAL.md signing + first sign-in
 - What changed: item 6 — "regenerate the project only if a file was added" is a discipline this
   whole pass already followed (checked `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`

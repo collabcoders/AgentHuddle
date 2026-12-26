@@ -124,6 +124,10 @@ final class HuddleStore: ObservableObject {
     /// below). A COUNT, not a flag: a cancelled attempt finishing its cleanup after a newer one
     /// already began must not clear the newer one's "signing in" state.
     private var signInAttempts = 0
+    /// A poll found no session, so polling is halted until `configure` or Retry. Separate from
+    /// `linkState`: after a failed sign-in that is `.failed`, and the browser has closed the panel
+    /// by then. Without this, reopening the panel would poll again and replace the error sentence.
+    private var haltedWithoutSession = false
     var isSigningIn: Bool { signInAttempts > 0 }
     func beginSignIn() { signInAttempts += 1 }
     func endSignIn() { signInAttempts = max(0, signInAttempts - 1) }
@@ -189,11 +193,14 @@ final class HuddleStore: ObservableObject {
         // Item 1: once a signed-out poll result halted polling, opening/focusing the panel must
         // not silently resume it — there is still nothing to poll without a session. Sign-in
         // success (`configure`) and Retry (`refreshNow`) are the only ways out of `.signedOut`.
-        guard feedSource != nil, linkState != .signedOut else { return }
+        guard feedSource != nil, linkState != .signedOut, !haltedWithoutSession else { return }
         scheduleNextPoll()
     }
 
     func refreshNow() {
+        haltedWithoutSession = false
+        // Retry after a halt must bring the timer back too, not just fetch once.
+        if timer == nil, feedSource != nil { scheduleNextPoll() }
         poll()
     }
 
@@ -206,6 +213,7 @@ final class HuddleStore: ObservableObject {
     /// change passes through.
     func configure(feedSource: FeedSource?, responder: RequestResponder?, promptWatcher: PromptWatching?) {
         stop()
+        haltedWithoutSession = false
         self.feedSource = feedSource
         self.responder = responder
         lastSuccessAt = nil
@@ -296,6 +304,7 @@ final class HuddleStore: ObservableObject {
                     // every other error shows `error.localizedDescription`, never
                     // `String(describing:)` (a raw enum name).
                     if LinkStateErrorRules.isSignedOut(error) {
+                        self.haltedWithoutSession = true
                         // Item 1/board contract: `isSigningIn` (not `linkState != .connecting`,
                         // which doesn't mean a sign-in is running at all — the r2 fix guarded
                         // the wrong thing and left every signed-out path stuck on "Connecting…"

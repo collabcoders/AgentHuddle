@@ -1003,6 +1003,45 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertEqual(transport.refreshCalls.count, 2, "still no third call once everything has settled")
     }
 
+    func testAClientOfAnotherServerNeverGetsAToken() async throws {
+        let store = FakeTokenStore()
+        store.save(session())
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://new-dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: FakeSessionTransport())
+        let current = try XCTUnwrap(URL(string: "https://new-dash.example"))
+        let old = try XCTUnwrap(URL(string: "https://old-dash.example"))
+
+        let token = try await controller.accessToken(for: current)
+        XCTAssertEqual(token, "at-1")
+        let refused = try? await controller.accessToken(for: old)
+        XCTAssertNil(refused)
+        let refusedForced = try? await controller.accessToken(for: old, forceRefresh: true)
+        XCTAssertNil(refusedForced)
+    }
+
+    func testATokenIsRefusedWhenTheServerChangesDuringTheWait() async throws {
+        let store = FakeTokenStore()
+        store.save(session(expiresIn: 5))
+        let transport = FakeSessionTransport()
+        transport.holdRefreshUntilReleased = true
+        transport.refreshResult = .success(StoredSession(
+            accessToken: "at-2", refreshToken: "rt-2", expiresAt: Date().timeIntervalSince1970 + 3600,
+            provider: "nous", userId: "u1", loginId: "login-1"
+        ))
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://old-dash.example"
+        let controller = SessionController(tokenStore: store, settings: settings, transport: transport)
+        let old = try XCTUnwrap(URL(string: "https://old-dash.example"))
+
+        let waiting = Task { try? await controller.accessToken(for: old) }
+        try await Task.sleep(nanoseconds: 50_000_000)
+        settings.dashboardURL = "https://new-dash.example"
+        transport.releaseRefresh()
+        let token = await waiting.value
+        XCTAssertNil(token)
+    }
+
     func testNewerSessionIsReturnedOnlyWhenItsOriginStillMatchesTheOneThisRefreshWasMadeFor() async throws {
         // Item 9: the stored session changed during this refresh (someone else's refresh/sign-in
         // already moved on) — `newer.accessToken` is only safe to hand back when the CURRENT

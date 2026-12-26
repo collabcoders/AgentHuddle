@@ -557,6 +557,33 @@ final class HuddleStoreTests: XCTestCase {
         XCTAssertEqual(store.linkState, .failed(message: "bad state"), "a failed sign-in's sentence must survive, never replaced by \"Not signed in\" seconds later")
     }
 
+    func testReopeningThePanelAfterAFailedSignInKeepsItsSentence() async {
+        // The real flow: the browser takes focus, the transient panel closes, he reopens it.
+        let source = FakeFeedSource()
+        source.result = .failure(FakeSignedOutError())
+        let store = HuddleStore(settings: realSettings(), feedSource: source, responder: nil, now: { 0 })
+        store.beginSignIn()
+        store.start()
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        store.setPanelOpen(false)
+        store.endSignIn()
+        store.linkState = .failed(message: "timed out")
+        let fetches = source.fetchCount
+
+        store.setPanelOpen(true)
+        try? await Task.sleep(nanoseconds: 3_300_000_000)
+        XCTAssertEqual(store.linkState, .failed(message: "timed out"))
+        XCTAssertEqual(source.fetchCount, fetches, "nothing to poll without a session")
+
+        // Retry still works, and keeps polling afterwards.
+        source.result = .success(feed(agents: [makeAgent(id: "a1")]))
+        store.refreshNow()
+        try? await Task.sleep(nanoseconds: 3_300_000_000)
+        XCTAssertEqual(store.linkState, .live)
+        XCTAssertGreaterThanOrEqual(source.fetchCount, fetches + 2)
+        store.stop()
+    }
+
     // MARK: r4 integration item 5 — saving another origin while signed in rebuilds once
 
     func testSignOutWithoutRebuildNeverTriggersConnectionChanged() {

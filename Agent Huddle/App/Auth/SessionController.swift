@@ -341,6 +341,23 @@ final class SessionController {
         return try await refresh(session)
     }
 
+    /// The only way a network client gets a token: bound to the server that client talks to.
+    /// Refuses when the saved dashboard is another origin, also when that changed during the wait,
+    /// so a client left over from the previous server can never receive the new server's token.
+    func accessToken(for clientBaseURL: URL, forceRefresh: Bool = false) async throws -> String {
+        try requireSavedOrigin(clientBaseURL)
+        let token = forceRefresh ? try await refreshedAccessToken() : try await validAccessToken()
+        try requireSavedOrigin(clientBaseURL)
+        return token
+    }
+
+    private func requireSavedOrigin(_ clientBaseURL: URL) throws {
+        guard let saved = try? PKCE.validatedBaseURL(settings.dashboardURL),
+              PKCE.sameOrigin(saved, clientBaseURL) else {
+            throw SessionControllerError.notSignedIn
+        }
+    }
+
     private func refresh(_ session: StoredSession) async throws -> String {
         if let refreshTask { return try await refreshTask.value }
         // r4 integration item 7: validated and captured BEFORE the Task starts, never read from
