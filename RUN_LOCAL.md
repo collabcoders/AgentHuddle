@@ -27,9 +27,10 @@ bash /Users/jarguelles/Documents/AgentHuddle/Tools/install-ci-runner.sh
 cd /Users/jarguelles/Documents/AgentHuddle && git pull && bash Tools/run-app.sh
 ```
 
-This builds `Agent Huddle.xcodeproj` and opens the app. It shows up as a small robot icon in
-your menu bar (top-right of the screen) — click it to open the panel. There is no Dock icon on
-purpose. The first run shows a built-in demo team (`HUDDLE_DEMO=1` also works as an environment
+This builds `Agent Huddle.xcodeproj` and opens the app. The panel opens by itself at the top right
+of the screen. Click outside it to close it; the small robot icon in the menu bar or ⌃⌥A opens it
+again. If macOS hides the icon (behind the notch, or a full menu bar), ⌃⌥A still works. There is
+no Dock icon on purpose. The first run shows a built-in demo team (`HUDDLE_DEMO=1` also works as an environment
 variable if you want to force it) — nothing is signed in yet, and nothing on your Mac (network,
 Keychain, a notification permission prompt) is touched until you actually save a dashboard URL
 in Settings (see "Sign in for real" below).
@@ -72,10 +73,9 @@ bash Tools/run-app.sh empty
 
 Add --background after the variant (or on its own) to launch hidden instead of in front.
 
-F5 in VS Code (or the default build task) runs the same script. Opening the folder in Xcode and
-pressing ⌘R, or `swift run`, starts a different thing — a windowless Core-package build — so
-always use `Tools/run-app.sh` (or the generated `Agent Huddle.xcodeproj`'s own scheme, run from
-Xcode once it is open) to see the app itself.
+F5 in VS Code (or the default build task) runs the same script. In Xcode, open `Agent Huddle.xcodeproj` itself, pick
+the "Agent Huddle" scheme and "My Mac", then press ⌘R: the panel opens the same way. (`swift run`
+and opening `Tools/CorePackage` start a windowless package build, not the app.)
 
 ## 5. Sign in for real (connect to your own dashboard)
 

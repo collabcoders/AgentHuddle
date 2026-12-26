@@ -75,7 +75,7 @@ if [ -n "$variant" ]; then
   open_args+=(--env "HUDDLE_DEMO=$variant")
 fi
 if [ "$background" = "1" ]; then
-  open_args+=(-g -j "$APP")
+  open_args+=(-g -j --env "HUDDLE_BACKGROUND=1" "$APP")
 else
   open_args+=("$APP")
 fi

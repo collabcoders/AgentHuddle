@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-26 19:36 — PM (Johnny5), "Xcode says running but nothing happens"
+- What changed: a launch now opens the panel (`LaunchRules`), as does opening the app again. `PanelAnchor` hangs it from the top-right corner when macOS isn't showing the menu-bar icon. The unit-test host is now headless; before, it ran the full app on Johnny's Mac.
+- Current state: see the CI run for this commit. The panel on a real screen is unproven, because CI must stay invisible.
+- Next steps: Johnny runs it from Xcode; then the first sign-in.
+- Blockers: none.
+
 ## 2026-12-26 10:22 — PM (Johnny5), feed installed on the VPS
 - What changed: all five round-two lanes are on `main`; the `huddle` plugin is installed in `/opt/data/plugins/huddle` and enabled in `plugins.enabled`. The manifest hides its dashboard tab.
 - Current state: Mac CI green on `371f879` (372 tests). The installed copy loads through Hermes' own mount code and the real feed decodes in Swift. NOT proven: a real sign-in, the hot mount in the running gateway, a real question answered from the app.

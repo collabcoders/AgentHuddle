@@ -10,7 +10,8 @@ struct AgentHuddleApp {
         let delegate = AppDelegate()
         app.delegate = delegate
         app.setActivationPolicy(.accessory)
-        app.run()
+        // `NSApplication.delegate` is weak: an optimized build may free it before `run()`.
+        withExtendedLifetime(delegate) { app.run() }
     }
 }
 
@@ -34,23 +35,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var sessionController: SessionController!
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
+    private let panelAnchor = PanelAnchor()
     private var cancellables = Set<AnyCancellable>()
     private var hotKey: HotKey?
     private let keyMonitor = KeyMonitor()
     private var notifier: Notifier?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        if let dir = ProcessInfo.processInfo.environment["HUDDLE_SNAPSHOT_DIR"] {
+        let opensPanel: Bool
+        switch LaunchRules.mode(environment: ProcessInfo.processInfo.environment) {
+        case .snapshots(let dir):
             // Snapshot mode (section 6): no status item, no popover shown on screen —
             // `SnapshotRunner` renders every screen offscreen and calls `exit()` itself.
             SnapshotRunner.run(outputDir: dir)
             return
-        }
-        if ProcessInfo.processInfo.environment["HUDDLE_CI_HEADLESS"] != nil {
+        case .headless:
             // CI's "App opens" check (ci.yml): prove the binary launches and keeps running with
             // ZERO on-screen footprint — no status item, no popover, no Dock icon, no sound, no
             // permission prompt. The runner is Johnny's own Mac; CI must stay invisible to him.
+            // The unit-test host counts too: it runs as him, with his saved dashboard and Keychain.
             return
+        case .normal(let opens):
+            opensPanel = opens
         }
 
         let settings = AppSettings()
@@ -174,6 +180,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             if textView != nil || hasAppKitModifier { return false }
             return self.store.handleKey(keyName)
         }
+
+        if opensPanel {
+            // Launching has to show something: the icon alone is easy to miss, and macOS may hide
+            // it. The short wait lets the menu bar place the icon first.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.openPanel() }
+        }
+    }
+
+    /// Opening the app again (Finder, Spotlight) while it runs shows the panel.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if store != nil { openPanel() }
+        return false
+    }
+
+    private func openPanel() {
+        if !popover.isShown { panelAnchor.show(popover, from: statusItem.button) }
+        PanelFocus.focus(popover)
+        store.setPanelOpen(popover.isShown)
     }
 
     /// Defect 8: built fresh from `AppSettings`/`SessionController` every time the connection
@@ -205,10 +229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func openFromNotification(agentId: String) {
         store.route = .agent(agentId: agentId)
-        guard let button = statusItem.button else { return }
-        if !popover.isShown { popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY) }
-        PanelFocus.focus(popover)
-        store.setPanelOpen(popover.isShown)
+        openPanel()
     }
 
     /// D2: never takes keyboard focus (no `PanelFocus.focus` here) and never changes the screen
@@ -227,9 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Opens the LIST with the asking row expanded inline (D4/video frame 8) — never the
         // detail screen.
         store.route = .list
-        guard let button = statusItem.button else { return }
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        store.setPanelOpen(true)
+        panelAnchor.show(popover, from: statusItem.button)
+        store.setPanelOpen(popover.isShown)
     }
 
     /// Item 6: the finished sound (now `Sound.playFinished()`, once-per-poll via
@@ -256,14 +276,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     @objc private func togglePopover() {
-        guard let button = statusItem.button else { return }
         if popover.isShown {
             popover.performClose(nil)
             store.setPanelOpen(false)
         } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            PanelFocus.focus(popover)
-            store.setPanelOpen(true)
+            openPanel()
         }
     }
 
@@ -273,7 +290,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// is both open AND focused. Opening it from scratch always focuses it (same as a manual
     /// click, `togglePopover`).
     private func hotKeyPressed() {
-        guard let button = statusItem.button else { return }
         if popover.isShown {
             if panelHasFocus() {
                 popover.performClose(nil)
@@ -282,9 +298,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 PanelFocus.focus(popover)
             }
         } else {
-            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-            PanelFocus.focus(popover)
-            store.setPanelOpen(true)
+            openPanel()
         }
     }
 
@@ -295,6 +309,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     /// Defect 9: `NSPopoverDelegate` — the only reliable way to hear that the popover closed
     /// itself (outside click, `.transient` behaviour) rather than through `togglePopover`.
     func popoverDidClose(_ notification: Notification) {
+        // Already open again (closed and reopened quickly): keep its anchor and polling rate.
+        guard !popover.isShown else { return }
+        panelAnchor.release()
         store.setPanelOpen(false)
     }
 
