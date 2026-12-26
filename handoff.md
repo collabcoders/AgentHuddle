@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-26 21:28 — PM (Johnny5), Slack questions never reached the app
+- What changed: no app code. On the VPS, `dashboard.sessions` is now `gateway` and the dashboard was restarted. Undo: set it to `legacy` and restart the dashboard.
+- Current state: sign-in and the live feed work. A read-only `session.resume` straight to the gateway returned `subscription_id` and `prompts`. NOT proven: the same through the signed-in app, the panel opening by itself, an answer sent from the app.
+- Next steps: Johnny checks that the red message is gone, then answers a real question in the app.
+- Blockers: none.
+
 ## 2026-12-26 21:17 — PM (Johnny5), paste and mistyped dashboard address
 - What changed: `EditMenu` gives text fields ⌘V/⌘C/⌘X/⌘A; sign-in checks `GET /api/status` before opening the browser, because the hosting answers an unknown address with a "right back" page that retries forever; the demo team is labelled in the panel.
 - Current state: see the CI run for this commit. ⌘V in the real panel is unproven, because CI must stay invisible.
