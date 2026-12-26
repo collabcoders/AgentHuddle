@@ -730,10 +730,10 @@ _KIND_BY_TOOL = {
     "search_files": "search", "mcp__search_files": "search",
     "patch": "edit", "mcp__patch": "edit", "write_file": "edit", "mcp__write_file": "edit",
     "web_search": "web", "mcp__web_search": "web", "web_extract": "web", "mcp__web_extract": "web",
-    "delegate_task": "agent", "mcp__execute_code": "agent",
+    "delegate_task": "agent",
+    "execute_code": "script", "mcp__execute_code": "script",   # brief round 6 item 2
+    "vision_analyze": "vision", "mcp__vision_analyze": "vision",
 }
-_VERB_BY_KIND = {"terminal": "Run", "read": "Read", "search": "Search", "edit": "Edit",
-                 "web": "Web", "agent": "Delegate", "other": "Call"}
 _PATH_BASENAME = re.compile(r"(?:[\w.\-]+/)+([\w.\-]+)")
 
 
@@ -866,6 +866,7 @@ def _read_edit_basename(arg: Optional[str]) -> Optional[str]:
 
 
 _STEP_FIXED_PHRASES = {"search": "Search the code", "agent": "Delegate a task",
+                        "script": "Run a script", "vision": "Look at an image",
                         "other": "Call a tool"}
 
 
@@ -1063,30 +1064,121 @@ def slack_link(channel: Optional[str], thread: Optional[str]) -> Optional[str]:
 
 # ------------------------------------------------------------------------------ round-2: PM rows
 
-PM_ACTIVITY_WINDOW_S = 5 * 60   # brief item 4: "activity in the last 5 minutes"
+PM_ACTIVITY_WINDOW_S = 5 * 60   # brief item 4 (round 3): "activity in the last 5 minutes" — the
+                                 # round 6 item 1 FALLBACK only, once the turn lease itself cannot
+                                 # be read; a live lease now decides "working" directly.
+
+# A row (display_kind, metadata) a "real" user turn-start, mirroring the gateway's own
+# isUserTurn (ui-tui/src/app/slash/canonicalSessionCommands.ts): role='user' AND display_kind is
+# NULL or 'steer' — any other display_kind (a producer notice, an internal notification, a
+# plugin card, …) is synthetic and must never be read as the start of a new turn (brief round 6
+# item 2's own instruction).
+_REAL_USER_DISPLAY_KINDS = (None, "", "steer")
 
 
-def pm_state_and_working_since(*, has_running_delegation: bool,
+def _is_real_user_turn_row(role: str, display_kind: Optional[str]) -> bool:
+    return role == "user" and display_kind in _REAL_USER_DISPLAY_KINDS
+
+
+def _turn_lease_is_live(state_db: str, conversation_id: Optional[str], now: float) -> Optional[bool]:
+    """Brief round 6 item 1: whether session_turn_leases (keyed by the conversation —
+    compression_lineage_root, matching how the gateway writes/renews/releases it:
+    persistence/sqlite/authority/coordination.py) holds a live lease (expires_at > now)
+    for this conversation. None when the table itself could not be read at all (missing,
+    locked, an older schema) — the caller then falls back to the message-shape heuristic, never
+    to a best-effort guess here. A row with no live lease is False, not None."""
+    if not conversation_id:
+        return None
+    try:
+        con = _sqlite_ro(state_db)
+        try:
+            row = con.execute(
+                "SELECT expires_at FROM session_turn_leases WHERE conversation_id=?",
+                (conversation_id,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if row is None:
+        return False
+    try:
+        return float(row[0]) > now
+    except (TypeError, ValueError):
+        return False
+
+
+def _last_message_is_final_reply(state_db: str, session_id: str) -> Optional[bool]:
+    """Brief round 6 item 1's own fallback signal, once the turn lease table cannot be read: True
+    when the session's own LAST message row is a finished assistant reply with no tool calls
+    (finish_reason='stop', no tool_calls) — mirrors the gateway's own
+    session_rules/turns.py::OPEN_TURN_TAIL_ROLES test for "the turn is open" (role in
+    ('user', 'tool') or (role == 'assistant' and has_tool_calls)), inverted: this is exactly the
+    one case where it is NOT open. False for any other last-row shape (a tool call still awaiting
+    its result, a user message, a reply that itself dispatched further tool calls) — the caller
+    then falls back further, to the plain activity window. None when the row/table itself
+    could not be read (an older schema, a locked db)."""
+    if not session_id:
+        return None
+    try:
+        con = _sqlite_ro(state_db)
+        try:
+            row = con.execute(
+                "SELECT role, finish_reason, tool_calls FROM messages WHERE session_id=? "
+                "ORDER BY id DESC LIMIT 1", (session_id,)).fetchone()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if row is None:
+        return None
+    role, finish_reason, tool_calls = row
+    if role != "assistant":
+        return False
+    has_tool_calls = bool(tool_calls) and str(tool_calls).strip() not in ("", "[]", "null", "{}")
+    return finish_reason == "stop" and not has_tool_calls
+
+
+def pm_is_working(state_db: str, session_id: Optional[str], *, has_running_delegation: bool,
+                   last_activity_at: Optional[float], now: float) -> bool:
+    """Brief round 6 item 1: a running delegation always wins; otherwise a LIVE turn lease on the
+    session's own compression lineage root decides directly (replacing the plain activity window
+    this used to rely on, which is why a PM that had just replied still read "working" minutes
+    later — its real last activity was its OWN reply, always "recent" by definition). When the
+    lease table itself cannot be read at all, the last message's own shape decides instead: a
+    finished reply is NOT working; anything else (still mid-turn) falls back to the plain
+    activity window, same as before."""
+    if has_running_delegation:
+        return True
+    if not session_id:
+        return False
+    conversation_id = compression_lineage_root(state_db, session_id)
+    lease_live = _turn_lease_is_live(state_db, conversation_id, now)
+    if lease_live is not None:
+        return lease_live
+    final_reply = _last_message_is_final_reply(state_db, session_id)
+    if final_reply is True:
+        return False
+    return last_activity_at is not None and (now - last_activity_at) < PM_ACTIVITY_WINDOW_S
+
+
+def pm_state_and_working_since(*, is_working: bool,
+                                has_running_delegation: bool,
                                 earliest_running_dispatched_at: Optional[float],
                                 last_activity_at: Optional[float],
                                 latest_user_message_at: Optional[float] = None,
-                                now: float,
                                 last_percent: Optional[int]) -> tuple:
-    """``(state, working_since)`` for a PM row (brief item 4). A PROGRESS line existing is not
-    enough on its own — the brief's own example is a PM that finished 48 minutes ago still
-    reading ``working`` "because any PROGRESS line counts": only a currently-running delegation,
-    or activity inside ``PM_ACTIVITY_WINDOW_S``, counts as working. Otherwise ``done`` when its
-    last known progress reached 100, else ``idle``.
-    ``working_since`` (round 3 item 4 fix — the ORIGINAL round-2 version used ``last_activity_at``
+    """(state, working_since) for a PM row. is_working (brief round 6 item 1 —
+    pm_is_working) decides working vs not; a finished turn is done when its own last
+    percent was 100, else idle.
+    working_since (round 3 item 4 fix — the ORIGINAL round-2 version used last_activity_at
     here, which moves on every step, so a row Johnny crossed off mentally kept coming back):
     the earliest dispatch time of its currently-running delegations when one exists (unaffected by
     a SECOND delegation starting later in the SAME turn, since it is the EARLIEST, not the
     latest); with no running delegation, the start of the CURRENT TURN — the session's own latest
-    ``user`` message timestamp — which only moves forward on a genuinely NEW user message, never
-    on an assistant step in between. Falls back to ``last_activity_at`` only when no user message
+    user message timestamp — which only moves forward on a genuinely NEW user message, never
+    on an assistant step in between. Falls back to last_activity_at only when no user message
     timestamp is available at all (an older/degraded read)."""
-    recent_activity = last_activity_at is not None and (now - last_activity_at) < PM_ACTIVITY_WINDOW_S
-    if has_running_delegation or recent_activity:
+    if is_working:
         if has_running_delegation:
             working_since = earliest_running_dispatched_at
         elif latest_user_message_at is not None:
@@ -1097,6 +1189,229 @@ def pm_state_and_working_since(*, has_running_delegation: bool,
     if last_percent == 100:
         return "done", None
     return "idle", None
+
+
+# ------------------------------------------------------------- round 6 items 2-3: PM activity
+
+_FIRST_SENTENCE_RE = re.compile(r"(.*?[.!?])(?:\s|$)", re.S)
+
+
+def _first_sentence(text: str, limit: int = 110) -> str:
+    """The first sentence of ``text``, cut at a WORD boundary near ``limit`` characters (brief
+    item 2). Falls back to the whole first line when no sentence terminator is found."""
+    first_line = (text or "").strip().splitlines()[0].strip() if (text or "").strip() else ""
+    if not first_line:
+        return ""
+    m = _FIRST_SENTENCE_RE.match(first_line)
+    sentence = m.group(1).strip() if m else first_line
+    if len(sentence) <= limit:
+        return sentence
+    cut = sentence[:limit].rsplit(" ", 1)[0]
+    return (cut or sentence[:limit]).rstrip() + "\u2026"
+
+
+def _safe_sentence(text: str) -> Optional[str]:
+    """Brief item 4: a sentence `redact()` changes or wipes is DROPPED, never shown masked.
+    ``None`` for that case or an empty/falsy input."""
+    if not text:
+        return None
+    return text if redact(text) == text else None
+
+
+def _tool_call_name_and_command(tc: Any) -> tuple:
+    """``(tool_name, command_text)`` for one parsed ``tool_calls`` entry (the gateway's own shape:
+    ``{"function": {"name": ..., "arguments": "<json>"}}``, mirroring ``agent/tool_history_as_text.py``).
+    ``command_text`` is the raw shell command ONLY for a terminal call — the single argument value
+    `_step_label`'s terminal rule ever needs; every other kind's fixed phrase ignores its own
+    argument entirely, so nothing else is ever extracted from ``arguments`` at all (brief item 4:
+    no other argument value is read, retained, or shown)."""
+    fn = tc.get("function") if isinstance(tc, dict) else None
+    if not isinstance(fn, dict):
+        return "", ""
+    name = fn.get("name") or ""
+    command = ""
+    if name in ("terminal", "mcp__terminal"):
+        raw_args = fn.get("arguments")
+        if isinstance(raw_args, str):
+            try:
+                parsed = json.loads(raw_args)
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, dict):
+                command = str(parsed.get("command") or "")
+        elif isinstance(raw_args, dict):
+            command = str(raw_args.get("command") or "")
+    return name, command
+
+
+_BARE_TOOL_FALLBACKS = ("Run a command", "Call a tool")
+
+
+def pm_turn_activity(state_db: str, session_id: Optional[str]) -> dict:
+    """``{"steps": [...], "status_line": Optional[str], "percent": Optional[int]}`` for a PM row,
+    built from the CURRENT TURN ONLY (brief items 2-3): every message strictly after the latest
+    REAL user row (`_is_real_user_turn_row` — a synthetic row, e.g. a producer notice, never
+    starts a turn). Reads ONLY ``role``, ``finish_reason``, ``display_kind``, ``tool_calls`` and
+    ``content`` of ASSISTANT rows (brief item 4) — never user text, tool results, or any
+    reasoning column; bounded to the last 200 rows (this is polled every few seconds against
+    sessions with hundreds of large rows — brief's own cost note). Every sentence (a PROGRESS
+    line, an assistant message's own first sentence, a finished turn's final reply) goes through
+    `_safe_sentence` — the SAME `redact()`/wipe gate as today's status lines — and is DROPPED,
+    never shown masked, the moment that gate changes it. Without the real Hermes redactor: no
+    sentence steps or PROGRESS line at all, constant tool labels only (brief item 4).
+    Degrades to ``{"steps": [], "status_line": None, "percent": None}`` on any read error."""
+    empty = {"steps": [], "status_line": None, "percent": None}
+    if not session_id:
+        return empty
+    try:
+        con = _sqlite_ro(state_db)
+        try:
+            rows = con.execute(
+                "SELECT role, finish_reason, display_kind, tool_calls, content "
+                "FROM messages WHERE session_id=? ORDER BY id DESC LIMIT 200", (session_id,)
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return empty
+    if not rows:
+        return empty
+
+    turn_rows = []   # oldest first, current turn only
+    for role, finish_reason, display_kind, tool_calls, content in rows:
+        if _is_real_user_turn_row(role, display_kind):
+            break
+        turn_rows.append((role, finish_reason, display_kind, tool_calls, content))
+    turn_rows.reverse()
+    if not turn_rows:
+        return empty
+
+    available = redactor_available()
+    steps: list = []
+    percent: Optional[int] = None
+    progress_line: Optional[str] = None
+    newest_sentence: Optional[str] = None
+
+    for idx, (role, finish_reason, display_kind, tool_calls_raw, content) in enumerate(turn_rows):
+        if role != "assistant":
+            continue
+        text = (content or "").strip()
+        has_text = bool(text)
+        tool_calls: list = []
+        if tool_calls_raw:
+            try:
+                parsed = (json.loads(tool_calls_raw) if isinstance(tool_calls_raw, str)
+                          else tool_calls_raw)
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, list):
+                tool_calls = parsed
+        has_tools = bool(tool_calls)
+        is_last_row = idx == len(turn_rows) - 1
+        is_final_reply = has_text and not has_tools and finish_reason == "stop"
+
+        if has_text:
+            m = None
+            for m in _PCT_RE.finditer(text):
+                pass
+            if m:
+                percent = int(m.group(1))   # the NUMBER alone is never sensitive; always kept
+                if available:
+                    raw_line = m.group(2).strip().splitlines()[0] if m.group(2).strip() else ""
+                    safe_line = _safe_sentence(raw_line) if raw_line else None
+                    if safe_line:
+                        progress_line = redact(safe_line, "working")[:160]
+
+        if available and has_text and has_tools:
+            sentence = _safe_sentence(_first_sentence(text))
+            if sentence:
+                steps.append({"kind": "other", "label": sentence[:160], "_sentence": True})
+                newest_sentence = sentence
+
+        if has_tools:
+            for tc in tool_calls:
+                name, command = _tool_call_name_and_command(tc)
+                kind = _KIND_BY_TOOL.get(name, "other")
+                label = _step_label(kind, name, command)
+                last = steps[-1] if steps else None
+                if last and not last["_sentence"] and last["kind"] == kind and last["label"] == label:
+                    continue   # brief item 2: consecutive identical labels collapse into one
+                steps.append({"kind": kind, "label": label, "_sentence": False})
+
+        # brief item 2: "when the turn is over, its steps stay visible, plus the first sentence
+        # of the final reply as the last step" — the final reply itself never has tool calls, so
+        # the "has_text and has_tools" rule above never adds it; this is the one place it is.
+        if available and is_last_row and is_final_reply:
+            sentence = _safe_sentence(_first_sentence(text))
+            if sentence:
+                steps.append({"kind": "other", "label": sentence[:160], "_sentence": True})
+                newest_sentence = sentence
+
+    has_sentence_step = any(s["_sentence"] for s in steps)
+    if has_sentence_step:
+        # brief item 2: "drop a bare 'Run a command'/'Call a tool' when the turn has any
+        # sentence step" — these two labels are exactly the "nothing recognized" fallbacks.
+        steps = [s for s in steps if s["label"] not in _BARE_TOOL_FALLBACKS]
+    if len(steps) > MAX_STEPS:
+        # brief item 2: "when the list is too long drop TOOL steps before these [sentence
+        # steps]" — drop oldest tool-derived steps first, keep every sentence step.
+        keep = list(steps)
+        while len(keep) > MAX_STEPS:
+            for i, s in enumerate(keep):
+                if not s["_sentence"]:
+                    del keep[i]
+                    break
+            else:
+                break   # nothing left to drop but sentence steps — last-resort cap below
+        steps = keep[-MAX_STEPS:]
+
+    for s in steps:
+        s.pop("_sentence", None)   # internal only, never part of the feed contract
+    return {"steps": steps, "status_line": progress_line or newest_sentence, "percent": percent}
+
+
+def build_pm_agent_row(roots: dict, session_id: str, group_id: str, slack_url: Optional[str],
+                        info: dict, has_running_delegation: bool,
+                        earliest_running_dispatched_at: Optional[float], now: float) -> dict:
+    """One PM ``HuddleAgent`` dict — brief round 6 items 1-3, shared by both PM-insertion sites in
+    `build_feed` so the state/steps/status-line rules exist in exactly one place."""
+    state_db = roots["state_db"]
+    is_working = pm_is_working(state_db, session_id, has_running_delegation=has_running_delegation,
+                                last_activity_at=info.get("last_activity_at"), now=now)
+    available = redactor_available()
+    activity = pm_turn_activity(state_db, session_id)
+    percent = activity["percent"]
+    state, working_since = pm_state_and_working_since(
+        is_working=is_working, has_running_delegation=has_running_delegation,
+        earliest_running_dispatched_at=earliest_running_dispatched_at,
+        last_activity_at=info.get("last_activity_at"),
+        latest_user_message_at=info.get("latest_user_message_at"),
+        last_percent=percent)
+    fallback_word = "working" if state == "working" else "Waiting for you"
+    status_line = (activity["status_line"] or fallback_word) if available \
+        else _reduced_free_text(state, percent)
+    steps = [{"id": f"pm-step-{i}", "kind": s["kind"], "label": s["label"], "state": "done"}
+             for i, s in enumerate(activity["steps"])]
+    if steps and state == "working":
+        steps[-1]["state"] = "running"
+    return {
+        "id": f"pm-{session_id}",
+        "group_id": group_id,
+        "role": "pm",
+        "title": "PM",   # brief item 5 (round 3) dedupes/finalizes this once every group is assembled
+        "_session_title": info.get("title") if available else None,
+        "status_line": status_line,
+        "state": state,
+        "progress": ({"completed": None, "total": None, "label": None, "percent": percent}
+                     if percent is not None else None),
+        "steps": steps,
+        "terminal": None,
+        "slack_url": slack_url,
+        "requests": [],
+        "updated_at": info.get("updated_at") or now,
+        "working_since": working_since,
+        "session_id": pm_session_id(state_db, session_id, info.get("source")),
+    }
 
 
 def pm_title(group_title: str) -> str:
@@ -1422,33 +1737,11 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None,
             continue
         covered_pm_session_ids.add(parent_session_id)
         grp = groups[group_id]
-        available = redactor_available()
-        state, working_since = pm_state_and_working_since(
+        grp["agents"].insert(0, build_pm_agent_row(
+            roots, parent_session_id, group_id, grp["slack_url"], info,
             has_running_delegation=parent_session_id in running_earliest_dispatched_by_parent,
             earliest_running_dispatched_at=running_earliest_dispatched_by_parent.get(parent_session_id),
-            last_activity_at=info.get("last_activity_at"),
-            latest_user_message_at=info.get("latest_user_message_at"),
-            now=now, last_percent=info.get("percent"))
-        status_line = (info.get("status_line") or "working") if available \
-            else _reduced_free_text(state, info.get("percent"))
-        grp["agents"].insert(0, {
-            "id": f"pm-{parent_session_id}",
-            "group_id": group_id,
-            "role": "pm",
-            "title": "PM",   # brief item 5 dedupes/finalizes this once every group is assembled
-            "_session_title": info.get("title") if available else None,
-            "status_line": status_line,
-            "state": state,
-            "progress": ({"completed": None, "total": None, "label": None,
-                          "percent": info["percent"]} if info.get("percent") is not None else None),
-            "steps": [],
-            "terminal": None,
-            "slack_url": grp["slack_url"],
-            "requests": [],
-            "updated_at": info.get("updated_at") or now,
-            "working_since": working_since,
-            "session_id": pm_session_id(roots["state_db"], parent_session_id, info.get("source")),
-        })
+            now=now))
 
     # Brief item 5, "PMs without subagents are missing": every Slack channel session active in
     # the last 24h gets a group and a PM row even when it never delegated at all.
@@ -1473,32 +1766,9 @@ def build_feed(roots: Optional[dict] = None, now: Optional[float] = None,
             "slack_url": slack_link(channel, None),
             "agents": [],
         })
-        available = redactor_available()
-        state, working_since = pm_state_and_working_since(
-            has_running_delegation=False, earliest_running_dispatched_at=None,
-            last_activity_at=info.get("last_activity_at"),
-            latest_user_message_at=info.get("latest_user_message_at"),
-            now=now, last_percent=info.get("percent"))
-        status_line = (info.get("status_line") or "working") if available \
-            else _reduced_free_text(state, info.get("percent"))
-        grp["agents"].append({
-            "id": f"pm-{sid}",
-            "group_id": group_id,
-            "role": "pm",
-            "title": "PM",   # brief item 5 dedupes/finalizes this once every group is assembled
-            "_session_title": info.get("title") if available else None,
-            "status_line": status_line,
-            "state": state,
-            "progress": ({"completed": None, "total": None, "label": None,
-                          "percent": info["percent"]} if info.get("percent") is not None else None),
-            "steps": [],
-            "terminal": None,
-            "slack_url": grp["slack_url"],
-            "requests": [],
-            "updated_at": info.get("updated_at") or now,
-            "working_since": working_since,
-            "session_id": pm_session_id(roots["state_db"], sid, info.get("source")),
-        })
+        grp["agents"].append(build_pm_agent_row(
+            roots, sid, group_id, grp["slack_url"], info,
+            has_running_delegation=False, earliest_running_dispatched_at=None, now=now))
         covered_pm_session_ids.add(sid)
 
     for grp in groups.values():

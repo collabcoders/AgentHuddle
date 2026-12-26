@@ -11,6 +11,54 @@
 
 ## Log
 
+## 2026-12-26 22:10 — pm-activity round 6 items 1-4: live PM state, steps and status line
+- What changed (Johnny's own complaint: a PM "just says working for a long time"):
+  - **Item 1**: `pm_is_working` — a running delegation always wins; otherwise a LIVE row in
+    `session_turn_leases` (keyed by `compression_lineage_root`, matching how the gateway writes/
+    renews/releases it) decides directly, replacing the plain 5-minute activity window that made
+    a PM read "working" minutes after it had actually replied (its last activity WAS its own
+    reply, always "recent"). When that table cannot be read at all, `_last_message_is_final_reply`
+    falls back: the session's own LAST message, a finished assistant reply
+    (`finish_reason='stop'`, no `tool_calls` — mirrors `session_rules/turns.py::
+    OPEN_TURN_TAIL_ROLES`), means NOT working regardless of recency; anything else (still
+    mid-turn) falls back further to the plain activity window, same as before.
+    `pm_state_and_working_since` now takes `is_working` directly from the caller (no `now`
+    param); `working_since`'s own rule is unchanged.
+  - **Item 2**: `pm_turn_activity` builds PM steps from the CURRENT TURN ONLY — every message
+    strictly after the latest REAL user row (`_is_real_user_turn_row`, mirrors the gateway's own
+    `isUserTurn`: `role='user'` and `display_kind` None/''/'steer'; any other `display_kind` — a
+    producer notice, an internal notification, … — is synthetic and never starts a turn). An
+    assistant message with BOTH text and tool calls gives one sentence step (`kind: "other"`, its
+    first sentence cut near 110 characters at a word boundary); tool calls give the existing
+    constant `_step_label` labels, consecutive identical ones collapsing into one. A bare "Run a
+    command"/"Call a tool" drops when the turn has any sentence step; when the list is too long,
+    tool steps drop first, sentence steps are kept. `vision_analyze`/`execute_code` got their own
+    kinds+phrases ("Look at an image"/"Run a script" — previously both read "Delegate a task"
+    alongside `delegate_task`). When the turn is over, its steps stay, plus the final reply's own
+    first sentence as the last step.
+  - **Item 3**: status line priority — a PROGRESS line from the CURRENT turn; else the newest
+    sentence step; else "working"/"Waiting for you" by state. Percent is now ONLY ever from the
+    current turn (or a turn that just finished, since that is the same window) — the OLD
+    `pm_progress` 200-row backward scan (which could read ACROSS turn boundaries) no longer feeds
+    status_line/percent at all, fixing the brief's own example (a stale "live test passed" line
+    while the PM had already started a new message).
+  - **Item 4**: every sentence (a PROGRESS line, a step sentence, the final reply) goes through
+    `_safe_sentence` — `redact()` unchanged by it or DROP, never shown masked. Without Hermes: no
+    sentence steps or PROGRESS text at all, constant tool labels only (a bare percent NUMBER is
+    kept either way — never sensitive on its own). `pm_turn_activity`/`pm_is_working` read ONLY
+    `role`/`timestamp`/`finish_reason`/`display_kind`/`tool_calls`/`content` of ASSISTANT rows,
+    bounded to the last 200 — never user text, tool results, or any reasoning column.
+  - New shared `build_pm_agent_row` replaces the duplicated PM-row-building code at both
+    insertion sites in `build_feed`.
+  - 17 new tests, 7 existing `pm_state_and_working_since` tests updated for its new signature.
+- Current state: `bash Tools/test-server.sh` 132/132 green (both with Hermes importable and
+  blocked). `attack.py`/`attack2.py`/`attack3.py` (seeds 41-45, run via `PYTHONPATH` since the
+  scripts' own hardcoded old-worktree path is gone and they must not be edited) all unchanged at
+  0.
+- Next steps: item 5 (the Swift `StepRow` line-limit), item 6 (docs), real-box `build_feed` timing
+  before/after, `Tools/test.sh`, CI.
+- Blockers: none.
+
 ## 2026-12-26 21:39 — PM (Johnny5), live test passed
 - What changed: nothing in code. Johnny answered a real Slack question from the app: the panel opened by itself, the app opened its answer socket at 21:39:01 UTC and the question resolved in the same second, with no Slack button press logged.
 - Current state: sign-in, live feed, auto-open and answering questions work live. NOT proven live: Allow/Deny cards (the VPS auto-approves commands) and the notification shown over a full-screen app.

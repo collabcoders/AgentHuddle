@@ -860,35 +860,36 @@ def test_slack_link_form():
 # ---------------------------------------------------------------------- pm state / session_id / titles
 
 def test_pm_state_working_from_running_delegation():
-    """Brief item 4: a running delegation always counts as working, whatever the last progress
-    percent was — and working_since is the delegation's own stable dispatched_at, not `now`."""
+    """Brief item 4 (round 3): a running delegation always counts as working, whatever the last
+    progress percent was — and working_since is the delegation's own stable dispatched_at, not
+    `now`."""
     now = time.time()
     state, since = feed_core.pm_state_and_working_since(
-        has_running_delegation=True, earliest_running_dispatched_at=now - 500,
-        last_activity_at=now - 9999, now=now, last_percent=100)
+        is_working=True, has_running_delegation=True, earliest_running_dispatched_at=now - 500,
+        last_activity_at=now - 9999, last_percent=100)
     assert state == "working"
     assert since == now - 500
 
 
 def test_pm_state_working_from_recent_activity_only():
-    """No running delegation, but activity inside the 5-minute window still counts as working."""
+    """``is_working=True`` from the caller (e.g. the round 6 activity-window fallback) still
+    counts as working regardless of the stored percent."""
     now = time.time()
     state, since = feed_core.pm_state_and_working_since(
-        has_running_delegation=False, earliest_running_dispatched_at=None,
-        last_activity_at=now - 60, now=now, last_percent=None)
+        is_working=True, has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 60, last_percent=None)
     assert state == "working"
     assert since == now - 60
 
 
 def test_pm_state_working_since_prefers_latest_user_message_over_last_activity():
-    """Brief item 4 fix: without a running delegation, working_since is the start of the CURRENT
-    TURN — the session's own latest `user` message — not `last_activity_at`, which moves on every
-    step and made a row Johnny crossed off mentally come back again and again."""
+    """Brief item 4 fix (round 3): without a running delegation, working_since is the start of
+    the CURRENT TURN — the session's own latest `user` message — not `last_activity_at`, which
+    moves on every step and made a row Johnny crossed off mentally come back again and again."""
     now = time.time()
     state, since = feed_core.pm_state_and_working_since(
-        has_running_delegation=False, earliest_running_dispatched_at=None,
-        last_activity_at=now - 10, latest_user_message_at=now - 200,
-        now=now, last_percent=None)
+        is_working=True, has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 10, latest_user_message_at=now - 200, last_percent=None)
     assert state == "working"
     assert since == now - 200   # NOT last_activity_at
 
@@ -896,20 +897,18 @@ def test_pm_state_working_since_prefers_latest_user_message_over_last_activity()
 def test_pm_state_working_since_falls_back_without_a_user_message_timestamp():
     now = time.time()
     state, since = feed_core.pm_state_and_working_since(
-        has_running_delegation=False, earliest_running_dispatched_at=None,
-        last_activity_at=now - 10, latest_user_message_at=None,
-        now=now, last_percent=None)
+        is_working=True, has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=now - 10, latest_user_message_at=None, last_percent=None)
     assert since == now - 10
 
 
 def test_pm_state_working_since_running_delegation_uses_earliest_not_latest():
-    """\"A second delegation in the same turn does not move it back or forward\" — the running
+    """"A second delegation in the same turn does not move it back or forward" — the running
     branch already used the EARLIEST running dispatch, unaffected by this fix."""
     now = time.time()
     state, since = feed_core.pm_state_and_working_since(
-        has_running_delegation=True, earliest_running_dispatched_at=now - 500,
-        last_activity_at=now - 1, latest_user_message_at=now - 1,
-        now=now, last_percent=None)
+        is_working=True, has_running_delegation=True, earliest_running_dispatched_at=now - 500,
+        last_activity_at=now - 1, latest_user_message_at=now - 1, last_percent=None)
     assert since == now - 500
 
 
@@ -945,21 +944,20 @@ def test_pm_progress_latest_user_message_stable_across_steps_moves_on_new_messag
 
 
 def test_pm_state_not_working_just_because_a_progress_line_exists():
-    """Brief item 4's own example: a PM whose last PROGRESS line was 48 minutes ago must NOT read
-    'working' just because a PROGRESS line exists — only recent activity or a live delegation do."""
-    now = time.time()
+    """Brief item 4's own example (round 3): a PM whose last PROGRESS line was 48 minutes ago
+    must NOT read 'working' just because a PROGRESS line exists — `is_working` is the caller's
+    own decision now (round 6 item 1), not derived here from a percent or a line."""
     state, since = feed_core.pm_state_and_working_since(
-        has_running_delegation=False, earliest_running_dispatched_at=None,
-        last_activity_at=now - 48 * 60, now=now, last_percent=100)
+        is_working=False, has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=time.time() - 48 * 60, last_percent=100)
     assert state == "done"
     assert since is None
 
 
 def test_pm_state_idle_when_not_finished_and_not_recent():
-    now = time.time()
     state, since = feed_core.pm_state_and_working_since(
-        has_running_delegation=False, earliest_running_dispatched_at=None,
-        last_activity_at=now - 3600, now=now, last_percent=55)
+        is_working=False, has_running_delegation=False, earliest_running_dispatched_at=None,
+        last_activity_at=time.time() - 3600, last_percent=55)
     assert state == "idle"
     assert since is None
 
@@ -969,6 +967,274 @@ def test_pm_title_is_bare_pm_not_raw_session_name():
     project, so the PM row's own title is just "PM" (never a raw session name)."""
     assert feed_core.pm_title("Agent Huddle") == "PM"
     assert feed_core.pm_title("") == "PM"
+
+
+# ---------------------------------------------------------------- round 6: live PM activity
+
+def _activity_state_db(path, *, leases=(), last_message=None, messages=()):
+    """A minimal real schema for round 6's new reads: ``session_turn_leases`` plus the extra
+    ``messages`` columns (``finish_reason``, ``display_kind``, ``tool_calls``) item 1/2 need.
+    ``messages`` entries are ``(id, session_id, role, content, timestamp, finish_reason,
+    display_kind, tool_calls)``."""
+    con = sqlite3.connect(path)
+    con.execute("""CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, parent_session_id TEXT, model_config TEXT, end_reason TEXT,
+        source TEXT)""")
+    con.execute("""CREATE TABLE session_turn_leases (
+        conversation_id TEXT PRIMARY KEY, holder TEXT, acquired_at REAL, expires_at REAL)""")
+    con.execute("""CREATE TABLE messages (
+        id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL,
+        finish_reason TEXT, display_kind TEXT, tool_calls TEXT)""")
+    con.executemany("INSERT INTO session_turn_leases VALUES (?,?,?,?)", leases)
+    con.executemany("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?)", messages)
+    con.commit()
+    con.close()
+
+
+def test_is_real_user_turn_row_matches_the_gateways_own_isUserTurn():
+    """Mirrors ui-tui's isUserTurn: role='user' and display_kind None/''/'steer'; any other
+    display_kind (a producer notice, an internal notification, …) is synthetic."""
+    assert feed_core._is_real_user_turn_row("user", None)
+    assert feed_core._is_real_user_turn_row("user", "")
+    assert feed_core._is_real_user_turn_row("user", "steer")
+    assert not feed_core._is_real_user_turn_row("user", "producer_notice")
+    assert not feed_core._is_real_user_turn_row("assistant", None)
+
+
+def test_pm_is_working_running_delegation_always_wins(tmp_path):
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db)
+    assert feed_core.pm_is_working(db, "s1", has_running_delegation=True,
+                                    last_activity_at=0, now=time.time())
+
+
+def test_pm_is_working_live_turn_lease_decides_directly(tmp_path):
+    """Brief item 1's actual bug fix: a session whose last activity is its OWN reply (always
+    "recent" under the old rule) now reads not-working as soon as its lease is gone."""
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, leases=[("s1", "holder-x", now - 10, now + 300)])
+    assert feed_core.pm_is_working(db, "s1", has_running_delegation=False,
+                                    last_activity_at=now - 5, now=now)
+    # the lease expired a moment ago: NOT working even though last_activity_at is seconds old
+    db2 = str(tmp_path / "s2.db")
+    _activity_state_db(db2, leases=[("s1", "holder-x", now - 400, now - 1)])
+    assert not feed_core.pm_is_working(db2, "s1", has_running_delegation=False,
+                                        last_activity_at=now - 5, now=now)
+
+
+def test_pm_is_working_no_lease_row_at_all_is_not_working(tmp_path):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db)   # table exists, no row for this conversation
+    assert not feed_core.pm_is_working(db, "s1", has_running_delegation=False,
+                                        last_activity_at=now - 5, now=now)
+
+
+def test_pm_is_working_falls_back_to_message_shape_when_lease_table_missing(tmp_path):
+    """Brief item 1's own fallback: no session_turn_leases table at all -> the last message's own
+    shape decides — a finished reply is NOT working regardless of how recent it is."""
+    now = time.time()
+    db_path = tmp_path / "no_leases.db"
+    con = sqlite3.connect(str(db_path))
+    con.execute("""CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, parent_session_id TEXT, model_config TEXT, end_reason TEXT,
+        source TEXT)""")
+    con.execute("""CREATE TABLE messages (
+        id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL,
+        finish_reason TEXT, display_kind TEXT, tool_calls TEXT)""")
+    con.execute("INSERT INTO messages VALUES (1,'s1','assistant','done.',?, 'stop', NULL, NULL)",
+                (now - 5,))
+    con.commit()
+    con.close()
+    assert not feed_core.pm_is_working(str(db_path), "s1", has_running_delegation=False,
+                                        last_activity_at=now - 5, now=now)
+
+
+def test_pm_is_working_falls_back_to_activity_window_mid_turn(tmp_path):
+    """Still no lease table, but the last row is NOT a finished reply (a tool call, say) — the
+    plain activity window decides, same as before round 6."""
+    now = time.time()
+    db_path = tmp_path / "no_leases2.db"
+    con = sqlite3.connect(str(db_path))
+    con.execute("""CREATE TABLE sessions (
+        id TEXT PRIMARY KEY, parent_session_id TEXT, model_config TEXT, end_reason TEXT,
+        source TEXT)""")
+    con.execute("""CREATE TABLE messages (
+        id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL,
+        finish_reason TEXT, display_kind TEXT, tool_calls TEXT)""")
+    con.execute("INSERT INTO messages VALUES (1,'s1','tool','result',?, NULL, NULL, NULL)",
+                (now - 5,))
+    con.commit()
+    con.close()
+    assert feed_core.pm_is_working(str(db_path), "s1", has_running_delegation=False,
+                                    last_activity_at=now - 5, now=now)
+    assert not feed_core.pm_is_working(str(db_path), "s1", has_running_delegation=False,
+                                        last_activity_at=now - 9999, now=now)
+
+
+def _tc(name, command=None):
+    args = json.dumps({"command": command}) if command is not None else "{}"
+    return {"id": "call_1", "type": "function", "function": {"name": name, "arguments": args}}
+
+
+def test_pm_turn_activity_scopes_to_current_turn_only(tmp_path, force_redactor):
+    """The brief's own bug: an EARLIER turn's PROGRESS line must never leak into the current
+    turn's status line."""
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "first ask", now - 300, None, None, None),
+        (2, "s1", "assistant", "PROGRESS: 40% \u2014 old turn work", now - 290, "stop", None, None),
+        (3, "s1", "user", "second ask", now - 100, None, None, None),
+        (4, "s1", "assistant", "Looking into it now.", now - 90, None, None, json.dumps([_tc("terminal", "git status")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    assert activity["percent"] is None   # the OLD turn's 40% never leaks into this one
+    assert "old turn work" not in (activity["status_line"] or "")
+    assert activity["status_line"] == "Looking into it now."
+
+
+def test_pm_turn_activity_synthetic_user_row_does_not_start_a_new_turn(tmp_path, force_redactor):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "real ask", now - 300, None, None, None),
+        (2, "s1", "assistant", "Working on it.", now - 290, None, None, json.dumps([_tc("terminal", "git status")])),
+        (3, "s1", "user", "a producer notice", now - 100, None, "producer_notice", None),
+        (4, "s1", "assistant", "Still going.", now - 90, None, None, json.dumps([_tc("terminal", "git status")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    # both assistant sentences are in the SAME (still current) turn — the synthetic row never
+    # started a new one, so neither sentence was dropped as "a stale earlier turn".
+    labels = [s["label"] for s in activity["steps"]]
+    assert "Working on it." in labels
+    assert "Still going." in labels
+
+
+def test_pm_turn_activity_tool_call_gets_constant_label(tmp_path, force_redactor):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", None, now - 90, None, None,
+         json.dumps([_tc("terminal", "git status --short")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    assert activity["steps"] == [{"kind": "terminal", "label": "Run git status"}]
+
+
+def test_pm_turn_activity_consecutive_identical_labels_collapse(tmp_path, force_redactor):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", None, now - 95, None, None,
+         json.dumps([_tc("terminal", "git status"), _tc("terminal", "git status --short")])),
+        (3, "s1", "assistant", None, now - 90, None, None,
+         json.dumps([_tc("terminal", "git status")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    assert activity["steps"] == [{"kind": "terminal", "label": "Run git status"}]
+
+
+def test_pm_turn_activity_drops_bare_fallback_when_a_sentence_step_exists(tmp_path, force_redactor):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", "Gates pass, moving on.", now - 90, None, None,
+         json.dumps([_tc("terminal", "cat f")])),   # "cat" is not in command_label's table
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    labels = [s["label"] for s in activity["steps"]]
+    assert "Run a command" not in labels
+    assert "Gates pass, moving on." in labels
+
+
+def test_pm_turn_activity_keeps_bare_fallback_without_any_sentence_step(tmp_path, force_redactor):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", None, now - 90, None, None, json.dumps([_tc("some_tool")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    assert activity["steps"] == [{"kind": "other", "label": "Call a tool"}]
+
+
+def test_pm_turn_activity_appends_final_reply_sentence_as_last_step(tmp_path, force_redactor):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", None, now - 95, None, None,
+         json.dumps([_tc("terminal", "git status")])),
+        (3, "s1", "assistant", "All done here. Thanks!", now - 10, "stop", None, None),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    assert activity["steps"][-1] == {"kind": "other", "label": "All done here."}
+    assert activity["status_line"] == "All done here."
+
+
+def test_pm_turn_activity_sentence_changed_by_redact_is_dropped_not_masked(tmp_path, force_redactor):
+    """Brief item 4: a sentence the gate changes/wipes is DROPPED, never shown masked."""
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    secret = "ghp_" + "a" * 36
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", f"token is {secret}.", now - 90, None, None,
+         json.dumps([_tc("terminal", "git status")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    labels = [s["label"] for s in activity["steps"]]
+    assert not any(secret in label for label in labels)
+    assert not any("token is" in label for label in labels)
+
+
+def test_pm_turn_activity_without_hermes_no_sentences_but_labels_stay(tmp_path, monkeypatch):
+    """Brief item 4: without the real Hermes redactor, no sentence steps or PROGRESS line at
+    all — constant tool labels only."""
+    monkeypatch.setattr(feed_core, "_HERMES_REDACT", None)
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", "PROGRESS: 40% \u2014 step one", now - 95, None, None,
+         json.dumps([_tc("terminal", "git status")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    assert activity["steps"] == [{"kind": "terminal", "label": "Run git status"}]
+    assert activity["status_line"] is None
+    assert activity["percent"] == 40   # the bare NUMBER is never sensitive, kept either way
+
+
+def test_pm_turn_activity_vision_and_script_fixed_phrases(tmp_path, force_redactor):
+    now = time.time()
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db, messages=[
+        (1, "s1", "user", "ask", now - 100, None, None, None),
+        (2, "s1", "assistant", None, now - 95, None, None,
+         json.dumps([_tc("vision_analyze"), _tc("execute_code")])),
+    ])
+    activity = feed_core.pm_turn_activity(db, "s1")
+    assert activity["steps"] == [
+        {"kind": "vision", "label": "Look at an image"},
+        {"kind": "script", "label": "Run a script"},
+    ]
+
+
+def test_pm_turn_activity_missing_session_or_table_degrades_empty(tmp_path):
+    db = str(tmp_path / "s.db")
+    _activity_state_db(db)
+    assert feed_core.pm_turn_activity(db, "no-such-session") == \
+        {"steps": [], "status_line": None, "percent": None}
+    assert feed_core.pm_turn_activity(db, None) == \
+        {"steps": [], "status_line": None, "percent": None}
+    assert feed_core.pm_turn_activity(str(tmp_path / "nope.db"), "s1") == \
+        {"steps": [], "status_line": None, "percent": None}
+
 
 
 def _pm_agent(title="PM", session_title=None, updated_at=0.0):
