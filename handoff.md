@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-26 10:22 — PM (Johnny5), feed installed on the VPS
+- What changed: all five round-two lanes are on `main`; the `huddle` plugin is installed in `/opt/data/plugins/huddle` and enabled in `plugins.enabled`. The manifest hides its dashboard tab.
+- Current state: Mac CI green on `371f879` (372 tests). The installed copy loads through Hermes' own mount code and the real feed decodes in Swift. NOT proven: a real sign-in, the hot mount in the running gateway, a real question answered from the app.
+- Next steps: Johnny signs in; the PM raises a real question in Slack and he answers it in the app.
+- Blockers: none.
+
 ## 2026-12-26 10:05 — PM (Johnny5), review of the integration pass
 - What changed: tokens are bound to the client's server (`SessionController.accessToken(for:)`, used by every service); reopening the panel after a failed sign-in no longer polls the error sentence away; Retry restarts the timer.
 - Current state: Linux gates below; the three new tests are Mac-only, so Mac CI decides.
