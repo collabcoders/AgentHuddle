@@ -116,7 +116,7 @@ final class StoreRulesTests: XCTestCase {
     // MARK: LinkLineText (G)
 
     func testLinkLineOnlyShowsForSignedOutStaleOrFailed() {
-        XCTAssertNil(LinkLineText.line(for: .demo))
+        XCTAssertEqual(LinkLineText.line(for: .demo), "Demo team, not your projects")
         XCTAssertNil(LinkLineText.line(for: .connecting))
         XCTAssertNil(LinkLineText.line(for: .live))
         XCTAssertEqual(LinkLineText.line(for: .signedOut), "Not signed in")
@@ -129,6 +129,7 @@ final class StoreRulesTests: XCTestCase {
         XCTAssertEqual(LinkLineText.buttonLabel(for: .stale(since: 0)), "Retry")
         XCTAssertEqual(LinkLineText.buttonLabel(for: .failed(message: "x")), "Retry")
         XCTAssertNil(LinkLineText.buttonLabel(for: .live))
+        XCTAssertEqual(LinkLineText.buttonLabel(for: .demo), "Settings")
     }
 
     func testRowAgeOnlyAfterThreshold() {

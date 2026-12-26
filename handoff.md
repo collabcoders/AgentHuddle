@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-26 21:17 — PM (Johnny5), paste and mistyped dashboard address
+- What changed: `EditMenu` gives text fields ⌘V/⌘C/⌘X/⌘A; sign-in checks `GET /api/status` before opening the browser, because the hosting answers an unknown address with a "right back" page that retries forever; the demo team is labelled in the panel.
+- Current state: see the CI run for this commit. ⌘V in the real panel is unproven, because CI must stay invisible.
+- Next steps: Johnny's first sign-in, then a real question.
+- Blockers: none.
+
 ## 2026-12-26 19:36 — PM (Johnny5), "Xcode says running but nothing happens"
 - What changed: a launch now opens the panel (`LaunchRules`), as does opening the app again. `PanelAnchor` hangs it from the top-right corner when macOS isn't showing the menu-bar icon. The unit-test host is now headless; before, it ran the full app on Johnny's Mac.
 - Current state: see the CI run for this commit. The panel on a real screen is unproven, because CI must stay invisible.

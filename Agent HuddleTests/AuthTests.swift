@@ -309,6 +309,8 @@ private final class FakeSessionTransport: SessionTransport {
     private(set) var exchangeCalls: [(baseURL: URL, code: String, verifier: String)] = []
     private(set) var refreshCalls: [(baseURL: URL, refreshToken: String, provider: String)] = []
     private(set) var logoutCalls: [(baseURL: URL, session: StoredSession)] = []
+    var checkResult: Result<Void, Error> = .success(())
+    var onCheck: (@MainActor () -> Void)?
     var holdRefreshUntilReleased = false
     private let lock = NSLock()
     private var refreshReleased = false
@@ -369,6 +371,11 @@ private final class FakeSessionTransport: SessionTransport {
             }
         }
         return try refreshResult.get()
+    }
+
+    func checkDashboard(baseURL: URL) async throws {
+        await onCheck?()
+        try checkResult.get()
     }
 
     func logout(baseURL: URL, session: StoredSession) async throws {
@@ -549,6 +556,40 @@ final class SessionControllerTests: XCTestCase {
         await controller.signIn()
         XCTAssertFalse(opened)
         guard case .failed = states.last else { return XCTFail("expected .failed, got \(String(describing: states.last))") }
+    }
+
+    func testSignInAtAWrongAddressSaysSoWithoutOpeningABrowser() async {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dahs.example"
+        let transport = FakeSessionTransport()
+        transport.checkResult = .failure(SessionTransportError.notADashboard)
+        var opened = false
+        var states: [LinkState] = []
+        let controller = SessionController(
+            tokenStore: FakeTokenStore(), settings: settings, transport: transport,
+            opener: { _ in opened = true }, makeListener: { FakeLoopbackListener() }
+        )
+        controller.onStateChange = { states.append($0) }
+        await controller.signIn()
+        XCTAssertFalse(opened)
+        XCTAssertEqual(states.last, .failed(message: "No dashboard answered there. Check the address."))
+    }
+
+    func testCancellingDuringTheAddressCheckOpensNoBrowser() async {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.dashboardURL = "https://dash.example"
+        let transport = FakeSessionTransport()
+        var opened = false
+        var states: [LinkState] = []
+        let controller = SessionController(
+            tokenStore: FakeTokenStore(), settings: settings, transport: transport,
+            opener: { _ in opened = true }, makeListener: { FakeLoopbackListener() }
+        )
+        controller.onStateChange = { states.append($0) }
+        transport.onCheck = { controller.signOut() }
+        await controller.signIn()
+        XCTAssertFalse(opened)
+        XCTAssertEqual(states.last, .signedOut)
     }
 
     func testSignInWrongStateOrProviderErrorFails() async {

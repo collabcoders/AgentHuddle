@@ -105,6 +105,7 @@ Keychain or a system notification prompt. To see your ACTUAL team feed:
    | Sign-in didn't complete: *(reason)*. | Your dashboard's own sign-in provider reported an error; *(reason)* is whatever it said. |
    | Sign-in didn't complete. Try again. | The provider reported an error without a usable reason (or something tried to spoof one). |
    | Sign-in timed out. Try again. | Nothing came back within 5 minutes of the browser opening. |
+   | No dashboard answered there. Check the address. | The address is mistyped, or the dashboard is restarting. The browser isn't opened. |
    | Couldn't reach the dashboard. Check your connection and try again. | A real network problem talking to the dashboard itself. |
    | The dashboard's sign-in provider is unreachable right now. | The dashboard answered, but it can't reach its OWN identity provider — try again shortly. |
    | Couldn't save your sign-in on this Mac. Try again. | Signing in worked, but saving the session to this Mac's Keychain failed (a full Keychain, a declined permission prompt, disk trouble). Click "Sign in" again. |

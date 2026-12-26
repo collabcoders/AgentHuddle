@@ -35,7 +35,7 @@ struct HuddleRoot: View {
             HStack(spacing: 8) {
                 Text(text)
                     .font(.system(size: 11))
-                    .foregroundStyle(store.linkState == .signedOut ? Color.huddleDim : Color.red.opacity(0.85))
+                    .foregroundStyle(store.linkState == .signedOut || store.linkState == .demo ? Color.huddleDim : Color.red.opacity(0.85))
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 4)
@@ -63,7 +63,9 @@ struct HuddleRoot: View {
             }
         case .stale, .failed:
             store.refreshNow()
-        case .demo, .connecting, .live:
+        case .demo:
+            store.openSettings()
+        case .connecting, .live:
             break
         }
     }

@@ -59,6 +59,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             opensPanel = opens
         }
 
+        NSApp.mainMenu = EditMenu.make()
+
         let settings = AppSettings()
         self.settings = settings
         let tokenStore = KeychainTokenStore()

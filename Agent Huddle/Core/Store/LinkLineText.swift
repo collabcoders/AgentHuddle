@@ -4,14 +4,15 @@ import Foundation
 /// feed is stale. Pure text rules both `HuddleRoot` (the line) and list/team/detail rows (age)
 /// use.
 public enum LinkLineText {
-    /// The line's text for a state that needs one; nil for `.demo`/`.connecting`/`.live` (no
-    /// line shown).
+    /// The line's text for a state that needs one; nil for `.connecting`/`.live` (no line shown).
+    /// Demo data always says so: its sample projects were mistaken for real ones.
     public static func line(for state: LinkState) -> String? {
         switch state {
         case .signedOut: return "Not signed in"
         case .stale(let since): return "Stale (last update \(ageWords(Date().timeIntervalSince1970 - since)) ago)"
         case .failed(let message): return message
-        case .demo, .connecting, .live: return nil
+        case .demo: return "Demo team, not your projects"
+        case .connecting, .live: return nil
         }
     }
 
@@ -20,7 +21,8 @@ public enum LinkLineText {
         switch state {
         case .signedOut: return "Sign in"
         case .stale, .failed: return "Retry"
-        case .demo, .connecting, .live: return nil
+        case .demo: return "Settings"
+        case .connecting, .live: return nil
         }
     }
 

@@ -6,6 +6,8 @@ import Foundation
 /// `FakeSessionTransport` (`AuthTests`, Mac-only) copies the real handlers' shapes without any
 /// networking.
 protocol SessionTransport {
+    /// Throws `.notADashboard` when the server at `baseURL` isn't one this app can sign in to.
+    func checkDashboard(baseURL: URL) async throws
     func exchangeCode(baseURL: URL, code: String, verifier: String) async throws -> StoredSession
     func refresh(baseURL: URL, session: StoredSession) async throws -> StoredSession
     func logout(baseURL: URL, session: StoredSession) async throws
@@ -19,6 +21,7 @@ enum SessionTransportError: Error, Equatable, Sendable {
     case providerUnreachable
     case networkError
     case invalidResponse
+    case notADashboard
 }
 
 /// Only follows a redirect to the SAME host the request was sent to (round-2 item 8): a 307/308
@@ -56,6 +59,22 @@ final class URLSessionAuthTransport: SessionTransport {
     /// `AuthTests`' fakes never touch this.
     private static func makeSession() -> URLSession {
         URLSession(configuration: .ephemeral, delegate: AuthRedirectDelegate(), delegateQueue: nil)
+    }
+
+    func checkDashboard(baseURL: URL) async throws {
+        var request = URLRequest(url: baseURL.appendingPathComponent("api/status"))
+        request.timeoutInterval = 15
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await urlSession.data(for: request)
+        } catch {
+            throw SessionTransportError.networkError
+        }
+        let statusCode = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard DashboardCheck.supportsSignIn(statusCode: statusCode, data: data) else {
+            throw SessionTransportError.notADashboard
+        }
     }
 
     func exchangeCode(baseURL: URL, code: String, verifier: String) async throws -> StoredSession {
@@ -231,6 +250,9 @@ final class SessionController {
         onStateChange(.connecting)
         do {
             let baseURL = try PKCE.validatedBaseURL(settings.dashboardURL)
+            try await transport.checkDashboard(baseURL: baseURL)
+            // Cancelled or superseded during the check: never open a browser for it.
+            guard generation == signInGeneration else { return }
             let verifier = PKCE.makeVerifier()
             let challenge = try PKCE.challenge(for: verifier)
             let state = PKCE.makeVerifier(length: 32)
@@ -468,6 +490,8 @@ final class SessionController {
             return "Sign-in timed out. Try again."
         case SessionTransportError.networkError:
             return "Couldn't reach the dashboard. Check your connection and try again."
+        case SessionTransportError.notADashboard:
+            return "No dashboard answered there. Check the address."
         case SessionTransportError.providerUnreachable:
             return "The dashboard's sign-in provider is unreachable right now."
         default:
