@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-27 18:08 — window lane — PM fix round 1 DONE: CI green, all 15 items, snapshots checked
+- What changed: nothing further — this entry records the final state. All 15 PM-review items
+  from `window-fix1.md` are done (see the 17:30 entry for the per-item breakdown, plus 17:45/
+  17:52/18:00 for the three real-Mac-only bugs that round found and fixed: a stale test
+  expectation, and `NSHostingView` quietly auto-resizing the panel via its own `sizingOptions`
+  until explicitly set to `[]`).
+- Current state: Mac CI green on `3118c4f` (run 52138355390): `Executed 451 tests, with 0
+  failures` (base 438 + 13 this round added/net-changed). `bash Tools/test.sh` 308/308 on Linux
+  throughout. `harness verify window` (bare): test/server gates pass (308 tests), `build` prints
+  "NOT RUN — this host is linux" as expected. Downloaded and looked at all five
+  window/icon snapshots again: the window header shows minimize (not break-off) before the X,
+  content renders cleanly; all four icon screens show the mascot fully visible, correctly
+  coloured, the "?" badge unclipped and layered on top, same as before this round (this round's
+  fixes were all AppKit-internal, invisible in a still PNG).
+- Next steps: none for this lane; the PM reviews the diff.
+- Blockers: none.
+
 ## 2026-12-27 18:00 — window lane — PM fix round 1d: Mac CI round 3 (real fix — sizingOptions)
 - What changed: Mac CI round 3 (run 52137665350, `6c84baa`) — same 596pt, bit-for-bit, even
   after the `intrinsicContentSize` override. That ruled out Auto Layout/intrinsic-size as the
