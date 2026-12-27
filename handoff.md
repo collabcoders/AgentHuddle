@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-27 16:58 — window lane — step 5c: guard maskImage KVC (Mac CI round 2)
+- What changed: Mac CI round 2 (run 52133594693, `2eb6aff`) BUILT clean and ran 438 tests — the
+  whole feature's first real compile succeeded first try apart from one thing: every
+  `FloatingPanelControllerTests` case that builds a real window panel crashed with
+  `setValue:forUndefinedKey:` for `maskImage` — this SDK's `NSWindow` no longer exposes that
+  undocumented KVC property at all (`responds(to:)` for `setMaskImage:` returns false here).
+  `FloatingPanel.swift`'s `applyRoundedCorners` now checks `responds(to:)` before calling
+  `setValue(forKey:)`; on an SDK where it is gone, the panel still gets its clear background and
+  `clipShape`-rounded SwiftUI content, just without the window's own drop shadow following the
+  rounded corners (documented deviation — see the final report).
+- Current state: `bash Tools/test.sh` 306/306 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, download snapshots, look at each, `RUN_LOCAL.md`/`MEMORY.md`, final report.
+- Blockers: none.
+
 ## 2026-12-27 16:52 — window lane — step 5b: fix ambiguous CGFloat.nan (Mac CI round 1)
 - What changed: Mac CI round 1 (run 52133468283, `7945398`) failed to build:
   `AppSettingsTests.swift:46` had the same `ambiguous use of 'nan'` issue the Linux gate already

@@ -319,13 +319,19 @@ final class FloatingPanelController {
         panel.isMovableByWindowBackground = false
     }
 
-    /// Real rounded corners via `maskImage` (undocumented but long-standing `NSWindow` KVC
-    /// property — no public header, set through `setValue(_:forKey:)`) so the window's own drop
-    /// shadow follows the rounded shape instead of the window's actual rectangular frame.
-    /// `contentHeightChanged` calls `invalidateShadow()` after every size change.
+    /// Real rounded corners via `maskImage` (undocumented, long-standing `NSWindow` KVC
+    /// property on older SDKs — no public header) so the window's own drop shadow follows the
+    /// rounded shape instead of the window's actual rectangular frame. Guarded by `responds(to:)`
+    /// because newer SDKs may not expose it at all (`setValue(forKey:)` would otherwise throw
+    /// `NSUnknownKeyException`) — the panel still gets its clear background and
+    /// `clipShape`-rounded SwiftUI content either way, just without the shadow following the
+    /// corners on an SDK where the property is gone. `contentHeightChanged` calls
+    /// `invalidateShadow()` after every size change, same as when this succeeds.
     private func applyRoundedCorners(_ panel: FloatingPanel) {
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        let maskImageSelector = NSSelectorFromString("setMaskImage:")
+        guard panel.responds(to: maskImageSelector) else { return }
         let radius = Self.cornerRadius
         let diameter = radius * 2 + 1
         let mask = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
