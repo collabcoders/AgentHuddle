@@ -11,6 +11,20 @@
 
 ## Log
 
+## 2026-12-27 18:00 — window lane — PM fix round 1d: Mac CI round 3 (real fix — sizingOptions)
+- What changed: Mac CI round 3 (run 52137665350, `6c84baa`) — same 596pt, bit-for-bit, even
+  after the `intrinsicContentSize` override. That ruled out Auto Layout/intrinsic-size as the
+  mechanism; re-reading the brief's own item 3 again, the actual missed detail was simpler:
+  `NSHostingView` (recent SDKs) has its OWN `sizingOptions` property, mirroring
+  `NSHostingController`'s, defaulting to auto-fitting its window to SwiftUI's ideal size — never
+  actually set to `[]` on the hosting view itself in the earlier rounds (only ever set on the
+  old `NSHostingController`, before this round replaced it). Set `hostingView.sizingOptions = []`
+  on both panels' hosting views (kept the `intrinsicContentSize` override too, harmless defense
+  in depth).
+- Current state: `bash Tools/test.sh` 308/308 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, snapshots, final report.
+- Blockers: none.
+
 ## 2026-12-27 17:52 — window lane — PM fix round 1c: Mac CI round 2 (same 2 failures persisted)
 - What changed: Mac CI round 2 (run 52137381514, `1ce0bca`) — `translatesAutoresizingMaskIntoConstraints`
   did NOT stop it; the same two tests still landed on 596pt. `NSHostingView`'s auto-resize hook

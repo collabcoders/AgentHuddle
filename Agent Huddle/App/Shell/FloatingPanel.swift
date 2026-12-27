@@ -377,10 +377,11 @@ final class FloatingPanelController {
             .background(HuddleVisualEffect(cornerRadius: Self.cornerRadius))
             .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         let hostingView = HuddleHostingView(rootView: root)
-        // Without this, `NSHostingView` quietly resizes the WINDOW to its own intrinsic content
-        // size the moment it lays out for real — exactly the auto-sizing this file exists to
-        // avoid; `setFrame` calls from here are the only thing allowed to move this panel.
-        hostingView.translatesAutoresizingMaskIntoConstraints = true
+        // The exact property the auto-resize comes from: `NSHostingView` has its own
+        // `sizingOptions` (mirroring `NSHostingController`'s), defaulting to auto-fitting its
+        // window to SwiftUI's ideal size — `[]` turns that off, leaving every frame decision to
+        // this controller's own `setFrame` calls.
+        hostingView.sizingOptions = []
         panel.contentView = hostingView
         return panel
     }
@@ -405,7 +406,7 @@ final class FloatingPanelController {
             onDragEnded: { [weak self] in self?.iconDidFinishDragging() }
         )
         let hostingView = HuddleHostingView(rootView: content)
-        hostingView.translatesAutoresizingMaskIntoConstraints = true
+        hostingView.sizingOptions = []
         panel.contentView = hostingView
         return panel
     }
