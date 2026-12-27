@@ -43,7 +43,7 @@ final class AppSettingsTests: XCTestCase {
     func testSettingANonFinitePointClearsItInstead() {
         let s = settings()
         s.windowTopLeft = CGPoint(x: 1, y: 1)
-        s.windowTopLeft = CGPoint(x: .nan, y: 0)
+        s.windowTopLeft = CGPoint(x: CGFloat.nan, y: 0)
         XCTAssertNil(s.windowTopLeft)
     }
 

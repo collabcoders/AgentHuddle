@@ -11,6 +11,18 @@
 
 ## Log
 
+## 2026-12-27 16:52 — window lane — step 5b: fix ambiguous CGFloat.nan (Mac CI round 1)
+- What changed: Mac CI round 1 (run 52133468283, `7945398`) failed to build:
+  `AppSettingsTests.swift:46` had the same `ambiguous use of 'nan'` issue the Linux gate already
+  caught and fixed in `PanelPlacementTests.swift` earlier — missed this one occurrence. Fixed:
+  `CGPoint(x: CGFloat.nan, y: 0)` instead of `.nan` (ambiguous between `Foundation.CGFloat.nan`
+  and `Swift.Double.nan` once both are in scope). Grepped the rest of `Agent HuddleTests/` for
+  the same shape; none left.
+- Current state: `bash Tools/test.sh` 306/306 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, download snapshots, look at each, fix whatever else it finds (expected —
+  first real compile of the whole feature), `RUN_LOCAL.md`/`MEMORY.md`, final report.
+- Blockers: none.
+
 ## 2026-12-27 16:50 — window lane — step 5: snapshots + Mac-only controller tests
 - What changed: `App/SnapshotRunner.swift` — 5 new screens (item 8): `window` (the list, with
   the window-mode header via `huddlePanelSurface`), `icon-working`/`icon-working-top` (frozen at
