@@ -11,6 +11,36 @@
 
 ## Log
 
+## 2026-12-27 16:40 — window lane — step 4: app delegate wiring
+- What changed: `App/AgentHuddleApp.swift` — constructs `FloatingPanelController` alongside
+  `HuddleStore`, wires `store.openAsWindow`/`minimizeWindow`/`windowDragEnded`/
+  `windowContentHeightChanged`/`closePopover` to it; `breakOffToWindow()` (W1: captures the
+  popover's on-screen frame, closes it, opens the window there); `bringToFront()` (W8: tray
+  click/reopen/notification all route through `PanelPlacement.bringToFrontAction`); `closePanel()`
+  (W4/W7: `closePopover()` now routes to whichever surface — popover, window, icon — is actually
+  open); `hotKeyPressed()`/`togglePopover()` rewritten over `PanelPlacement.hotKeyAction`/
+  `bringToFrontAction`; `showAttention` gained the window/icon branches (W9); the key monitor now
+  also reads first-responder/Esc from the floating WINDOW when it is key
+  (`panelController.keyEventWindow`), and Esc there minimizes instead of closing
+  (`PanelPlacement.escMinimizesWindow`); `popoverDidClose` now only resets `setPanelOpen(false)`
+  when the mode is actually `.closed` (fixes the brief's own named gotcha: it fires right after
+  `breakOffToWindow`'s own `performClose`, which must never flip polling back to slow underneath
+  the just-opened window); launch now goes through `PanelPlacement.launchAction` (W10: reopens
+  exactly how it was left — popover, window or icon — `HUDDLE_BACKGROUND` unchanged).
+  `App/Shell/PanelFocus.swift` gained `focusWindow(_:)` (the window surface's own version, no
+  `NSPopover` wrapping it); `App/Shell/FloatingPanel.swift`'s `makeKeyAndFront` default now calls
+  it (so expanding/opening the window also activates the app and focuses it, same as the
+  popover).
+- Current state: `bash Tools/test.sh` 305/305 (unaffected — App-layer AppKit files, never
+  compiled by the Linux `HuddleCore` package). `swiftc -parse` clean on all four touched files
+  (syntax only). `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: no drift (no new
+  files this step).
+- Next steps: new snapshots (`window`, `icon-working`, `icon-working-top`, `icon-done`,
+  `icon-asks`), Mac-only `FloatingPanelController`/`HuddleStore` tests, then Mac CI (the FIRST
+  real compile of all of this — expect several rounds fixing real type errors `swiftc -parse`
+  cannot catch, per the skill's own warning).
+- Blockers: none.
+
 ## 2026-12-27 16:25 — window lane — step 3: UI surfaces + FloatingPanel (NSPanel/controller)
 - What changed:
   - `UI/Components.swift` — `RobotAvatar` gained `jumpHeight: CGFloat = 2` (default = today's

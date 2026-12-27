@@ -10,4 +10,13 @@ enum PanelFocus {
         window.makeKey()
         DispatchQueue.main.async { window.makeFirstResponder(nil) }
     }
+
+    /// The floating window's own version (W2/W8): same activation + key + clear-first-responder
+    /// sequence, directly over an `NSWindow` (the window surface has no `NSPopover` wrapping it).
+    static func focusWindow(_ window: NSWindow) {
+        NSApp.activate()
+        window.makeKey()
+        window.orderFrontRegardless()
+        DispatchQueue.main.async { window.makeFirstResponder(nil) }
+    }
 }

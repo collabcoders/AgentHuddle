@@ -118,7 +118,7 @@ final class FloatingPanelController {
     /// a real window on screen, take focus, or touch `UserDefaults.standard`.
     var showPanel: (NSPanel) -> Void = { $0.orderFrontRegardless() }
     var hidePanel: (NSPanel) -> Void = { $0.orderOut(nil) }
-    var makeKeyAndFront: (NSPanel) -> Void = { $0.makeKeyAndOrderFront(nil) }
+    var makeKeyAndFront: (NSPanel) -> Void = { PanelFocus.focusWindow($0) }
     var screens: () -> [CGRect] = { NSScreen.screens.map(\.visibleFrame) }
     /// Called whenever `mode` changes, so the app delegate can keep its own state (e.g. the
     /// status item) in sync without polling.
@@ -132,6 +132,10 @@ final class FloatingPanelController {
 
     var isWindowFocused: Bool { windowPanel?.isKeyWindow ?? false }
     var isWindowOrIconVisible: Bool { mode == .window || mode == .icon }
+    /// The window surface's own window, only while it is actually the current surface — the key
+    /// monitor reads this for its first-responder check (W8: "keys only act when the window is
+    /// expanded and is key").
+    var keyEventWindow: NSWindow? { mode == .window ? windowPanel : nil }
 
     func startObservingScreenChanges() {
         guard screenObserver == nil else { return }
