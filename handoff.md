@@ -11,6 +11,31 @@
 
 ## Log
 
+## 2026-12-27 16:00 — window lane — step 1: MascotRules + PanelPlacement (pure, Linux-tested)
+- What changed: `Core/Rules/MascotRules.swift` (W6 — which robot the minimized icon shows: an
+  open request oldest-first, else the `.working` agent with the latest `workingSince` (nil =
+  oldest, ties keep feed order), else the last `.done`/`.failed` agent by `updatedAt`, else the
+  most recently updated agent of any other state, else the neutral empty-list robot) and
+  `Core/Rules/PanelPlacement.swift` (the spec's placement rules: `screen(for:among:)` —
+  largest-overlap else nearest; `clamp`; `minimize`/`expand` mapping the window's/icon's own
+  top-right corner, with the "window never moved since opened from the icon" exact-restore
+  case; `heightChanged` keeping the top-left corner and shifting up only if the bottom would
+  leave the screen; `isDrag` (3pt click-vs-drag threshold); `validated` rejecting non-finite
+  saved points; `PanelMode` with an unknown/missing stored value reading as `.closed`) — both
+  pure Foundation (`CGRect`/`CGPoint`/`CGSize` bridge through Foundation on Linux too), no
+  AppKit, so both compile and run on this Linux box.
+- Current state: `bash Tools/test.sh` 300/300 (was 266; +34: 12 `MascotRulesTests`, 22
+  `PanelPlacementTests` covering every rule above plus two screens, a screen left of the main
+  one (negative x), the display-gone fallback, and the open/minimize/open/minimize-same-position
+  then window-moved-icon-follows sequence). `python3 Tools/gen_xcodeproj.py` + `git diff
+  --exit-code` on the pbxproj: the two new files registered, no other drift. `swiftc -parse`
+  clean on both.
+- Next steps: `AppSettings` (panelMode/windowTopLeft/iconTopLeft), `HuddleStore` seam
+  (openAsWindow/minimizeWindow), `RobotAvatar` jumpHeight/timing + Reduce Motion, the header
+  break-off/minimize button + drag area, `App/Shell/FloatingPanel.swift` (the NSPanel/controller
+  itself), app delegate wiring, new snapshots, then Mac CI.
+- Blockers: none.
+
 ## 2026-12-27 15:31 — PM (Johnny5), floating window spec
 - What changed: docs only. `docs/design/floating-window.md`: Johnny's ask verbatim and decisions W1-W10 (panel breaks off the tray into a window above all apps, minimizes to the agent's robot, close returns it to the tray).
 - Current state: not built yet; one harness lane (`window`) starts from this commit.

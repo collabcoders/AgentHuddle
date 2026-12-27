@@ -1,0 +1,161 @@
+import Foundation
+
+/// Where the panel is: one place at a time (W1-W10). Persisted via `AppSettings.panelMode`.
+public enum PanelMode: String, Equatable, Sendable {
+    case closed
+    case window
+    case icon
+
+    /// An unknown or missing stored value reads as `.closed` (brief item 7).
+    public static func from(stored raw: String?) -> PanelMode {
+        raw.flatMap(PanelMode.init(rawValue:)) ?? .closed
+    }
+}
+
+/// Pure placement math for the floating window/icon (the spec's "Placement rules" section),
+/// over plain `CGRect`/`CGPoint`/`CGSize` (CoreGraphics types bridged through Foundation, so
+/// this compiles on Linux too) — no AppKit, no `NSScreen`. `App/Shell/FloatingPanel.swift`
+/// supplies real screen frames and calls these instead of doing any of this math itself.
+public enum PanelPlacement {
+    // MARK: - Screens
+
+    /// The screen (by its own `visibleFrame`) `frame` belongs to: the one with the largest
+    /// overlap area; when it overlaps none, the screen whose center is nearest `frame`'s own
+    /// center. An empty `screens` list, or a non-finite `frame`, returns nil.
+    public static func screen(for frame: CGRect, among screens: [CGRect]) -> CGRect? {
+        guard !screens.isEmpty, isFinite(frame) else { return nil }
+        var bestArea: CGFloat = 0
+        var bestScreen: CGRect?
+        for candidate in screens {
+            let overlap = frame.intersection(candidate)
+            let area = overlap.isNull ? 0 : overlap.width * overlap.height
+            if area > bestArea {
+                bestArea = area
+                bestScreen = candidate
+            }
+        }
+        if let bestScreen { return bestScreen }
+        let center = CGPoint(x: frame.midX, y: frame.midY)
+        return screens.min { distance(center, centerOf($0)) < distance(center, centerOf($1)) }
+    }
+
+    // MARK: - Clamping
+
+    /// `frame` moved fully onto the screen `screen(for:among:)` picks for it, never larger than
+    /// that screen. An empty `screens` list, or a non-finite `frame`, returns `frame` unchanged
+    /// (brief: "An empty screen list returns the input unchanged").
+    public static func clamp(_ frame: CGRect, to screens: [CGRect]) -> CGRect {
+        guard !screens.isEmpty, isFinite(frame) else { return frame }
+        guard let target = screen(for: frame, among: screens) else { return frame }
+        let width = min(frame.width, target.width)
+        let height = min(frame.height, target.height)
+        let x = clampValue(frame.origin.x, min: target.minX, max: target.maxX - width)
+        let y = clampValue(frame.origin.y, min: target.minY, max: target.maxY - height)
+        return CGRect(x: x, y: y, width: width, height: height)
+    }
+
+    // MARK: - Mode transitions
+
+    /// Minimize (W... placement rules): the icon's top-right corner takes the window's own
+    /// top-right corner — UNLESS the window has not moved since it was last opened from the
+    /// icon (`expandedFrom`, remembered by the controller at the moment it expanded), in which
+    /// case the icon goes back to EXACTLY the frame it had then (so it does not creep across
+    /// repeated open/minimize cycles near a screen edge). Either way, clamped onto a screen.
+    public static func minimize(
+        windowFrame: CGRect, iconSize: CGSize,
+        expandedFrom: (windowFrame: CGRect, iconFrame: CGRect)?,
+        screens: [CGRect]
+    ) -> CGRect {
+        guard isFinite(windowFrame) else { return clamp(CGRect(origin: .zero, size: iconSize), to: screens) }
+        if let expandedFrom, framesEqual(windowFrame, expandedFrom.windowFrame) {
+            return clamp(expandedFrom.iconFrame, to: screens)
+        }
+        let topRight = CGPoint(x: windowFrame.maxX, y: windowFrame.maxY)
+        let icon = CGRect(x: topRight.x - iconSize.width, y: topRight.y - iconSize.height, width: iconSize.width, height: iconSize.height)
+        return clamp(icon, to: screens)
+    }
+
+    /// Expand: the window's top-right corner takes the icon's own top-right corner, clamped to
+    /// the `visibleFrame` of the screen the icon is ON (not whichever screen the resulting
+    /// window frame would otherwise best overlap).
+    public static func expand(iconFrame: CGRect, windowSize: CGSize, screens: [CGRect]) -> CGRect {
+        guard isFinite(iconFrame) else { return clamp(CGRect(origin: .zero, size: windowSize), to: screens) }
+        let topRight = CGPoint(x: iconFrame.maxX, y: iconFrame.maxY)
+        let window = CGRect(x: topRight.x - windowSize.width, y: topRight.y - windowSize.height, width: windowSize.width, height: windowSize.height)
+        guard let iconScreen = screen(for: iconFrame, among: screens) else { return clamp(window, to: screens) }
+        return clamp(window, to: [iconScreen])
+    }
+
+    /// Height change: keeps the top-left corner; if the new bottom edge would leave the screen
+    /// `currentFrame` is on, the whole frame is shifted up (its top moves too) just enough that
+    /// the bottom sits back on that screen's own bottom edge.
+    public static func heightChanged(currentFrame: CGRect, newHeight: CGFloat, screens: [CGRect]) -> CGRect {
+        guard isFinite(currentFrame), newHeight.isFinite else { return currentFrame }
+        let topY = currentFrame.maxY
+        var result = CGRect(x: currentFrame.minX, y: topY - newHeight, width: currentFrame.width, height: newHeight)
+        if let onScreen = screen(for: currentFrame, among: screens), result.minY < onScreen.minY {
+            result.origin.y = onScreen.minY
+        }
+        return result
+    }
+
+    // MARK: - Frame <-> top-left (AppSettings only ever persists the top-left corner)
+
+    public static func frame(topLeft: CGPoint, size: CGSize) -> CGRect {
+        CGRect(x: topLeft.x, y: topLeft.y - size.height, width: size.width, height: size.height)
+    }
+
+    public static func topLeft(of frame: CGRect) -> CGPoint {
+        CGPoint(x: frame.minX, y: frame.maxY)
+    }
+
+    // MARK: - Dragging
+
+    /// Mouse-up without ever moving past `threshold` points (in either axis) from the mouse-down
+    /// location is a click, not a drag (W5: "A click without a drag opens the window again";
+    /// header dragging: "Mouse up without passing the threshold = click").
+    public static func isDrag(from start: CGPoint, to current: CGPoint, threshold: CGFloat = 3) -> Bool {
+        abs(current.x - start.x) > threshold || abs(current.y - start.y) > threshold
+    }
+
+    // MARK: - Validating saved values
+
+    /// `nil` for a missing point, or one carrying a non-finite coordinate (brief: "Reject
+    /// non-finite saved values") — `AppSettings.windowTopLeft`/`iconTopLeft` route every read
+    /// through this.
+    public static func validated(_ point: CGPoint?) -> CGPoint? {
+        guard let point, point.x.isFinite, point.y.isFinite else { return nil }
+        return point
+    }
+
+    // MARK: - Private helpers
+
+    private static func isFinite(_ rect: CGRect) -> Bool {
+        rect.origin.x.isFinite && rect.origin.y.isFinite && rect.width.isFinite && rect.height.isFinite
+    }
+
+    private static func clampValue(_ value: CGFloat, min lower: CGFloat, max upper: CGFloat) -> CGFloat {
+        // `upper` can be below `lower` when the target screen is smaller than the frame in that
+        // axis; favor the lower bound (pinned to the screen's own near edge) rather than NaN.
+        guard upper >= lower else { return lower }
+        return Swift.max(lower, Swift.min(value, upper))
+    }
+
+    private static func centerOf(_ rect: CGRect) -> CGPoint {
+        CGPoint(x: rect.midX, y: rect.midY)
+    }
+
+    private static func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = a.x - b.x
+        let dy = a.y - b.y
+        return (dx * dx + dy * dy).squareRoot()
+    }
+
+    /// Exact equality is right here (not an epsilon compare): both sides of this check come
+    /// from frames this app itself set (the window's frame right after an expand, re-read
+    /// later), never from independent floating-point computations that could disagree by a
+    /// rounding hair.
+    private static func framesEqual(_ a: CGRect, _ b: CGRect) -> Bool {
+        a.origin.x == b.origin.x && a.origin.y == b.origin.y && a.width == b.width && a.height == b.height
+    }
+}
