@@ -4,6 +4,7 @@ import SwiftUI
 /// controls (D4's detail view). Detail lane owns this file.
 struct DetailHeader: View {
     @EnvironmentObject var store: HuddleStore
+    @Environment(\.huddlePanelSurface) private var surface
     let agent: HuddleAgent?
 
     var body: some View {
@@ -19,11 +20,12 @@ struct DetailHeader: View {
                 .padding(3)
             }
             .scrollIndicators(.never)
-            Spacer()
+            Spacer().allowsHitTesting(false)
             if let agent { IconButton(symbol: "arrow.up.forward", help: "Jump to Slack") { store.jump(to: agent) } }
             HeaderControls()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
+        .background(surface == .window ? AnyView(HuddleDragArea(onDragEnded: { store.windowDragEnded() })) : AnyView(EmptyView()))
     }
 }

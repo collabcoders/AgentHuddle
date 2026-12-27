@@ -4,17 +4,19 @@ import SwiftUI
 /// List lane owns this file.
 struct TeamHeader: View {
     @EnvironmentObject var store: HuddleStore
+    @Environment(\.huddlePanelSurface) private var surface
     let group: HuddleGroup?
 
     var body: some View {
         HStack(spacing: 6) {
             IconButton(symbol: "chevron.left", help: "Back") { store.back() }
-            Text(group?.title ?? "Team").font(.system(size: 13, weight: .semibold)).lineLimit(1)
-            Spacer()
+            Text(group?.title ?? "Team").font(.system(size: 13, weight: .semibold)).lineLimit(1).allowsHitTesting(false)
+            Spacer().allowsHitTesting(false)
             HeaderControls()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 9)
+        .background(surface == .window ? AnyView(HuddleDragArea(onDragEnded: { store.windowDragEnded() })) : AnyView(EmptyView()))
     }
 }
 

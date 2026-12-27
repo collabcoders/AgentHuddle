@@ -11,6 +11,55 @@
 
 ## Log
 
+## 2026-12-27 16:25 — window lane — step 3: UI surfaces + FloatingPanel (NSPanel/controller)
+- What changed:
+  - `UI/Components.swift` — `RobotAvatar` gained `jumpHeight: CGFloat = 2` (default = today's
+    look) and `jumpTiming: (up:down:)?` (nil = today's single `.easeInOut(0.5)`; the icon passes
+    `(0.35, 0.35)` ease-out-up/ease-in-down). The jump always settles at ground level when
+    `active` goes false (the phase list collapses to `[0]`, the only phase left to animate to)
+    and respects Reduce Motion (`accessibilityReduceMotion`) and a new snapshot-only
+    `huddleFreezeAtJumpTop` environment value (freezes at the TOP of the jump instead).
+  - `UI/MascotIcon.swift` (new) — the minimized panel's whole content (W5/W6): just the robot,
+    the lime "?" badge while `.asking`, generous top padding so the 12pt jump/badge/shadow are
+    never clipped, `.help(mascot.title)` for the tooltip.
+  - `UI/HuddleRoot.swift` — `HuddlePanelSurface` environment value (`.popover`/`.window`,
+    default `.popover`); `HeaderControls` swaps the break-off button (`macwindow.on.rectangle`,
+    "Open as window") for minimize (`minus`) in window mode, just before the X, which keeps
+    calling `store.closePopover()` either way (W1/W4/W7). A new `TotalHeightKey` preference
+    reports the WHOLE panel's height (not just the scroll content) to
+    `store.windowContentHeightChanged`, window mode only — the popover's own sizing is
+    untouched.
+  - `UI/List/ListHeader.swift`, `UI/List/TeamScreen.swift` (`TeamHeader`),
+    `UI/Detail/DetailHeader.swift`, `UI/Settings/SettingsScreen.swift` (`SettingsHeader`) — each
+    gained a `HuddleDragArea` background, window mode only, scoped to just that header (never
+    the whole window, so rows/scrolling/text fields below it are untouched); decorative
+    Text/Spacer/dot parts get `.allowsHitTesting(false)` so they don't swallow the drag's
+    mouse-down, while every real control (buttons, the detail header's mini robots) stays as-is.
+  - `App/HuddleStore.swift` — `openAsWindow`/`minimizeWindow`/`windowDragEnded`/
+    `windowContentHeightChanged` closures (set by the app delegate next step); `var mascot`.
+  - `App/Shell/FloatingPanel.swift` (new) — `DragHandleNSView` (manual `mouseDown`/
+    `mouseDragged`/`mouseUp` via `NSEvent.mouseLocation`, `PanelPlacement.isDrag`'s 3pt
+    threshold, never `isMovableByWindowBackground`/`performDrag`) + `HuddleDragArea`
+    (`NSViewRepresentable` seam) + `HuddleVisualEffect` (`.popover`/`.behindWindow`/`.active`) +
+    `FloatingPanel` (`NSPanel` subclass, `[.borderless, .nonactivatingPanel]`, `canBecomeKey`
+    true for the window / false for the icon, `canBecomeMain` always false) +
+    `FloatingPanelController` (`@MainActor`, owns both panels + `mode`, every AppKit side effect
+    behind a settable closure so a test never puts a real window on screen; break off, minimize/
+    expand incl. the "window never moved since opened from icon" exact-icon-restore case, close,
+    launch restore, height change keeping the top edge via `PanelPlacement.heightChanged` +
+    `invalidateShadow()`, screen-change re-clamp, rounded corners via the `maskImage` KVC
+    property so the window's drop shadow follows the corners).
+- Current state: `bash Tools/test.sh` 305/305 (unaffected — every file this step touched is
+  SwiftUI/AppKit, never compiled by the Linux `HuddleCore` package). `swiftc -parse` clean on
+  all nine touched/added files (syntax only — these need Mac CI for a real type-check, per the
+  skill's own caveat). `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: the two new
+  files registered, no other drift.
+- Next steps: app delegate wiring (construct `FloatingPanelController`, route the popover's
+  break-off/minimize/close/hot-key/Esc/new-request/`popoverDidClose` through it per the spec),
+  new snapshots (`window`, `icon-working`, `icon-working-top`, `icon-done`, `icon-asks`), Mac-only
+  controller tests, Mac CI.
+- Blockers: none.
+
 ## 2026-12-27 16:10 — window lane — step 2: AppSettings + HuddleStore seam
 - What changed: `App/AppSettings.swift` — `panelMode`/`windowTopLeft`/`iconTopLeft` as plain
   plist values (`PanelMode.from(stored:)`/`PanelPlacement.validated` for the unknown/missing/

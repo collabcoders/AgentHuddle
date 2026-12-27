@@ -19,6 +19,19 @@ extension EnvironmentValues {
     }
 }
 
+/// Snapshot-only (the `icon-working-top` screen): freezes a jumping `RobotAvatar` at the TOP of
+/// its jump instead of at ground level, so the up-in-the-air pose is judgeable from a still PNG.
+private struct HuddleFreezeAtJumpTopKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var huddleFreezeAtJumpTop: Bool {
+        get { self[HuddleFreezeAtJumpTopKey.self] }
+        set { self[HuddleFreezeAtJumpTopKey.self] = newValue }
+    }
+}
+
 extension Color {
     static let huddleBackground = Color(red: 0.14, green: 0.14, blue: 0.15)
     static let huddleCard = Color.white.opacity(0.055)
@@ -55,7 +68,15 @@ struct RobotAvatar: View {
     var size: CGFloat = 28
     var active = false
     var dim = false
+    /// W6: the icon passes 12pt; every existing call site keeps the default (today's look).
+    var jumpHeight: CGFloat = 2
+    /// nil keeps today's single `.easeInOut(duration: 0.5)` for both legs of the bounce. The
+    /// icon passes `(up: 0.35, down: 0.35)` with the up leg easing out and the down leg easing
+    /// in (W6), so it reads as a real jump rather than the list's gentler idle wobble.
+    var jumpTiming: (up: Double, down: Double)?
     @Environment(\.huddleFreezeAnimations) private var freezeAnimations
+    @Environment(\.huddleFreezeAtJumpTop) private var freezeAtJumpTop
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let w = size
@@ -72,9 +93,14 @@ struct RobotAvatar: View {
             }
             HStack(spacing: w * 0.28) { leg; leg }
         }
-        .phaseAnimator((active && !freezeAnimations) ? [0, -2] : [0]) { content, phase in
+        .phaseAnimator(jumpPhases) { content, phase in
             content.offset(y: phase)
-        } animation: { _ in .easeInOut(duration: 0.5) }
+        } animation: { phase in
+            guard let jumpTiming else { return .easeInOut(duration: 0.5) }
+            // Transitioning TO ground (phase 0) is the down leg (ease in); transitioning to the
+            // raised phase is the up leg (ease out).
+            return phase == 0 ? .easeIn(duration: jumpTiming.down) : .easeOut(duration: jumpTiming.up)
+        }
         .background(alignment: .bottom) {
             Ellipse().fill(Color.black.opacity(0.35))
                 .frame(width: w * 0.75, height: w * 0.1)
@@ -84,6 +110,15 @@ struct RobotAvatar: View {
         .saturation(dim ? 0.3 : 1)
         .opacity(dim ? 0.55 : 1)
         .frame(width: w + 2, height: w * 1.35)
+    }
+
+    /// W6: the jump starts the instant `active` goes true and stops AT GROUND LEVEL (phase 0)
+    /// once it goes false, since `[0]` alone is then the only phase to settle on — never mid-air.
+    /// Reduce Motion and the snapshot freeze both collapse to a single still phase too.
+    private var jumpPhases: [CGFloat] {
+        if freezeAtJumpTop { return [-jumpHeight] }
+        guard active, !freezeAnimations, !reduceMotion else { return [0] }
+        return [0, -jumpHeight]
     }
 
     private var eye: some View {

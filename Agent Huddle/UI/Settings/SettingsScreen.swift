@@ -5,16 +5,18 @@ import SwiftUI
 /// line (D12: nothing silent). Auth lane owns this file and `Core/Auth`/`App/Auth`.
 struct SettingsHeader: View {
     @EnvironmentObject var store: HuddleStore
+    @Environment(\.huddlePanelSurface) private var surface
 
     var body: some View {
         HStack(spacing: 6) {
             IconButton(symbol: "chevron.left", help: "Back") { store.back() }
-            Text("Settings").font(.system(size: 13, weight: .semibold))
-            Spacer()
+            Text("Settings").font(.system(size: 13, weight: .semibold)).allowsHitTesting(false)
+            Spacer().allowsHitTesting(false)
             HeaderControls()
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 9)
+        .background(surface == .window ? AnyView(HuddleDragArea(onDragEnded: { store.windowDragEnded() })) : AnyView(EmptyView()))
     }
 }
 

@@ -65,6 +65,11 @@ final class HuddleStore: ObservableObject {
     /// delegate knows which.
     var openAsWindow: () -> Void = {}
     var minimizeWindow: () -> Void = {}
+    /// W3: the window header's own drag area calls this at mouse-up (never on every drag
+    /// event) so the app delegate can save the new position through `FloatingPanelController`.
+    var windowDragEnded: () -> Void = {}
+    /// W2: the window surface's own total content height changed (never fires in popover mode).
+    var windowContentHeightChanged: (CGFloat) -> Void = { _ in }
     /// Called once per request this store has never seen before (B.2).
     var onNewRequest: (HuddleRequest) -> Void = { _ in }
     /// Called once per agent that went `.working` -> `.done`/`.failed` (B.2).

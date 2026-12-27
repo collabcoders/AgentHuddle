@@ -5,6 +5,7 @@ import SwiftUI
 /// (`UI/List`, `UI/Detail`, `UI/Requests`, `UI/Settings`) but never edit this file.
 struct HuddleRoot: View {
     @EnvironmentObject var store: HuddleStore
+    @Environment(\.huddlePanelSurface) private var surface
     @State private var contentHeight: CGFloat = 200
     /// Item 9: whether the scroll view's own content is currently scrolled all the way to its
     /// bottom — the fade below must never show once there, even though the content is still
@@ -24,6 +25,16 @@ struct HuddleRoot: View {
         .background(solidBackground ? Color.huddleBackground : Color.clear)
         .foregroundStyle(Color.white)
         .environment(\.colorScheme, .dark)
+        // W2: the window surface needs its own TOTAL height (header down to the scroll view,
+        // not just the scroll content) to keep its top edge put through `PanelPlacement
+        // .heightChanged` — the popover is unaffected (`FloatingPanelController` is the only
+        // reader, and only acts while `surface == .window`).
+        .background(GeometryReader { geo in
+            Color.clear.preference(key: TotalHeightKey.self, value: geo.size.height)
+        })
+        .onPreferenceChange(TotalHeightKey.self) { height in
+            if surface == .window { store.windowContentHeightChanged(height) }
+        }
     }
 
     /// D12 / round-2 item G: one line under the header when signed out, stale or failed, with
@@ -171,6 +182,12 @@ private struct HeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
+/// W2: the whole panel's own total height (not just the scroll content) — see `HuddleRoot.body`.
+private struct TotalHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 /// Item 9: the content's bottom-edge Y in the scroll view's own coordinate space; only the
 /// latest measurement matters (unlike `HeightKey`, never a max — the whole point is tracking
 /// where the bottom edge is RIGHT NOW as Johnny scrolls).
@@ -180,15 +197,45 @@ private struct ScrollBottomKey: PreferenceKey {
 }
 
 /// Sound / compact / settings / close icons shown in every header. Shared and PM-owned.
+/// W1/W4: tells `HeaderControls` which buttons to show — default `.popover` (today's look
+/// unchanged); the window surface swaps the break-off button for minimize.
+enum HuddlePanelSurface: Equatable {
+    case popover
+    case window
+}
+
+private struct HuddlePanelSurfaceKey: EnvironmentKey {
+    static let defaultValue: HuddlePanelSurface = .popover
+}
+
+extension EnvironmentValues {
+    var huddlePanelSurface: HuddlePanelSurface {
+        get { self[HuddlePanelSurfaceKey.self] }
+        set { self[HuddlePanelSurfaceKey.self] = newValue }
+    }
+}
+
 struct HeaderControls: View {
     @EnvironmentObject var store: HuddleStore
+    @Environment(\.huddlePanelSurface) private var surface
 
     var body: some View {
         HStack(spacing: 2) {
             IconButton(symbol: store.soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill", help: "Sound") { store.soundOn.toggle() }
             IconButton(symbol: store.compact ? "rectangle.expand.vertical" : "rectangle.compress.vertical", help: "Compact") { store.compact.toggle() }
             IconButton(symbol: "gearshape", help: "Settings") { store.openSettings() }
-            IconButton(symbol: "xmark", help: "Close (Esc)") { store.closePopover() }
+            // W1/W4: break off into a window (popover) <-> minimize to the agent icon (window),
+            // just before the X.
+            switch surface {
+            case .popover:
+                IconButton(symbol: "macwindow.on.rectangle", help: "Open as window") { store.openAsWindow() }
+            case .window:
+                IconButton(symbol: "minus", help: "Minimize") { store.minimizeWindow() }
+            }
+            // W4/W7: the X always calls `closePopover()` — the delegate routes it to whichever
+            // surface (popover, window or icon) is actually open; the name stays so every other
+            // caller of it keeps working unchanged.
+            IconButton(symbol: "xmark", help: surface == .popover ? "Close (Esc)" : "Close") { store.closePopover() }
         }
     }
 }

@@ -19,6 +19,7 @@
 		B1CA15756748163DE998A867 /* SessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1CA15756748163DE998A867 /* SessionController.swift */; };
 		B1D1EB3BDF97B34C7D577D13 /* URLSessionTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1D1EB3BDF97B34C7D577D13 /* URLSessionTransport.swift */; };
 		B1531052076F3A5E5255015A /* EditMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1531052076F3A5E5255015A /* EditMenu.swift */; };
+		B1580511F20FB1AA59FE8186 /* FloatingPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1580511F20FB1AA59FE8186 /* FloatingPanel.swift */; };
 		B160960668B4E333064405CF /* HotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = F160960668B4E333064405CF /* HotKey.swift */; };
 		B18C1722E404D06D1042FE0E /* KeyMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18C1722E404D06D1042FE0E /* KeyMonitor.swift */; };
 		B1439175CEF57DE5267E71DD /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1439175CEF57DE5267E71DD /* Notifier.swift */; };
@@ -62,6 +63,7 @@
 		B108A62A0EBBD21EE21D5D39 /* QueueRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = F108A62A0EBBD21EE21D5D39 /* QueueRules.swift */; };
 		B1FD5B963D27A8247F0CEF7F /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FD5B963D27A8247F0CEF7F /* Components.swift */; };
 		B10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift in Sources */ = {isa = PBXBuildFile; fileRef = F10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift */; };
+		B12B39A04ACBDA9C95070B0A /* MascotIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12B39A04ACBDA9C95070B0A /* MascotIcon.swift */; };
 		B1FCA14870CBF8FEEB7A15F6 /* Checklist.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FCA14870CBF8FEEB7A15F6 /* Checklist.swift */; };
 		B1C6640999BEA3093AE1AD3E /* DetailHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C6640999BEA3093AE1AD3E /* DetailHeader.swift */; };
 		B1B706BA68F0217FA86EEB5E /* TerminalPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1B706BA68F0217FA86EEB5E /* TerminalPanel.swift */; };
@@ -119,6 +121,7 @@
 		F1CA15756748163DE998A867 /* SessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionController.swift; sourceTree = "<group>"; };
 		F1D1EB3BDF97B34C7D577D13 /* URLSessionTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLSessionTransport.swift; sourceTree = "<group>"; };
 		F1531052076F3A5E5255015A /* EditMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditMenu.swift; sourceTree = "<group>"; };
+		F1580511F20FB1AA59FE8186 /* FloatingPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingPanel.swift; sourceTree = "<group>"; };
 		F160960668B4E333064405CF /* HotKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotKey.swift; sourceTree = "<group>"; };
 		F18C1722E404D06D1042FE0E /* KeyMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyMonitor.swift; sourceTree = "<group>"; };
 		F1439175CEF57DE5267E71DD /* Notifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Notifier.swift; sourceTree = "<group>"; };
@@ -162,6 +165,7 @@
 		F108A62A0EBBD21EE21D5D39 /* QueueRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QueueRules.swift; sourceTree = "<group>"; };
 		F1FD5B963D27A8247F0CEF7F /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
 		F10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HuddleRoot.swift; sourceTree = "<group>"; };
+		F12B39A04ACBDA9C95070B0A /* MascotIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MascotIcon.swift; sourceTree = "<group>"; };
 		F1FCA14870CBF8FEEB7A15F6 /* Checklist.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Checklist.swift; sourceTree = "<group>"; };
 		F1C6640999BEA3093AE1AD3E /* DetailHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailHeader.swift; sourceTree = "<group>"; };
 		F1B706BA68F0217FA86EEB5E /* TerminalPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPanel.swift; sourceTree = "<group>"; };
@@ -287,6 +291,7 @@
 			isa = PBXGroup;
 			children = (
 				F1531052076F3A5E5255015A /* EditMenu.swift */,
+				F1580511F20FB1AA59FE8186 /* FloatingPanel.swift */,
 				F160960668B4E333064405CF /* HotKey.swift */,
 				F18C1722E404D06D1042FE0E /* KeyMonitor.swift */,
 				F1439175CEF57DE5267E71DD /* Notifier.swift */,
@@ -408,6 +413,7 @@
 			children = (
 				F1FD5B963D27A8247F0CEF7F /* Components.swift */,
 				F10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift */,
+				F12B39A04ACBDA9C95070B0A /* MascotIcon.swift */,
 				6175D13906E64612911869C5 /* Detail */,
 				617AB2715247FEFF9681BAE6 /* List */,
 				61C2FD44DACCBDDA926BF070 /* Requests */,
@@ -591,6 +597,7 @@
 				B1CA15756748163DE998A867 /* SessionController.swift in Sources */,
 				B1D1EB3BDF97B34C7D577D13 /* URLSessionTransport.swift in Sources */,
 				B1531052076F3A5E5255015A /* EditMenu.swift in Sources */,
+				B1580511F20FB1AA59FE8186 /* FloatingPanel.swift in Sources */,
 				B160960668B4E333064405CF /* HotKey.swift in Sources */,
 				B18C1722E404D06D1042FE0E /* KeyMonitor.swift in Sources */,
 				B1439175CEF57DE5267E71DD /* Notifier.swift in Sources */,
@@ -634,6 +641,7 @@
 				B108A62A0EBBD21EE21D5D39 /* QueueRules.swift in Sources */,
 				B1FD5B963D27A8247F0CEF7F /* Components.swift in Sources */,
 				B10ADE1A9DFA2D1B46155384 /* HuddleRoot.swift in Sources */,
+				B12B39A04ACBDA9C95070B0A /* MascotIcon.swift in Sources */,
 				B1FCA14870CBF8FEEB7A15F6 /* Checklist.swift in Sources */,
 				B1C6640999BEA3093AE1AD3E /* DetailHeader.swift in Sources */,
 				B1B706BA68F0217FA86EEB5E /* TerminalPanel.swift in Sources */,
