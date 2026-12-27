@@ -1,21 +1,21 @@
 import Foundation
 
-/// Where the panel is: one place at a time (W1-W10). Persisted via `AppSettings.panelMode`.
+/// Where the panel is: one place at a time. Persisted via `AppSettings.panelMode`.
 public enum PanelMode: String, Equatable, Sendable {
     case closed
     case window
     case icon
 
-    /// An unknown or missing stored value reads as `.closed` (brief item 7).
+    /// An unknown or missing stored value reads as `.closed`.
     public static func from(stored raw: String?) -> PanelMode {
         raw.flatMap(PanelMode.init(rawValue:)) ?? .closed
     }
 }
 
-/// Pure placement math for the floating window/icon (the spec's "Placement rules" section),
-/// over plain `CGRect`/`CGPoint`/`CGSize` (CoreGraphics types bridged through Foundation, so
-/// this compiles on Linux too) — no AppKit, no `NSScreen`. `App/Shell/FloatingPanel.swift`
-/// supplies real screen frames and calls these instead of doing any of this math itself.
+/// Pure placement math for the floating window/icon, over plain `CGRect`/`CGPoint`/`CGSize`
+/// (CoreGraphics types bridged through Foundation, so this compiles on Linux too) — no AppKit,
+/// no `NSScreen`. `App/Shell/FloatingPanel.swift` supplies real screen frames and calls these
+/// instead of doing any of this math itself.
 public enum PanelPlacement {
     // MARK: - Screens
 
@@ -42,8 +42,7 @@ public enum PanelPlacement {
     // MARK: - Clamping
 
     /// `frame` moved fully onto the screen `screen(for:among:)` picks for it, never larger than
-    /// that screen. An empty `screens` list, or a non-finite `frame`, returns `frame` unchanged
-    /// (brief: "An empty screen list returns the input unchanged").
+    /// that screen. An empty `screens` list, or a non-finite `frame`, returns `frame` unchanged.
     public static func clamp(_ frame: CGRect, to screens: [CGRect]) -> CGRect {
         guard !screens.isEmpty, isFinite(frame) else { return frame }
         guard let target = screen(for: frame, among: screens) else { return frame }
@@ -56,19 +55,20 @@ public enum PanelPlacement {
 
     // MARK: - Mode transitions
 
-    /// Minimize (W... placement rules): the icon's top-right corner takes the window's own
-    /// top-right corner — UNLESS the window has not moved since it was last opened from the
-    /// icon (`expandedFrom`, remembered by the controller at the moment it expanded), in which
-    /// case the icon goes back to EXACTLY the frame it had then (so it does not creep across
-    /// repeated open/minimize cycles near a screen edge). Either way, clamped onto a screen.
+    /// Minimize: the icon's top-right corner takes the window's own top-right corner — UNLESS
+    /// `exactIconFrameIfUnmoved` is given (the controller clears it the moment the window
+    /// actually moves, so this is never a stale/approximate match), in which case the icon goes
+    /// back to exactly that frame instead (so it does not creep across repeated open/minimize
+    /// cycles, or when only the window's HEIGHT changed, near a screen edge). Either way,
+    /// clamped onto a screen.
     public static func minimize(
         windowFrame: CGRect, iconSize: CGSize,
-        expandedFrom: (windowFrame: CGRect, iconFrame: CGRect)?,
+        exactIconFrameIfUnmoved: CGRect?,
         screens: [CGRect]
     ) -> CGRect {
         guard isFinite(windowFrame) else { return clamp(CGRect(origin: .zero, size: iconSize), to: screens) }
-        if let expandedFrom, framesEqual(windowFrame, expandedFrom.windowFrame) {
-            return clamp(expandedFrom.iconFrame, to: screens)
+        if let exactIconFrameIfUnmoved {
+            return clamp(exactIconFrameIfUnmoved, to: screens)
         }
         let topRight = CGPoint(x: windowFrame.maxX, y: windowFrame.maxY)
         let icon = CGRect(x: topRight.x - iconSize.width, y: topRight.y - iconSize.height, width: iconSize.width, height: iconSize.height)
@@ -112,17 +112,15 @@ public enum PanelPlacement {
     // MARK: - Dragging
 
     /// Mouse-up without ever moving past `threshold` points (in either axis) from the mouse-down
-    /// location is a click, not a drag (W5: "A click without a drag opens the window again";
-    /// header dragging: "Mouse up without passing the threshold = click").
+    /// location is a click, not a drag.
     public static func isDrag(from start: CGPoint, to current: CGPoint, threshold: CGFloat = 3) -> Bool {
         abs(current.x - start.x) > threshold || abs(current.y - start.y) > threshold
     }
 
     // MARK: - Validating saved values
 
-    /// `nil` for a missing point, or one carrying a non-finite coordinate (brief: "Reject
-    /// non-finite saved values") — `AppSettings.windowTopLeft`/`iconTopLeft` route every read
-    /// through this.
+    /// `nil` for a missing point, or one carrying a non-finite coordinate — `AppSettings
+    /// .windowTopLeft`/`iconTopLeft` route every read through this.
     public static func validated(_ point: CGPoint?) -> CGPoint? {
         guard let point, point.x.isFinite, point.y.isFinite else { return nil }
         return point
@@ -131,9 +129,9 @@ public enum PanelPlacement {
     // MARK: - Decisions (hot key, tray click, Esc, launch) — pure, so Linux tests them too.
 
     /// What bringing the panel to the front does (tray icon click, reopening the app, clicking
-    /// a notification — W8, same outcome for all three): `.closed` opens the tray popover
-    /// (unchanged, decided by the caller the same way it is today); `.icon` expands to the
-    /// window; `.window` just brings the already-visible window to the front (no mode change).
+    /// a notification — same outcome for all three): `.closed` opens the tray popover (unchanged,
+    /// decided by the caller the same way it is today); `.icon` expands to the window; `.window`
+    /// just brings the already-visible window to the front (no mode change).
     public enum BringToFrontAction: Equatable, Sendable {
         case openPopover
         case expandFromIcon
@@ -148,9 +146,9 @@ public enum PanelPlacement {
         }
     }
 
-    /// ⌃⌥A (W8): the same as `bringToFrontAction`, EXCEPT a window that already has keyboard
-    /// focus minimizes instead of merely refocusing itself (today's popover equivalent of
-    /// "open but unfocused gets focus, open and focused closes").
+    /// ⌃⌥A: the same as `bringToFrontAction`, EXCEPT a window that already has keyboard focus
+    /// minimizes instead of merely refocusing itself (today's popover equivalent of "open but
+    /// unfocused gets focus, open and focused closes").
     public enum HotKeyAction: Equatable, Sendable {
         case openPopover
         case expandFromIcon
@@ -167,7 +165,7 @@ public enum PanelPlacement {
         }
     }
 
-    /// Esc inside the panel (W8): in `.window` mode it minimizes (instead of the popover's own
+    /// Esc inside the panel: in `.window` mode it minimizes (instead of the popover's own
     /// close); every other mode is unaffected by this function (the popover's existing Esc
     /// behaviour is unchanged, and `.icon`/`.closed` have no text view to receive a key event at
     /// all). The "a text field with text in it keeps Esc" exception is still the caller's own
@@ -177,9 +175,9 @@ public enum PanelPlacement {
         mode == .window
     }
 
-    /// What a normal launch shows (W10): `opensPanel == false` (`HUDDLE_BACKGROUND`) always
-    /// shows nothing, regardless of the saved mode. Otherwise the app reopens exactly how it was
-    /// left: the tray popover, the window, or the icon.
+    /// What a normal launch shows: `opensPanel == false` (`HUDDLE_BACKGROUND`) always shows
+    /// nothing, regardless of the saved mode. Otherwise the app reopens exactly how it was left:
+    /// the tray popover, the window, or the icon.
     public enum LaunchAction: Equatable, Sendable {
         case showNothing
         case openPopover
@@ -225,13 +223,5 @@ public enum PanelPlacement {
         let dx = a.x - b.x
         let dy = a.y - b.y
         return (dx * dx + dy * dy).squareRoot()
-    }
-
-    /// Exact equality is right here (not an epsilon compare): both sides of this check come
-    /// from frames this app itself set (the window's frame right after an expand, re-read
-    /// later), never from independent floating-point computations that could disagree by a
-    /// rounding hair.
-    private static func framesEqual(_ a: CGRect, _ b: CGRect) -> Bool {
-        a.origin.x == b.origin.x && a.origin.y == b.origin.y && a.width == b.width && a.height == b.height
     }
 }

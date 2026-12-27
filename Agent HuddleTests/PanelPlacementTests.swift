@@ -9,7 +9,7 @@ final class PanelPlacementTests: XCTestCase {
     // A primary screen at the origin, and a secondary screen to its right.
     private let mainScreen = CGRect(x: 0, y: 0, width: 1440, height: 900)
     private let rightScreen = CGRect(x: 1440, y: 0, width: 1920, height: 1080)
-    // A screen to the LEFT of the main one, negative x (brief: explicitly tested).
+    // A screen to the LEFT of the main one, negative x.
     private let leftScreen = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
 
     // MARK: - screen(for:among:)
@@ -78,9 +78,29 @@ final class PanelPlacementTests: XCTestCase {
 
     func testMinimizeTakesTheWindowsTopRightCorner() {
         let window = CGRect(x: 100, y: 100, width: 340, height: 400)
-        let icon = PanelPlacement.minimize(windowFrame: window, iconSize: CGSize(width: 44, height: 44), expandedFrom: nil, screens: [mainScreen])
+        let icon = PanelPlacement.minimize(windowFrame: window, iconSize: CGSize(width: 44, height: 44), exactIconFrameIfUnmoved: nil, screens: [mainScreen])
         XCTAssertEqual(icon.maxX, window.maxX)
         XCTAssertEqual(icon.maxY, window.maxY)
+    }
+
+    func testNilExactIconFrameComputesFreshFromTheWindowsCurrentFrame() {
+        let movedWindow = CGRect(x: 580, y: 440, width: 340, height: 400)
+        let icon = PanelPlacement.minimize(windowFrame: movedWindow, iconSize: CGSize(width: 44, height: 44), exactIconFrameIfUnmoved: nil, screens: [mainScreen])
+        XCTAssertEqual(icon.maxX, movedWindow.maxX)
+        XCTAssertEqual(icon.maxY, movedWindow.maxY)
+    }
+
+    func testExactIconFrameIfUnmovedWinsRegardlessOfTheWindowsCurrentHeight() {
+        // A height change since expand (the window's frame below has a different height than
+        // whatever it was when it expanded) must never affect the result once the caller says
+        // nothing actually moved.
+        let rememberedIcon = CGRect(x: 1380, y: 840, width: 44, height: 44)
+        let windowWithDifferentHeight = CGRect(x: 1084, y: 400, width: 340, height: 484)
+        let icon = PanelPlacement.minimize(
+            windowFrame: windowWithDifferentHeight, iconSize: CGSize(width: 44, height: 44),
+            exactIconFrameIfUnmoved: rememberedIcon, screens: [mainScreen]
+        )
+        XCTAssertEqual(icon, PanelPlacement.clamp(rememberedIcon, to: [mainScreen]))
     }
 
     func testExpandTakesTheIconsTopRightCorner() {
@@ -107,7 +127,7 @@ final class PanelPlacementTests: XCTestCase {
         // near a screen edge, since the window itself got clamped on expand).
         let icon1 = PanelPlacement.minimize(
             windowFrame: windowAfterExpand, iconSize: CGSize(width: 44, height: 44),
-            expandedFrom: (windowFrame: windowAfterExpand, iconFrame: originalIcon), screens: [mainScreen]
+            exactIconFrameIfUnmoved: originalIcon, screens: [mainScreen]
         )
         XCTAssertEqual(icon1, PanelPlacement.clamp(originalIcon, to: [mainScreen]))
 
@@ -115,7 +135,7 @@ final class PanelPlacementTests: XCTestCase {
         let windowAfterExpand2 = PanelPlacement.expand(iconFrame: icon1, windowSize: CGSize(width: 340, height: 400), screens: [mainScreen])
         let icon2 = PanelPlacement.minimize(
             windowFrame: windowAfterExpand2, iconSize: CGSize(width: 44, height: 44),
-            expandedFrom: (windowFrame: windowAfterExpand2, iconFrame: icon1), screens: [mainScreen]
+            exactIconFrameIfUnmoved: icon1, screens: [mainScreen]
         )
         XCTAssertEqual(icon2, icon1)
     }
@@ -123,11 +143,12 @@ final class PanelPlacementTests: XCTestCase {
     func testWindowMovedInBetweenMakesTheIconFollowTheWindowInstead() {
         let originalIcon = CGRect(x: 500, y: 500, width: 44, height: 44)
         let windowAfterExpand = PanelPlacement.expand(iconFrame: originalIcon, windowSize: CGSize(width: 340, height: 400), screens: [mainScreen])
-        // Simulate a drag: the window moved after it was opened.
+        // Simulate a drag: the window moved after it was opened, so the caller (the controller)
+        // no longer passes a remembered icon frame.
         let movedWindow = windowAfterExpand.offsetBy(dx: 80, dy: -30)
         let icon = PanelPlacement.minimize(
             windowFrame: movedWindow, iconSize: CGSize(width: 44, height: 44),
-            expandedFrom: (windowFrame: windowAfterExpand, iconFrame: originalIcon), screens: [mainScreen]
+            exactIconFrameIfUnmoved: nil, screens: [mainScreen]
         )
         XCTAssertEqual(icon.maxX, movedWindow.maxX)
         XCTAssertEqual(icon.maxY, movedWindow.maxY)

@@ -31,41 +31,18 @@
 - 2026-12-25 (round 2) — `HuddleRequest`'s answer contract (`choices`/`question`/`multiSelect`/`hasJobs`, `RequestAnswer.choice`/`.multiChoice`, the `approval.respond`/`clarify.respond` frames) matches the real gateway verbatim, grepped read-only from `/opt/hermes` (never import/call the running gateway): `tui_gateway/contracts/canonical.py` (`ClarifyRespondParams`, `PromptResponseResult`), `canonical_sessions.py` (`CanonicalApprovalParams`, `CanonicalPendingPrompt`), `gateway/session_pending_controls.py` (choices construction, the respond dispatcher), `approval/clarify_gateway.py` (multi-select JSON-array-string encoding). Citations with file:line live in `docs/design/feed-contract.md`/`answer-path.md`. The round-1 contract had invented `allow`/`note`/`answers` fields the gateway would have refused.
 - 2026-12-25 (round 2) — `AppSettings` (`UserDefaults`, injectable suite) makes `demoMode` default TRUE until a dashboard URL is saved, so a normal `Tools/run-app.sh` launch shows the demo team instead of an empty signed-out panel; `HUDDLE_DEMO` still wins when set. CI/snapshots always construct `AppSettings` on a throwaway suite (`AppSettings.throwawaySuite()`), never `.standard` — Johnny's real defaults are never touched by a build or a snapshot render.
 - 2026-12-25 (round 2, core's 17-defect fix) — `AppSettings.demoMode` is legacy/inert: `SessionController.signOut()` still writes it (harmless), but nothing reads it for the demo decision any more, because that write is an automatic side effect, not a deliberate choice, and was silently flipping a signed-out app with a saved dashboard URL back into showing the demo team. The real decision (`HuddleStore.resetFeedForCurrentConnection`) is `HUDDLE_DEMO` env first, then `dashboardURL.isEmpty || AppSettings.showDemoOverride`. `HuddleStore.demoMode` (get/set) is the new seam onto `showDemoOverride` — a deliberate, user-facing "Show demo team" switch that DOES override a saved URL in both directions (unlike the sign-out side effect). Any lane adding a demo toggle to Settings binds to `store.demoMode`, never constructs its own `AppSettings()`.
-- 2026-12-27 — Floating window (`docs/design/floating-window.md`, W1-W10): one panel, one place
-  at a time — `PanelMode` (`closed`/`window`/`icon`, `Core/Rules/PanelPlacement.swift`),
-  persisted via `AppSettings.panelMode`/`windowTopLeft`/`iconTopLeft` (plain plist values, an
-  unknown/missing mode reads `.closed`, a non-finite saved point reads nil). All placement math
-  (clamp, screen-for-frame by largest-overlap-else-nearest, minimize/expand mapping the window's/
-  icon's own top-right corner with the "didn't move since opened from the icon -> restore the
-  EXACT icon frame" case, height-change keeping the top-left corner, the hot-key/tray-click/Esc/
-  launch decisions) is pure Foundation (`CGRect`/`CGPoint`/`CGSize` bridge through Foundation on
-  Linux too) in `PanelPlacement.swift`, fully Linux-tested. `MascotRules.swift` decides which
-  robot the minimized icon shows (W6): an open request oldest-first, else the `.working` agent
-  with the latest `workingSince` (nil = oldest, ties = feed order), else the last `.done`/
-  `.failed` agent by `updatedAt`, else the most recently updated agent of any other state, else
-  the neutral empty-list robot — over `GroupingRules.visibleGroups`/`visibleAgents` (same
-  dismiss/un-dismiss rule the list uses), NOT limited to `recentGroups` (a `doneEarlier`-collapsed
-  group's agent can still be the last completed one). `App/Shell/FloatingPanel.swift` is the
-  AppKit side: `FloatingPanel` (`NSPanel` subclass, `[.borderless, .nonactivatingPanel]`,
-  `canBecomeKey` true for the window / false for the icon, `canBecomeMain` always false) +
-  `FloatingPanelController` (`@MainActor`, owns both panels + `mode`, every AppKit side effect
-  behind a settable closure so tests never show a real window) + `DragHandleNSView`/
-  `HuddleDragArea` (manual drag via `NSEvent.mouseLocation`, never `isMovableByWindowBackground`/
-  `performDrag`) + `HuddleVisualEffect` (`.popover`/`.behindWindow`/`.active`). `UI/HuddleRoot.swift`
-  gained the `huddlePanelSurface` environment value (`.popover`/`.window`) `HeaderControls` reads
-  to swap the break-off button for minimize; every header (`ListHeader`/`TeamHeader`/
-  `DetailHeader`/`SettingsHeader`) gained a `HuddleDragArea` background scoped to just that
-  header, window mode only, with `.allowsHitTesting(false)` on the decorative Text/Spacer/dot
-  parts so they don't swallow the drag's mouse-down (real controls, incl. the detail header's
-  mini robots, are untouched). `RobotAvatar` gained `jumpHeight`/`jumpTiming` (default = today's
-  look unchanged; the icon passes 12pt / 0.35s ease-out-up / 0.35s ease-in-down) and respects
-  Reduce Motion; it always settles at ground level when `active` goes false, never mid-air.
-  **Gotcha:** the undocumented `NSWindow.maskImage` KVC property (used for a rounded-corner
-  window whose drop shadow follows the corners) does not exist at all on this box's SDK —
-  `setValue(_:forKey:)` throws `NSUnknownKeyException`; guard with
-  `responds(to: NSSelectorFromString("setMaskImage:"))` first, never call it unconditionally. The
-  window still gets its clear background and `clipShape`-rounded SwiftUI content either way, just
-  without the shadow following the corners on an SDK where the property is gone.
+- 2026-12-27 — Floating window (`docs/design/floating-window.md`): one panel, one place at a
+  time — `PanelMode` (`closed`/`window`/`icon`) and all placement/decision math (clamp, minimize/
+  expand, height change, hot-key/tray-click/Esc/launch) are pure Foundation in
+  `Core/Rules/PanelPlacement.swift`, Linux-tested; `MascotRules.swift` decides which robot the
+  minimized icon shows. `App/Shell/FloatingPanel.swift`: `FloatingPanelController` owns both
+  `NSPanel`s + `mode` (every AppKit effect behind a settable closure, so tests never show a real
+  window); it alone sets frames — panels use a plain `HuddleHostingView` (`NSHostingView`
+  subclass) as `contentView`, never `NSHostingController`/`preferredContentSize`, so AppKit never
+  resizes either one behind it. `MascotIcon.contentSize` is the ONE real-content-size constant
+  for the icon (panel size + placement math + its own `.frame` all use it — the robot itself
+  stays 44pt). Rounded corners + the window's own drop shadow come from `NSVisualEffectView`'s
+  PUBLIC `maskImage` (stretchable, cap insets = radius) — never any private `NSWindow` property.
 
 ## Conventions
 - Branch / push policy: one branch, `main`; standing push to `main`. No `dev` branch.

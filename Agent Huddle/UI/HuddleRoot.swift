@@ -25,8 +25,8 @@ struct HuddleRoot: View {
         .background(solidBackground ? Color.huddleBackground : Color.clear)
         .foregroundStyle(Color.white)
         .environment(\.colorScheme, .dark)
-        // W2: the window surface needs its own TOTAL height (header down to the scroll view,
-        // not just the scroll content) to keep its top edge put through `PanelPlacement
+        // The window surface needs its own TOTAL height (header down to the scroll view, not
+        // just the scroll content) to keep its top edge put through `PanelPlacement
         // .heightChanged` — the popover is unaffected (`FloatingPanelController` is the only
         // reader, and only acts while `surface == .window`).
         .background(GeometryReader { geo in
@@ -182,7 +182,7 @@ private struct HeightKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-/// W2: the whole panel's own total height (not just the scroll content) — see `HuddleRoot.body`.
+/// The whole panel's own total height (not just the scroll content) — see `HuddleRoot.body`.
 private struct TotalHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
@@ -196,9 +196,8 @@ private struct ScrollBottomKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// Sound / compact / settings / close icons shown in every header. Shared and PM-owned.
-/// W1/W4: tells `HeaderControls` which buttons to show — default `.popover` (today's look
-/// unchanged); the window surface swaps the break-off button for minimize.
+/// Which buttons `HeaderControls` shows — default `.popover` (today's look unchanged); the
+/// window surface swaps the break-off button for minimize.
 enum HuddlePanelSurface: Equatable {
     case popover
     case window
@@ -215,6 +214,7 @@ extension EnvironmentValues {
     }
 }
 
+/// Sound / compact / settings / close icons shown in every header. Shared and PM-owned.
 struct HeaderControls: View {
     @EnvironmentObject var store: HuddleStore
     @Environment(\.huddlePanelSurface) private var surface
@@ -224,17 +224,17 @@ struct HeaderControls: View {
             IconButton(symbol: store.soundOn ? "speaker.wave.2.fill" : "speaker.slash.fill", help: "Sound") { store.soundOn.toggle() }
             IconButton(symbol: store.compact ? "rectangle.expand.vertical" : "rectangle.compress.vertical", help: "Compact") { store.compact.toggle() }
             IconButton(symbol: "gearshape", help: "Settings") { store.openSettings() }
-            // W1/W4: break off into a window (popover) <-> minimize to the agent icon (window),
-            // just before the X.
+            // Break off into a window (popover) <-> minimize to the agent icon (window), just
+            // before the X.
             switch surface {
             case .popover:
                 IconButton(symbol: "macwindow.on.rectangle", help: "Open as window") { store.openAsWindow() }
             case .window:
                 IconButton(symbol: "minus", help: "Minimize") { store.minimizeWindow() }
             }
-            // W4/W7: the X always calls `closePopover()` — the delegate routes it to whichever
-            // surface (popover, window or icon) is actually open; the name stays so every other
-            // caller of it keeps working unchanged.
+            // The X always calls `closePopover()` — the delegate routes it to whichever surface
+            // (popover, window or icon) is actually open; the name stays so every other caller
+            // of it keeps working unchanged.
             IconButton(symbol: "xmark", help: surface == .popover ? "Close (Esc)" : "Close") { store.closePopover() }
         }
     }

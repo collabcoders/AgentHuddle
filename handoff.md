@@ -11,6 +11,63 @@
 
 ## Log
 
+## 2026-12-27 17:30 — window lane — PM fix round 1: items 1-14 (AppKit defects CI can't see)
+- What changed (PM review of 59752f8, 15 items):
+  1. `openAsWindow` always uses the popover's place, never a saved position (that's launch-only);
+     `AgentHuddleApp.breakOffToWindow` now computes the popover CONTENT's own screen frame
+     (`window.convertToScreen(view.convert(view.bounds, to: nil))`), not the popover window's
+     frame (which includes the arrow).
+  2. `MascotIcon.contentSize` is the one real-content-size constant (padding, jump, badge
+     included) — the icon panel, every `PanelPlacement` call and the view's own `.frame` all use
+     it; the robot itself stays 44pt.
+  3. Both panels use a plain `HuddleHostingView` (`NSHostingView` subclass, `acceptsFirstMouse`
+     true) as `contentView` instead of `NSHostingController`/`preferredContentSize` — AppKit
+     never sizes either panel; the window content is pinned to the top
+     (`.frame(maxHeight: .infinity, alignment: .top)`).
+  4. `presentWindow` sets the mode BEFORE showing (so a height reported during the first layout
+     pass isn't dropped) and schedules one more height-apply right after; `contentHeightChanged`
+     ignores non-finite/<=0 heights and always applies on the NEXT main-loop turn, never inside
+     the SwiftUI layout pass that reported it.
+  5. "Not moved" is no longer an exact-frame compare (a height change while open broke it):
+     `PanelPlacement.minimize` now takes `exactIconFrameIfUnmoved: CGRect?`; the controller
+     remembers the icon's frame at expand and forgets it in `windowDidFinishDragging`/a new
+     break-off, never on a height change alone.
+  6. Rounded corners + the window's own drop shadow now come from `NSVisualEffectView`'s PUBLIC
+     `maskImage` (stretchable, cap insets = radius) in `HuddleVisualEffect` — the private
+     `NSWindow` KVC code and its own wrong MEMORY.md gotcha are gone; `hasShadow = true` is set
+     explicitly on the window panel.
+  7. Positions save immediately in `presentWindow`/`presentIcon` and after a re-clamp, not only
+     after a drag.
+  8. The controller always starts `.closed` (a saved `.window`/`.icon` mode under
+     `HUDDLE_BACKGROUND`, which never calls `restoreOnLaunch()`, no longer leaves a tray click
+     doing nothing); `restoreOnLaunch`/`launchAction` read `settings.panelMode` directly; a
+     popover opened during the 0.5s launch delay is closed first; closing still saves `.closed`.
+  9. `DetailHeader` uses `ViewThatFits(in: .horizontal)` (the plain robots row first, the
+     `ScrollView` only as a fallback) so the header stays draggable around the robots; same
+     popover look.
+  10. The icon's tool tip is now `NSView.toolTip` on `DragHandleNSView` (plus
+      `allowsToolTipsWhenApplicationIsInactive` on the icon panel) — SwiftUI's `.help` never
+      showed on a hit-testing-off view in a panel that's never key.
+  11. `ignoresMouseEvents = false` explicit on the icon panel — a click between the robot's legs
+      no longer falls through to the app underneath.
+  12. The drag tracks the window's TOP-LEFT corner (`setFrameTopLeftPoint`), not its origin, so a
+      height change arriving mid-drag can't make the window jump.
+  13. `MascotIcon`'s avatar gets `.id(mascot.mood)` — the jump always starts/stops cleanly on a
+      mood change instead of possibly continuing a stale animation.
+  14. `showAttention` checks `.window`/`.icon` BEFORE the menu-bar-hidden check — both stay
+      visible over a full-screen app and must never fall back to a notification just because the
+      menu bar itself is hidden.
+  Also: every `W`-numbered/brief-numbered reference this lane had left in code comments is gone
+  (plain prose instead); the "Sound / compact / settings" doc comment is back directly above
+  `HeaderControls`, not the unrelated `HuddlePanelSurface` enum above it.
+- Current state: `bash Tools/test.sh` 308/308 (was 306; net +2 — several `minimize` tests were
+  rewritten for the new signature, plus 10 new controller/placement tests for items 1, 2, 4, 5,
+  7, 8, 10, 11, 12). `swiftc -parse` clean on every touched file. `python3 Tools/gen_xcodeproj.py`
+  + `git diff --exit-code`: no drift (no new files this round).
+- Next steps: item 15's RUN_LOCAL.md/MEMORY.md are both done in this commit too; Mac CI next,
+  then look at the snapshots.
+- Blockers: none.
+
 ## 2026-12-27 17:16 — window lane — DONE: CI re-confirmed green on the final pushed SHA
 - What changed: nothing further — this entry just records that Mac CI (run 52134951408) is
   green on `9e11e1c` (the docs-only commit that is now HEAD): `Executed 438 tests, with 0

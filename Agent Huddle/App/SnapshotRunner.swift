@@ -18,7 +18,7 @@ enum SnapshotRunner {
         "list", "team", "detail", "permission", "question", "queue", "long", "empty", "settings",
         "permission-detail", "team-request", "settings-connected", "link-failed", "permission-sent",
         "very-long",
-        // W: the floating window/minimized-icon surfaces (item 8).
+        // The floating window/minimized-icon surfaces.
         "window", "icon-working", "icon-working-top", "icon-done", "icon-asks",
     ]
 
@@ -113,7 +113,7 @@ enum SnapshotRunner {
             store.feed = DemoTeam.feed(now: now, variant: screen == "empty" ? "empty" : nil)
             store.route = .list
         case "window":
-            // Item 8: "window (list with the window header)".
+            // The list, but rendered with the window-mode header.
             store.feed = DemoTeam.feed(now: now, variant: nil)
             store.route = .list
         case "team":
@@ -168,12 +168,12 @@ enum SnapshotRunner {
         store.feed = AnsweredRequestFilter.removingAnswered(store.feed, answeredIds: [request.id])
     }
 
-    // MARK: - Icons (W5/W6, item 8)
+    // MARK: - Icons
 
-    /// Item 8: rendered on a mid-grey background with some margin, so a clipped robot is
-    /// visible. `icon-working-top` freezes at the TOP of the jump (`huddleFreezeAtJumpTop`);
-    /// `icon-working` freezes at ground (the one-phase `huddleFreezeAnimations` case); the
-    /// non-jumping screens don't animate at all, so freezing changes nothing for them.
+    /// Rendered on a mid-grey background with some margin, so a clipped robot is visible.
+    /// `icon-working-top` freezes at the TOP of the jump (`huddleFreezeAtJumpTop`); `icon-working`
+    /// freezes at ground (the one-phase `huddleFreezeAnimations` case); the non-jumping screens
+    /// don't animate at all, so freezing changes nothing for them.
     private static func renderIcon(name: String, outputDir: String) -> Bool {
         let mascot: Mascot
         switch name {

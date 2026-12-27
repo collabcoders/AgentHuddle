@@ -39,10 +39,10 @@ Click the window icon just before the X in the header to break the panel off int
 floating window that stays above every other app and can be dragged anywhere by its header; click
 the minus that replaces it there to shrink the window down to just the working agent's robot
 (jumping while it works, still once it is done, with a small "?" badge if it needs you), and
-clicking that robot expands the window again. Closing either the window or the icon (the X, Esc,
-or ⌃⌥A while it has focus) puts the panel away entirely, but the app keeps running and the tray
-icon still opens it — next launch reopens exactly whichever of the three (tray, window, icon) you
-left it in.
+clicking that robot expands the window again. Esc and ⌃⌥A minimize the window instead of closing
+it. Only the X actually closes it — the icon has no X at all, just drag it or click it. Closing
+puts the panel away entirely, but the app keeps running and the tray icon still opens it — next
+launch reopens exactly whichever of the three (tray, window, icon) you left it in.
 
 **Signing (r4 integration item 6):** the build above is unsigned
 (`CODE_SIGNING_ALLOWED=NO`, same as CI). `run-app.sh` then code-signs the built app itself, so

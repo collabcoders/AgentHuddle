@@ -83,7 +83,7 @@ final class AppSettings {
         UserDefaults(suiteName: "huddle-throwaway-\(UUID().uuidString)") ?? .standard
     }
 
-    // MARK: - Floating window (W10): mode and positions, plain plist values.
+    // MARK: - Floating window: mode and positions, plain plist values.
 
     /// An unknown or missing stored value reads as `.closed` (`PanelMode.from(stored:)`).
     var panelMode: PanelMode {

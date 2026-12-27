@@ -1,21 +1,28 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Manual dragging (W3/W5)
+// MARK: - Manual dragging
 
 /// AppKit layer for the manual window/icon drag: `mouseDown`/`mouseDragged`/`mouseUp` via
 /// `NSEvent.mouseLocation` (screen coordinates, correct even while the window itself moves
 /// under the pointer), a 3pt click-vs-drag threshold (`PanelPlacement.isDrag`). Never
-/// `isMovableByWindowBackground`/`performDrag` — the spec is explicit: manual only. A mouse-up
-/// that never crossed the threshold is a click (`onClick`); past it, a drag, and `onDragEnded`
-/// fires once at mouse-up so positions are saved there and on mode changes, never on every
-/// drag event.
+/// `isMovableByWindowBackground`/`performDrag` — manual only. Tracks the window's TOP-LEFT
+/// corner (`setFrameTopLeftPoint`), not its origin: a height change arriving mid-drag (the
+/// window surface's own content can resize while open) must never make the window jump, and
+/// only the top-left stays meaningful across a height change. A mouse-up that never crossed the
+/// threshold is a click (`onClick`); past it, a drag, and `onDragEnded` fires once at mouse-up
+/// so positions are saved there and on mode changes, never on every drag event.
 final class DragHandleNSView: NSView {
     var onClick: () -> Void = {}
     var onDragEnded: () -> Void = {}
+    /// Set from SwiftUI; mirrored onto the real `NSView.toolTip` so it actually shows (the
+    /// panel is never key and SwiftUI's own `.help` needs a hit-testable, key-ish view).
+    var tooltipText: String? {
+        didSet { toolTip = tooltipText }
+    }
 
     private var mouseDownLocation: CGPoint?
-    private var windowOriginAtMouseDown: CGPoint?
+    private var windowTopLeftAtMouseDown: CGPoint?
     private var isDragging = false
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -23,22 +30,23 @@ final class DragHandleNSView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         mouseDownLocation = NSEvent.mouseLocation
-        windowOriginAtMouseDown = window?.frame.origin
+        windowTopLeftAtMouseDown = window.map { CGPoint(x: $0.frame.minX, y: $0.frame.maxY) }
         isDragging = false
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let start = mouseDownLocation, let originStart = windowOriginAtMouseDown, let window else { return }
+        guard let start = mouseDownLocation, let topLeftStart = windowTopLeftAtMouseDown, let window else { return }
         let now = NSEvent.mouseLocation
         if !isDragging, PanelPlacement.isDrag(from: start, to: now) { isDragging = true }
         guard isDragging else { return }
-        window.setFrameOrigin(CGPoint(x: originStart.x + (now.x - start.x), y: originStart.y + (now.y - start.y)))
+        let newTopLeft = CGPoint(x: topLeftStart.x + (now.x - start.x), y: topLeftStart.y + (now.y - start.y))
+        window.setFrameTopLeftPoint(newTopLeft)
     }
 
     override func mouseUp(with event: NSEvent) {
         let wasDragging = isDragging
         mouseDownLocation = nil
-        windowOriginAtMouseDown = nil
+        windowTopLeftAtMouseDown = nil
         isDragging = false
         if wasDragging { onDragEnded() } else { onClick() }
     }
@@ -50,35 +58,76 @@ final class DragHandleNSView: NSView {
 struct HuddleDragArea: NSViewRepresentable {
     var onClick: () -> Void = {}
     var onDragEnded: () -> Void = {}
+    var tooltip: String?
 
     func makeNSView(context: Context) -> DragHandleNSView {
         let view = DragHandleNSView()
         view.onClick = onClick
         view.onDragEnded = onDragEnded
+        view.tooltipText = tooltip
         return view
     }
 
     func updateNSView(_ nsView: DragHandleNSView, context: Context) {
         nsView.onClick = onClick
         nsView.onDragEnded = onDragEnded
+        nsView.tooltipText = tooltip
     }
 }
 
-/// `NSVisualEffectView` seam (window background material, W2): `.popover`/`.behindWindow`/
-/// `.active`, matching the tray popover's own look.
+/// `NSVisualEffectView` seam (window background material): `.popover`/`.behindWindow`/`.active`,
+/// matching the tray popover's own look. Its PUBLIC `maskImage` (not any private `NSWindow`
+/// property) is what actually clips the `.behindWindow` material AND shapes the window's own
+/// drop shadow to match — stretchable, cap insets equal to the radius.
 struct HuddleVisualEffect: NSViewRepresentable {
+    var cornerRadius: CGFloat
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .popover
         view.blendingMode = .behindWindow
         view.state = .active
+        view.maskImage = Self.maskImage(radius: cornerRadius)
         return view
     }
 
-    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ nsView: NSVisualEffectView, context: Context) {
+        nsView.maskImage = Self.maskImage(radius: cornerRadius)
+    }
+
+    private static func maskImage(radius: CGFloat) -> NSImage {
+        let diameter = radius * 2 + 1
+        let image = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+            return true
+        }
+        image.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
+        image.resizingMode = .stretch
+        return image
+    }
 }
 
-// MARK: - The panel itself (W2/W5)
+// MARK: - Hosting the content ourselves (AppKit must never size either panel)
+
+/// A plain `NSHostingView`, used as a panel's `contentView` directly — NOT through
+/// `NSHostingController`/`preferredContentSize`, so AppKit never resizes the panel behind our
+/// own `setFrame` calls; the controller alone decides every frame. `acceptsFirstMouse` true:
+/// the panel floats above other apps without activating, so the first click on a row or button
+/// (not just the second one, once the app happens to already be frontmost) must still work.
+final class HuddleHostingView<Content: View>: NSHostingView<Content> {
+    required init(rootView: Content) {
+        super.init(rootView: rootView)
+    }
+
+    @available(*, unavailable)
+    @MainActor required dynamic init?(coder aDecoder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+// MARK: - The panel itself
 
 /// Borderless, non-activating panel. The window surface can become key (Return/arrows/Esc act
 /// on it); the icon surface never does. `canBecomeMain` is always false — neither surface is
@@ -90,9 +139,9 @@ final class FloatingPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-/// Owns the window panel, the icon panel and the mode (W1-W10); the app delegate only asks it
-/// to do things and reads `mode` back — it never touches `NSPanel`/`NSScreen` itself. Every
-/// placement decision goes through `PanelPlacement`; this file is the AppKit plumbing around it.
+/// Owns the window panel, the icon panel and the mode; the app delegate only asks it to do
+/// things and reads `mode` back — it never touches `NSPanel`/`NSScreen` itself. Every placement
+/// decision goes through `PanelPlacement`; this file is the AppKit plumbing around it.
 /// `@MainActor`: every AppKit call here, and every closure a notification/drag callback hops
 /// through, stays on the main actor.
 @MainActor
@@ -102,17 +151,23 @@ final class FloatingPanelController {
     private var windowPanel: FloatingPanel?
     private var iconPanel: FloatingPanel?
     private var screenObserver: NSObjectProtocol?
-    /// The window/icon frame pair remembered at the moment the window was last expanded FROM
-    /// the icon — `PanelPlacement.minimize`'s "restore exactly where it was" case.
-    private var expandedFrom: (windowFrame: CGRect, iconFrame: CGRect)?
+    /// The icon's own frame at the moment the window was last expanded from it — nil once
+    /// anything has actually moved it since (a real drag, or a fresh break-off), so `minimize`
+    /// then computes fresh from wherever the window currently is instead of restoring a stale
+    /// position. A height change alone never clears this.
+    private var iconFrameAtExpand: CGRect?
     private var lastContentHeight: CGFloat = 400
-    private var isApplyingHeight = false
 
     static let windowWidth: CGFloat = 340
     static let cornerRadius: CGFloat = 12
-    static let iconSize = CGSize(width: 44, height: 44)
+    /// The icon panel's real content size (padding, the jump and the badge all included, from
+    /// `MascotIcon` itself) — never a guess, so AppKit never has to resize the panel to match.
+    static let iconSize = MascotIcon.contentSize
 
-    private(set) var mode: PanelMode
+    /// Always `.closed` at init — `HUDDLE_BACKGROUND` never calls `restoreOnLaunch()`, and a
+    /// saved `.window`/`.icon` mode with no actual panel built yet would otherwise make a tray
+    /// click try to focus/expand nothing. Only `restoreOnLaunch()` reads the saved mode.
+    private(set) var mode: PanelMode = .closed
 
     /// Every AppKit side effect is a settable closure so a test can inject a no-op and never put
     /// a real window on screen, take focus, or touch `UserDefaults.standard`.
@@ -127,14 +182,13 @@ final class FloatingPanelController {
     init(settings: AppSettings, store: HuddleStore) {
         self.settings = settings
         self.store = store
-        self.mode = settings.panelMode
     }
 
     var isWindowFocused: Bool { windowPanel?.isKeyWindow ?? false }
     var isWindowOrIconVisible: Bool { mode == .window || mode == .icon }
     /// The window surface's own window, only while it is actually the current surface — the key
-    /// monitor reads this for its first-responder check (W8: "keys only act when the window is
-    /// expanded and is key").
+    /// monitor reads this for its first-responder check (keys only act when the window is
+    /// expanded and is key).
     var keyEventWindow: NSWindow? { mode == .window ? windowPanel : nil }
     /// Test-only introspection (`FloatingPanelControllerTests`): the real panels this controller
     /// built, without ever putting them on screen (`showPanel`/`hidePanel`/`makeKeyAndFront` are
@@ -155,20 +209,21 @@ final class FloatingPanelController {
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
     }
 
-    // MARK: - Break off (W1)
+    // MARK: - Break off
 
     /// Closes the popover and opens the window in the same place on screen the popover had.
+    /// Always `popoverFrame` — never a saved position, which is for launch only (`restoreOnLaunch`).
     func openAsWindow(popoverFrame: CGRect) {
-        let frame = savedWindowFrame() ?? popoverFrame
-        presentWindow(at: PanelPlacement.clamp(frame, to: screens()))
+        iconFrameAtExpand = nil
+        presentWindow(at: PanelPlacement.clamp(popoverFrame, to: screens()))
     }
 
-    // MARK: - Minimize / expand (W5)
+    // MARK: - Minimize / expand
 
     func minimizeWindow() {
         guard let windowPanel else { return }
         let iconFrame = PanelPlacement.minimize(
-            windowFrame: windowPanel.frame, iconSize: Self.iconSize, expandedFrom: expandedFrom, screens: screens()
+            windowFrame: windowPanel.frame, iconSize: Self.iconSize, exactIconFrameIfUnmoved: iconFrameAtExpand, screens: screens()
         )
         hidePanel(windowPanel)
         presentIcon(at: iconFrame)
@@ -178,7 +233,7 @@ final class FloatingPanelController {
         guard let iconPanel else { return }
         let windowSize = CGSize(width: Self.windowWidth, height: lastContentHeight)
         let windowFrame = PanelPlacement.expand(iconFrame: iconPanel.frame, windowSize: windowSize, screens: screens())
-        expandedFrom = (windowFrame: windowFrame, iconFrame: iconPanel.frame)
+        iconFrameAtExpand = iconPanel.frame
         hidePanel(iconPanel)
         presentWindow(at: windowFrame)
     }
@@ -188,7 +243,7 @@ final class FloatingPanelController {
         makeKeyAndFront(windowPanel)
     }
 
-    // MARK: - Close (W7)
+    // MARK: - Close
 
     func close() {
         if let windowPanel { hidePanel(windowPanel) }
@@ -196,12 +251,12 @@ final class FloatingPanelController {
         setMode(.closed)
     }
 
-    // MARK: - Launch (W10) / bring to front (W8)
+    // MARK: - Launch / bring to front
 
-    /// `App/AgentHuddleApp.swift` calls this once at launch for `.window`/`.icon` modes
-    /// (`.closed`/the tray popover is its own existing path, unchanged).
+    /// `App/AgentHuddleApp.swift` calls this once at launch, reading the SAVED mode directly
+    /// (`settings.panelMode`, never `self.mode`, which always starts `.closed`).
     func restoreOnLaunch() {
-        switch mode {
+        switch settings.panelMode {
         case .closed:
             break
         case .window:
@@ -211,16 +266,26 @@ final class FloatingPanelController {
         }
     }
 
-    // MARK: - Height change (W2: the top edge stays put)
+    // MARK: - Height change (the top edge stays put)
 
-    /// `HuddleRoot`'s own content height changed (`preferredContentSize`); re-applies the
-    /// window's frame so AppKit's automatic resizing never moves the top edge, and guards
-    /// against the resize loop a naive `setFrame` inside this same callback would cause.
+    /// `HuddleRoot`'s own total content height changed. Ignores anything not finite or <= 0.
+    /// The real `setFrame` always happens on the NEXT main-loop turn (never inside the SwiftUI
+    /// layout pass that triggered this), reading `lastContentHeight` fresh at that point so
+    /// several calls in a row still only apply once.
     func contentHeightChanged(_ height: CGFloat) {
+        guard height.isFinite, height > 0 else { return }
         lastContentHeight = height
-        guard mode == .window, let windowPanel, !isApplyingHeight else { return }
-        isApplyingHeight = true
-        defer { isApplyingHeight = false }
+        scheduleHeightApply()
+    }
+
+    private func scheduleHeightApply() {
+        DispatchQueue.main.async { [weak self] in self?.applyPendingHeight() }
+    }
+
+    private func applyPendingHeight() {
+        guard mode == .window, let windowPanel else { return }
+        let height = lastContentHeight
+        guard height.isFinite, height > 0 else { return }
         let newFrame = PanelPlacement.heightChanged(currentFrame: windowPanel.frame, newHeight: height, screens: screens())
         guard newFrame != windowPanel.frame else { return }
         windowPanel.setFrame(newFrame, display: true)
@@ -232,6 +297,8 @@ final class FloatingPanelController {
     func windowDidFinishDragging() {
         guard let windowPanel else { return }
         settings.windowTopLeft = PanelPlacement.topLeft(of: windowPanel.frame)
+        // A real move invalidates the "didn't move since expand" memory.
+        iconFrameAtExpand = nil
     }
 
     func iconDidFinishDragging() {
@@ -244,10 +311,14 @@ final class FloatingPanelController {
     private func reclampToCurrentScreens() {
         let available = screens()
         if let windowPanel, mode == .window {
-            windowPanel.setFrame(PanelPlacement.clamp(windowPanel.frame, to: available), display: true)
+            let newFrame = PanelPlacement.clamp(windowPanel.frame, to: available)
+            windowPanel.setFrame(newFrame, display: true)
+            settings.windowTopLeft = PanelPlacement.topLeft(of: newFrame)
         }
         if let iconPanel, mode == .icon {
-            iconPanel.setFrame(PanelPlacement.clamp(iconPanel.frame, to: available), display: true)
+            let newFrame = PanelPlacement.clamp(iconPanel.frame, to: available)
+            iconPanel.setFrame(newFrame, display: true)
+            settings.iconTopLeft = PanelPlacement.topLeft(of: newFrame)
         }
     }
 
@@ -257,15 +328,22 @@ final class FloatingPanelController {
         let panel = windowPanel ?? makeWindowPanel()
         windowPanel = panel
         panel.setFrame(frame, display: false)
+        settings.windowTopLeft = PanelPlacement.topLeft(of: frame)
+        // The mode flips BEFORE the panel is shown: SwiftUI's first layout pass (triggered by
+        // `showPanel` below) can report a content height synchronously, and `contentHeightChanged`
+        // only acts while `mode == .window`.
+        setMode(.window)
         showPanel(panel)
         makeKeyAndFront(panel)
-        setMode(.window)
+        // Covers the same first layout pass if it reported a height we haven't applied yet.
+        scheduleHeightApply()
     }
 
     private func presentIcon(at frame: CGRect) {
         let panel = iconPanel ?? makeIconPanel()
         iconPanel = panel
         panel.setFrame(frame, display: false)
+        settings.iconTopLeft = PanelPlacement.topLeft(of: frame)
         showPanel(panel)
         setMode(.icon)
     }
@@ -277,21 +355,24 @@ final class FloatingPanelController {
         )
         panel.allowsKey = true
         configureCommon(panel)
-        applyRoundedCorners(panel)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
         let root = HuddleRoot()
             .environmentObject(store)
             .environment(\.huddlePanelSurface, .window)
-            .background(HuddleVisualEffect())
+            // Pinned to the top: a frame that lags the content by one tick (AppKit/SwiftUI
+            // never perfectly in lockstep) never shows the content centred in the gap instead.
+            .frame(maxHeight: .infinity, alignment: .top)
+            .background(HuddleVisualEffect(cornerRadius: Self.cornerRadius))
             .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-        let host = NSHostingController(rootView: root)
-        host.sizingOptions = .preferredContentSize
-        panel.contentViewController = host
+        panel.contentView = HuddleHostingView(rootView: root)
         return panel
     }
 
     private func makeIconPanel() -> FloatingPanel {
         let panel = FloatingPanel(
-            contentRect: CGRect(x: 0, y: 0, width: Self.iconSize.width, height: Self.iconSize.height),
+            contentRect: CGRect(origin: .zero, size: Self.iconSize),
             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
         )
         panel.allowsKey = false
@@ -299,14 +380,16 @@ final class FloatingPanelController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        let dragArea = HuddleDragArea(
+        // The panel is otherwise fully transparent; without this, a click between the robot's
+        // legs (where nothing is drawn) falls straight through to whatever app is underneath.
+        panel.ignoresMouseEvents = false
+        panel.allowsToolTipsWhenApplicationIsInactive = true
+        let content = IconContentView(
+            store: store,
             onClick: { [weak self] in self?.expandFromIcon() },
             onDragEnded: { [weak self] in self?.iconDidFinishDragging() }
         )
-        let content = IconContentView(store: store, dragArea: dragArea)
-        let host = NSHostingController(rootView: content)
-        host.sizingOptions = .preferredContentSize
-        panel.contentViewController = host
+        panel.contentView = HuddleHostingView(rootView: content)
         return panel
     }
 
@@ -317,30 +400,6 @@ final class FloatingPanelController {
         panel.isReleasedWhenClosed = false
         panel.appearance = NSAppearance(named: .darkAqua)
         panel.isMovableByWindowBackground = false
-    }
-
-    /// Real rounded corners via `maskImage` (undocumented, long-standing `NSWindow` KVC
-    /// property on older SDKs — no public header) so the window's own drop shadow follows the
-    /// rounded shape instead of the window's actual rectangular frame. Guarded by `responds(to:)`
-    /// because newer SDKs may not expose it at all (`setValue(forKey:)` would otherwise throw
-    /// `NSUnknownKeyException`) — the panel still gets its clear background and
-    /// `clipShape`-rounded SwiftUI content either way, just without the shadow following the
-    /// corners on an SDK where the property is gone. `contentHeightChanged` calls
-    /// `invalidateShadow()` after every size change, same as when this succeeds.
-    private func applyRoundedCorners(_ panel: FloatingPanel) {
-        panel.isOpaque = false
-        panel.backgroundColor = .clear
-        let maskImageSelector = NSSelectorFromString("setMaskImage:")
-        guard panel.responds(to: maskImageSelector) else { return }
-        let radius = Self.cornerRadius
-        let diameter = radius * 2 + 1
-        let mask = NSImage(size: NSSize(width: diameter, height: diameter), flipped: false) { rect in
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
-        }
-        mask.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        mask.resizingMode = .stretch
-        panel.setValue(mask, forKey: "maskImage")
     }
 
     private func setMode(_ newMode: PanelMode) {
@@ -369,16 +428,20 @@ final class FloatingPanelController {
 }
 
 /// The icon panel's whole content: the drag/click area IS the backdrop (fully transparent, no
-/// window chrome at all — W5), with `MascotIcon` drawn on top of it (never intercepting the
+/// window chrome at all), with `MascotIcon` drawn on top of it (never intercepting the
 /// click/drag itself, so a click anywhere on the icon expands it and a drag anywhere moves it).
+/// Builds its own `HuddleDragArea` fresh every render so the native tool tip always matches the
+/// CURRENT mascot's title, not whatever it was when the panel was first built.
 private struct IconContentView: View {
     @ObservedObject var store: HuddleStore
-    let dragArea: HuddleDragArea
+    let onClick: () -> Void
+    let onDragEnded: () -> Void
 
     var body: some View {
-        ZStack {
-            dragArea
-            MascotIcon(mascot: store.mascot, color: store.robotColor(for: store.mascot.agentId ?? "mascot-empty"))
+        let mascot = store.mascot
+        return ZStack {
+            HuddleDragArea(onClick: onClick, onDragEnded: onDragEnded, tooltip: mascot.title ?? "Agent Huddle")
+            MascotIcon(mascot: mascot, color: store.robotColor(for: mascot.agentId ?? "mascot-empty"))
                 .allowsHitTesting(false)
         }
         .background(Color.clear)

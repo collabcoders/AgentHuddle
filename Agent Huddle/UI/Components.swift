@@ -68,11 +68,11 @@ struct RobotAvatar: View {
     var size: CGFloat = 28
     var active = false
     var dim = false
-    /// W6: the icon passes 12pt; every existing call site keeps the default (today's look).
+    /// The icon passes 12pt; every existing call site keeps the default (today's look).
     var jumpHeight: CGFloat = 2
     /// nil keeps today's single `.easeInOut(duration: 0.5)` for both legs of the bounce. The
     /// icon passes `(up: 0.35, down: 0.35)` with the up leg easing out and the down leg easing
-    /// in (W6), so it reads as a real jump rather than the list's gentler idle wobble.
+    /// in, so it reads as a real jump rather than the list's gentler idle wobble.
     var jumpTiming: (up: Double, down: Double)?
     @Environment(\.huddleFreezeAnimations) private var freezeAnimations
     @Environment(\.huddleFreezeAtJumpTop) private var freezeAtJumpTop
@@ -112,7 +112,7 @@ struct RobotAvatar: View {
         .frame(width: w + 2, height: w * 1.35)
     }
 
-    /// W6: the jump starts the instant `active` goes true and stops AT GROUND LEVEL (phase 0)
+    /// The jump starts the instant `active` goes true and stops AT GROUND LEVEL (phase 0)
     /// once it goes false, since `[0]` alone is then the only phase to settle on — never mid-air.
     /// Reduce Motion and the snapshot freeze both collapse to a single still phase too.
     private var jumpPhases: [CGFloat] {

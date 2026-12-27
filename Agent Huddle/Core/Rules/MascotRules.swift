@@ -1,6 +1,6 @@
 import Foundation
 
-/// What the minimized icon shows (W6). Pure: takes the same `visibleGroups`/`visibleAgents`
+/// What the minimized icon shows. Pure: takes the same `visibleGroups`/`visibleAgents`
 /// (`GroupingRules`) the list itself uses, so a crossed-off agent is skipped the same way
 /// everywhere, and an agent with a fresh request un-crosses-off exactly as the list does.
 public enum MascotMood: Equatable, Sendable {
@@ -26,7 +26,7 @@ public struct Mascot: Equatable, Sendable {
 }
 
 public enum MascotRules {
-    /// W6's four-step order, over every agent not crossed off (`GroupingRules.visibleGroups`/
+    /// The four-step order, over every agent not crossed off (`GroupingRules.visibleGroups`/
     /// `visibleAgents` — the same functions the list uses, so an agent with a fresh request
     /// shows here exactly when it un-crosses-off there). Not limited to `recentGroups`: a
     /// `doneEarlier`-collapsed group's agent can still be the last completed one.

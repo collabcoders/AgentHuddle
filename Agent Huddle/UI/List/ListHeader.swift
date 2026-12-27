@@ -30,7 +30,7 @@ struct ListHeader: View {
         .padding(.leading, 14)
         .padding(.trailing, 8)
         .padding(.vertical, 9)
-        // W3: the drag area sits BEHIND the header's buttons, window mode only.
+        // The drag area sits BEHIND the header's buttons, window mode only.
         .background(surface == .window ? AnyView(HuddleDragArea(onDragEnded: { store.windowDragEnded() })) : AnyView(EmptyView()))
     }
 }
