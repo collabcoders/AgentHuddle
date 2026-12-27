@@ -59,6 +59,17 @@ final class HuddleStore: ObservableObject {
 
     /// Set by the app delegate; calling it closes the popover (shell lane owns the real panel).
     var closePopover: () -> Void = {}
+    /// Breaks the tray popover off into the floating window, and minimizes that window to its
+    /// agent icon. Set by the app delegate next to `closePopover`, which keeps its name and
+    /// keeps closing WHICHEVER surface (popover, window or icon) is currently open — only the
+    /// delegate knows which.
+    var openAsWindow: () -> Void = {}
+    var minimizeWindow: () -> Void = {}
+    /// The window header's own drag area calls this at mouse-up (never on every drag event) so
+    /// the app delegate can save the new position through `FloatingPanelController`.
+    var windowDragEnded: () -> Void = {}
+    /// The window surface's own total content height changed (never fires in popover mode).
+    var windowContentHeightChanged: (CGFloat) -> Void = { _ in }
     /// Called once per request this store has never seen before (B.2).
     var onNewRequest: (HuddleRequest) -> Void = { _ in }
     /// Called once per agent that went `.working` -> `.done`/`.failed` (B.2).
@@ -381,6 +392,8 @@ final class HuddleStore: ObservableObject {
     var recentGroups: [HuddleGroup] { GroupingRules.recentGroups(visibleGroups, now: now()) }
     var doneEarlierGroups: [HuddleGroup] { GroupingRules.doneEarlierGroups(visibleGroups, now: now()) }
     var needsAttention: Bool { AttentionRules.needsAttention(feed) }
+    /// Which robot the minimized icon shows right now.
+    var mascot: Mascot { MascotRules.mascot(for: feed, dismissedAt: dismissedAt) }
 
     func group(_ id: String) -> HuddleGroup? { feed.groups.first { $0.id == id } }
     func agent(_ id: String) -> HuddleAgent? { feed.groups.flatMap(\.agents).first { $0.id == id } }

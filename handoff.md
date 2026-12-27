@@ -11,6 +11,354 @@
 
 ## Log
 
+## 2026-12-27 — PM (Johnny5), break-off height
+- What changed: the window keeps the popover's height at break-off until its content reports its own (it shrank to 400 pt for a moment). One test.
+- Current state: PM review of fix round 1 done; CI and the landing reviews run on this commit.
+- Next steps: merge, push.
+- Blockers: none.
+
+## 2026-12-27 18:08 — window lane — PM fix round 1 DONE: CI green, all 15 items, snapshots checked
+- What changed: nothing further — this entry records the final state. All 15 PM-review items
+  from `window-fix1.md` are done (see the 17:30 entry for the per-item breakdown, plus 17:45/
+  17:52/18:00 for the three real-Mac-only bugs that round found and fixed: a stale test
+  expectation, and `NSHostingView` quietly auto-resizing the panel via its own `sizingOptions`
+  until explicitly set to `[]`).
+- Current state: Mac CI green on `3118c4f` (run 52138355390): `Executed 451 tests, with 0
+  failures` (base 438 + 13 this round added/net-changed). `bash Tools/test.sh` 308/308 on Linux
+  throughout. `harness verify window` (bare): test/server gates pass (308 tests), `build` prints
+  "NOT RUN — this host is linux" as expected. Downloaded and looked at all five
+  window/icon snapshots again: the window header shows minimize (not break-off) before the X,
+  content renders cleanly; all four icon screens show the mascot fully visible, correctly
+  coloured, the "?" badge unclipped and layered on top, same as before this round (this round's
+  fixes were all AppKit-internal, invisible in a still PNG).
+- Next steps: none for this lane; the PM reviews the diff.
+- Blockers: none.
+
+## 2026-12-27 18:00 — window lane — PM fix round 1d: Mac CI round 3 (real fix — sizingOptions)
+- What changed: Mac CI round 3 (run 52137665350, `6c84baa`) — same 596pt, bit-for-bit, even
+  after the `intrinsicContentSize` override. That ruled out Auto Layout/intrinsic-size as the
+  mechanism; re-reading the brief's own item 3 again, the actual missed detail was simpler:
+  `NSHostingView` (recent SDKs) has its OWN `sizingOptions` property, mirroring
+  `NSHostingController`'s, defaulting to auto-fitting its window to SwiftUI's ideal size — never
+  actually set to `[]` on the hosting view itself in the earlier rounds (only ever set on the
+  old `NSHostingController`, before this round replaced it). Set `hostingView.sizingOptions = []`
+  on both panels' hosting views (kept the `intrinsicContentSize` override too, harmless defense
+  in depth).
+- Current state: `bash Tools/test.sh` 308/308 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, snapshots, final report.
+- Blockers: none.
+
+## 2026-12-27 17:52 — window lane — PM fix round 1c: Mac CI round 2 (same 2 failures persisted)
+- What changed: Mac CI round 2 (run 52137381514, `1ce0bca`) — `translatesAutoresizingMaskIntoConstraints`
+  did NOT stop it; the same two tests still landed on 596pt. `NSHostingView`'s auto-resize hook
+  runs independent of that flag (it reports SwiftUI's own ideal size through
+  `intrinsicContentSize`, not through Auto Layout constraint participation). Fixed for real this
+  time: `HuddleHostingView` overrides `intrinsicContentSize` to report `NSView.noIntrinsicMetric`
+  on both axes — nothing left to auto-resize to. `HuddleRoot`'s own content-height reporting
+  (`TotalHeightKey`/`contentHeightChanged`) is a separate SwiftUI-preference mechanism, untouched
+  by this.
+- Current state: `bash Tools/test.sh` 308/308 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, snapshots, final report.
+- Blockers: none.
+
+## 2026-12-27 17:45 — window lane — PM fix round 1b: Mac CI round 1 fixes (3 test failures)
+- What changed: Mac CI round 1 (run 52137000722, `9f5c862`) BUILT clean, 451 tests, only 3
+  failures: `testModePersistsAcrossControllerInstancesViaSettings` was simply stale (it expected
+  the OLD pre-item-8 behavior, a fresh controller instance picking up the saved mode on its own —
+  updated to match item 8: a fresh instance starts `.closed`, only `restoreOnLaunch()` reopens
+  the saved mode). The other two (`testHeightChangeIsAppliedOnTheNextMainLoopTurnNotSynchronously`,
+  `testNonFiniteOrNonPositiveHeightsAreIgnored`) found a REAL bug `swiftc -parse` and the Linux
+  gate can't see: `NSHostingView`, when actually laid out (as it is once really on a real panel,
+  unlike the offscreen snapshot renderer), silently resizes the WINDOW to its own intrinsic
+  content size — exactly the AppKit auto-sizing item 3 was trying to eliminate by dropping
+  `NSHostingController`. Fixed: `hostingView.translatesAutoresizingMaskIntoConstraints = true` on
+  both panels' hosting views, so only this file's own `setFrame` calls ever move them.
+- Current state: `bash Tools/test.sh` 308/308 (unaffected — Mac-only files). `swiftc -parse`
+  clean. `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: no drift. Re-dispatching Mac
+  CI.
+- Next steps: Mac CI, look at the five new snapshots, final report.
+- Blockers: none.
+
+## 2026-12-27 17:30 — window lane — PM fix round 1: items 1-14 (AppKit defects CI can't see)
+- What changed (PM review of 59752f8, 15 items):
+  1. `openAsWindow` always uses the popover's place, never a saved position (that's launch-only);
+     `AgentHuddleApp.breakOffToWindow` now computes the popover CONTENT's own screen frame
+     (`window.convertToScreen(view.convert(view.bounds, to: nil))`), not the popover window's
+     frame (which includes the arrow).
+  2. `MascotIcon.contentSize` is the one real-content-size constant (padding, jump, badge
+     included) — the icon panel, every `PanelPlacement` call and the view's own `.frame` all use
+     it; the robot itself stays 44pt.
+  3. Both panels use a plain `HuddleHostingView` (`NSHostingView` subclass, `acceptsFirstMouse`
+     true) as `contentView` instead of `NSHostingController`/`preferredContentSize` — AppKit
+     never sizes either panel; the window content is pinned to the top
+     (`.frame(maxHeight: .infinity, alignment: .top)`).
+  4. `presentWindow` sets the mode BEFORE showing (so a height reported during the first layout
+     pass isn't dropped) and schedules one more height-apply right after; `contentHeightChanged`
+     ignores non-finite/<=0 heights and always applies on the NEXT main-loop turn, never inside
+     the SwiftUI layout pass that reported it.
+  5. "Not moved" is no longer an exact-frame compare (a height change while open broke it):
+     `PanelPlacement.minimize` now takes `exactIconFrameIfUnmoved: CGRect?`; the controller
+     remembers the icon's frame at expand and forgets it in `windowDidFinishDragging`/a new
+     break-off, never on a height change alone.
+  6. Rounded corners + the window's own drop shadow now come from `NSVisualEffectView`'s PUBLIC
+     `maskImage` (stretchable, cap insets = radius) in `HuddleVisualEffect` — the private
+     `NSWindow` KVC code and its own wrong MEMORY.md gotcha are gone; `hasShadow = true` is set
+     explicitly on the window panel.
+  7. Positions save immediately in `presentWindow`/`presentIcon` and after a re-clamp, not only
+     after a drag.
+  8. The controller always starts `.closed` (a saved `.window`/`.icon` mode under
+     `HUDDLE_BACKGROUND`, which never calls `restoreOnLaunch()`, no longer leaves a tray click
+     doing nothing); `restoreOnLaunch`/`launchAction` read `settings.panelMode` directly; a
+     popover opened during the 0.5s launch delay is closed first; closing still saves `.closed`.
+  9. `DetailHeader` uses `ViewThatFits(in: .horizontal)` (the plain robots row first, the
+     `ScrollView` only as a fallback) so the header stays draggable around the robots; same
+     popover look.
+  10. The icon's tool tip is now `NSView.toolTip` on `DragHandleNSView` (plus
+      `allowsToolTipsWhenApplicationIsInactive` on the icon panel) — SwiftUI's `.help` never
+      showed on a hit-testing-off view in a panel that's never key.
+  11. `ignoresMouseEvents = false` explicit on the icon panel — a click between the robot's legs
+      no longer falls through to the app underneath.
+  12. The drag tracks the window's TOP-LEFT corner (`setFrameTopLeftPoint`), not its origin, so a
+      height change arriving mid-drag can't make the window jump.
+  13. `MascotIcon`'s avatar gets `.id(mascot.mood)` — the jump always starts/stops cleanly on a
+      mood change instead of possibly continuing a stale animation.
+  14. `showAttention` checks `.window`/`.icon` BEFORE the menu-bar-hidden check — both stay
+      visible over a full-screen app and must never fall back to a notification just because the
+      menu bar itself is hidden.
+  Also: every `W`-numbered/brief-numbered reference this lane had left in code comments is gone
+  (plain prose instead); the "Sound / compact / settings" doc comment is back directly above
+  `HeaderControls`, not the unrelated `HuddlePanelSurface` enum above it.
+- Current state: `bash Tools/test.sh` 308/308 (was 306; net +2 — several `minimize` tests were
+  rewritten for the new signature, plus 10 new controller/placement tests for items 1, 2, 4, 5,
+  7, 8, 10, 11, 12). `swiftc -parse` clean on every touched file. `python3 Tools/gen_xcodeproj.py`
+  + `git diff --exit-code`: no drift (no new files this round).
+- Next steps: item 15's RUN_LOCAL.md/MEMORY.md are both done in this commit too; Mac CI next,
+  then look at the snapshots.
+- Blockers: none.
+
+## 2026-12-27 17:16 — window lane — DONE: CI re-confirmed green on the final pushed SHA
+- What changed: nothing further — this entry just records that Mac CI (run 52134951408) is
+  green on `9e11e1c` (the docs-only commit that is now HEAD): `Executed 438 tests, with 0
+  failures`. `harness verify window` (bare, not under `flock`): test/server gates pass (306
+  tests), `build` prints "NOT RUN — this host is linux", exactly as expected on this box.
+- Current state: ready for the PM's review of the diff and the snapshots; branch pushed through
+  `9e11e1c`.
+- Next steps: none for this lane; the PM merges.
+- Blockers: none.
+
+## 2026-12-27 17:10 — window lane — DONE: CI green on final SHA, RUN_LOCAL.md/MEMORY.md updated
+- What changed: `RUN_LOCAL.md` section 3 gained three plain sentences on break off (the window
+  button), minimize (the robot icon), and close (X/Esc/⌃⌥A, reopens exactly how it was left).
+  `MEMORY.md` gained a durable architecture entry for the whole feature (`PanelPlacement`/
+  `MascotRules`/`FloatingPanel(Controller)`/the header drag areas/`RobotAvatar`'s jump params)
+  plus the `maskImage` KVC gotcha this lane hit on real Mac CI. No code changes this step.
+- Current state: Mac CI green on `416fd14` (run 52134433982): `Executed 438 tests, with 0
+  failures` (base 381 + 57 this lane added). `bash Tools/test.sh` 306/306 on Linux throughout.
+  Every new snapshot (`window`, `icon-working`, `icon-working-top`, `icon-done`, `icon-asks`)
+  looked at with `vision_analyze`: all clean (minimize button in the window header, correct
+  content, robots fully visible/coloured/dimmed correctly, the jump-top pose clearly separated
+  from its shadow, the "?" badge unclipped, grey background filling edge-to-edge after the one
+  fix this lane made).
+- Next steps: none for this lane; report follows for the PM's review of the diff.
+- Blockers: none.
+
+## 2026-12-27 17:03 — window lane — CI GREEN (run 52133880925), icon background fix
+- What changed: Mac CI round 3 (run 52133880925, `6d18b30`) is GREEN: `Executed 438 tests, with
+  0 failures` (base 381 + 57 this lane added: 12 `MascotRulesTests`, 28 `PanelPlacementTests`,
+  6 `AppSettingsTests`, 11 `FloatingPanelControllerTests`). Downloaded the `snapshots` artifact
+  and looked at every one with `vision_analyze`: `window.png` shows the minimize button (not
+  break-off) plus sound/compact/settings/close, the six demo rows render correctly, no clipping.
+  All four icon screens show the robot fully visible, correctly coloured/dimmed, the jump-top
+  pose clearly separated from its ground shadow, and the "?" badge fully visible and unclipped
+  — but the mid-grey background only covered the SwiftUI content's own intrinsic width, leaving
+  white strips on both sides of the 140pt canvas (the host view's frame was forced to 140pt but
+  nothing told the content to expand to fill it). Fixed: `.frame(maxWidth: .infinity, maxHeight:
+  .infinity)` before `.background(Color(white: 0.5))` in `SnapshotRunner.renderIcon`.
+- Current state: `bash Tools/test.sh` 306/306 (doc/snapshot-only change). Re-dispatching Mac CI
+  once more to regenerate the four icon PNGs with the fix and confirm visually.
+- Next steps: Mac CI, re-check the icon snapshots, `RUN_LOCAL.md`/`MEMORY.md`, final report.
+- Blockers: none.
+
+## 2026-12-27 16:58 — window lane — step 5c: guard maskImage KVC (Mac CI round 2)
+- What changed: Mac CI round 2 (run 52133594693, `2eb6aff`) BUILT clean and ran 438 tests — the
+  whole feature's first real compile succeeded first try apart from one thing: every
+  `FloatingPanelControllerTests` case that builds a real window panel crashed with
+  `setValue:forUndefinedKey:` for `maskImage` — this SDK's `NSWindow` no longer exposes that
+  undocumented KVC property at all (`responds(to:)` for `setMaskImage:` returns false here).
+  `FloatingPanel.swift`'s `applyRoundedCorners` now checks `responds(to:)` before calling
+  `setValue(forKey:)`; on an SDK where it is gone, the panel still gets its clear background and
+  `clipShape`-rounded SwiftUI content, just without the window's own drop shadow following the
+  rounded corners (documented deviation — see the final report).
+- Current state: `bash Tools/test.sh` 306/306 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, download snapshots, look at each, `RUN_LOCAL.md`/`MEMORY.md`, final report.
+- Blockers: none.
+
+## 2026-12-27 16:52 — window lane — step 5b: fix ambiguous CGFloat.nan (Mac CI round 1)
+- What changed: Mac CI round 1 (run 52133468283, `7945398`) failed to build:
+  `AppSettingsTests.swift:46` had the same `ambiguous use of 'nan'` issue the Linux gate already
+  caught and fixed in `PanelPlacementTests.swift` earlier — missed this one occurrence. Fixed:
+  `CGPoint(x: CGFloat.nan, y: 0)` instead of `.nan` (ambiguous between `Foundation.CGFloat.nan`
+  and `Swift.Double.nan` once both are in scope). Grepped the rest of `Agent HuddleTests/` for
+  the same shape; none left.
+- Current state: `bash Tools/test.sh` 306/306 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, download snapshots, look at each, fix whatever else it finds (expected —
+  first real compile of the whole feature), `RUN_LOCAL.md`/`MEMORY.md`, final report.
+- Blockers: none.
+
+## 2026-12-27 16:50 — window lane — step 5: snapshots + Mac-only controller tests
+- What changed: `App/SnapshotRunner.swift` — 5 new screens (item 8): `window` (the list, with
+  the window-mode header via `huddlePanelSurface`), `icon-working`/`icon-working-top` (frozen at
+  ground / at the top of the jump via the new `huddleFreezeAtJumpTop` env value), `icon-done`,
+  `icon-asks` — all four icon screens render `MascotIcon` directly (no `HuddleRoot` chrome) on a
+  mid-grey background with margin, per the brief, so a clipped robot would be visible.
+  `Core/Rules/PanelPlacement.swift` gained `popoverDidCloseShouldHaltPolling(mode:)` (the
+  `popoverDidClose`-fires-after-break-off gotcha, now a pure/Linux-tested decision instead of an
+  inline check); `App/Shell/FloatingPanel.swift` gained `currentWindowPanel`/`currentIconPanel`
+  test-only introspection. New `Agent HuddleTests/FloatingPanelControllerTests.swift` (Mac-only,
+  `#if canImport(HuddleCore)` split like `SnapshotRunnerTests`): panel properties (styleMask,
+  level, collectionBehavior, `canBecomeKey`/`canBecomeMain`, the icon's transparency), the full
+  mode cycle (closed, window, icon, window, closed), `onModeChanged` firing on every transition,
+  mode persisting across controller instances via `AppSettings`, the "window never moved since
+  opened from icon" exact-icon-restore case, `setPanelOpen` kept true after a late
+  `popoverDidClose` (now expressed through the new pure function), Esc/hot-key decisions against
+  real (never shown) controller state. Every controller in this file gets no-op
+  `showPanel`/`hidePanel`/`makeKeyAndFront` closures and a throwaway-suite `AppSettings` — never
+  a real window on screen, never `.standard`.
+- Current state: `bash Tools/test.sh` 306/306 (was 305; +1 Linux-visible
+  `testPopoverDidCloseOnlyHaltsPollingWhenActuallyClosed`; `FloatingPanelControllerTests` itself
+  is Mac-only, outside the Linux-compiled `HuddleCore` package). `swiftc -parse` clean on all
+  touched files. `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: the new test file
+  registered, no other drift.
+- Next steps: Mac CI (first real compile of the whole feature — build + test + snapshots),
+  download and look at every new PNG, fix whatever CI finds, `RUN_LOCAL.md`/`MEMORY.md` updates,
+  final report.
+- Blockers: none.
+
+## 2026-12-27 16:40 — window lane — step 4: app delegate wiring
+- What changed: `App/AgentHuddleApp.swift` — constructs `FloatingPanelController` alongside
+  `HuddleStore`, wires `store.openAsWindow`/`minimizeWindow`/`windowDragEnded`/
+  `windowContentHeightChanged`/`closePopover` to it; `breakOffToWindow()` (W1: captures the
+  popover's on-screen frame, closes it, opens the window there); `bringToFront()` (W8: tray
+  click/reopen/notification all route through `PanelPlacement.bringToFrontAction`); `closePanel()`
+  (W4/W7: `closePopover()` now routes to whichever surface — popover, window, icon — is actually
+  open); `hotKeyPressed()`/`togglePopover()` rewritten over `PanelPlacement.hotKeyAction`/
+  `bringToFrontAction`; `showAttention` gained the window/icon branches (W9); the key monitor now
+  also reads first-responder/Esc from the floating WINDOW when it is key
+  (`panelController.keyEventWindow`), and Esc there minimizes instead of closing
+  (`PanelPlacement.escMinimizesWindow`); `popoverDidClose` now only resets `setPanelOpen(false)`
+  when the mode is actually `.closed` (fixes the brief's own named gotcha: it fires right after
+  `breakOffToWindow`'s own `performClose`, which must never flip polling back to slow underneath
+  the just-opened window); launch now goes through `PanelPlacement.launchAction` (W10: reopens
+  exactly how it was left — popover, window or icon — `HUDDLE_BACKGROUND` unchanged).
+  `App/Shell/PanelFocus.swift` gained `focusWindow(_:)` (the window surface's own version, no
+  `NSPopover` wrapping it); `App/Shell/FloatingPanel.swift`'s `makeKeyAndFront` default now calls
+  it (so expanding/opening the window also activates the app and focuses it, same as the
+  popover).
+- Current state: `bash Tools/test.sh` 305/305 (unaffected — App-layer AppKit files, never
+  compiled by the Linux `HuddleCore` package). `swiftc -parse` clean on all four touched files
+  (syntax only). `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: no drift (no new
+  files this step).
+- Next steps: new snapshots (`window`, `icon-working`, `icon-working-top`, `icon-done`,
+  `icon-asks`), Mac-only `FloatingPanelController`/`HuddleStore` tests, then Mac CI (the FIRST
+  real compile of all of this — expect several rounds fixing real type errors `swiftc -parse`
+  cannot catch, per the skill's own warning).
+- Blockers: none.
+
+## 2026-12-27 16:25 — window lane — step 3: UI surfaces + FloatingPanel (NSPanel/controller)
+- What changed:
+  - `UI/Components.swift` — `RobotAvatar` gained `jumpHeight: CGFloat = 2` (default = today's
+    look) and `jumpTiming: (up:down:)?` (nil = today's single `.easeInOut(0.5)`; the icon passes
+    `(0.35, 0.35)` ease-out-up/ease-in-down). The jump always settles at ground level when
+    `active` goes false (the phase list collapses to `[0]`, the only phase left to animate to)
+    and respects Reduce Motion (`accessibilityReduceMotion`) and a new snapshot-only
+    `huddleFreezeAtJumpTop` environment value (freezes at the TOP of the jump instead).
+  - `UI/MascotIcon.swift` (new) — the minimized panel's whole content (W5/W6): just the robot,
+    the lime "?" badge while `.asking`, generous top padding so the 12pt jump/badge/shadow are
+    never clipped, `.help(mascot.title)` for the tooltip.
+  - `UI/HuddleRoot.swift` — `HuddlePanelSurface` environment value (`.popover`/`.window`,
+    default `.popover`); `HeaderControls` swaps the break-off button (`macwindow.on.rectangle`,
+    "Open as window") for minimize (`minus`) in window mode, just before the X, which keeps
+    calling `store.closePopover()` either way (W1/W4/W7). A new `TotalHeightKey` preference
+    reports the WHOLE panel's height (not just the scroll content) to
+    `store.windowContentHeightChanged`, window mode only — the popover's own sizing is
+    untouched.
+  - `UI/List/ListHeader.swift`, `UI/List/TeamScreen.swift` (`TeamHeader`),
+    `UI/Detail/DetailHeader.swift`, `UI/Settings/SettingsScreen.swift` (`SettingsHeader`) — each
+    gained a `HuddleDragArea` background, window mode only, scoped to just that header (never
+    the whole window, so rows/scrolling/text fields below it are untouched); decorative
+    Text/Spacer/dot parts get `.allowsHitTesting(false)` so they don't swallow the drag's
+    mouse-down, while every real control (buttons, the detail header's mini robots) stays as-is.
+  - `App/HuddleStore.swift` — `openAsWindow`/`minimizeWindow`/`windowDragEnded`/
+    `windowContentHeightChanged` closures (set by the app delegate next step); `var mascot`.
+  - `App/Shell/FloatingPanel.swift` (new) — `DragHandleNSView` (manual `mouseDown`/
+    `mouseDragged`/`mouseUp` via `NSEvent.mouseLocation`, `PanelPlacement.isDrag`'s 3pt
+    threshold, never `isMovableByWindowBackground`/`performDrag`) + `HuddleDragArea`
+    (`NSViewRepresentable` seam) + `HuddleVisualEffect` (`.popover`/`.behindWindow`/`.active`) +
+    `FloatingPanel` (`NSPanel` subclass, `[.borderless, .nonactivatingPanel]`, `canBecomeKey`
+    true for the window / false for the icon, `canBecomeMain` always false) +
+    `FloatingPanelController` (`@MainActor`, owns both panels + `mode`, every AppKit side effect
+    behind a settable closure so a test never puts a real window on screen; break off, minimize/
+    expand incl. the "window never moved since opened from icon" exact-icon-restore case, close,
+    launch restore, height change keeping the top edge via `PanelPlacement.heightChanged` +
+    `invalidateShadow()`, screen-change re-clamp, rounded corners via the `maskImage` KVC
+    property so the window's drop shadow follows the corners).
+- Current state: `bash Tools/test.sh` 305/305 (unaffected — every file this step touched is
+  SwiftUI/AppKit, never compiled by the Linux `HuddleCore` package). `swiftc -parse` clean on
+  all nine touched/added files (syntax only — these need Mac CI for a real type-check, per the
+  skill's own caveat). `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: the two new
+  files registered, no other drift.
+- Next steps: app delegate wiring (construct `FloatingPanelController`, route the popover's
+  break-off/minimize/close/hot-key/Esc/new-request/`popoverDidClose` through it per the spec),
+  new snapshots (`window`, `icon-working`, `icon-working-top`, `icon-done`, `icon-asks`), Mac-only
+  controller tests, Mac CI.
+- Blockers: none.
+
+## 2026-12-27 16:10 — window lane — step 2: AppSettings + HuddleStore seam
+- What changed: `App/AppSettings.swift` — `panelMode`/`windowTopLeft`/`iconTopLeft` as plain
+  plist values (`PanelMode.from(stored:)`/`PanelPlacement.validated` for the unknown/missing/
+  non-finite rules); `App/HuddleStore.swift` — `openAsWindow`/`minimizeWindow` closures next to
+  `closePopover` (set by the app delegate, `closePopover` keeps its name and keeps routing to
+  whichever surface is open), `var mascot: Mascot` (W6, reads `MascotRules.mascot(for:
+  dismissedAt:)`). `Core/Rules/PanelPlacement.swift` also gained the brief's "put the decisions
+  in a pure function too" pieces: `bringToFrontAction`/`hotKeyAction`/`escMinimizesWindow`/
+  `launchAction` (tray click, ⌃⌥A incl. the "already focused minimizes" twist, Esc, launch —
+  all pure, over `PanelMode` alone).
+- Current state: `bash Tools/test.sh` 305/305 (was 300; +5 decision tests). `swiftc -parse`
+  clean on `AppSettings.swift`/`HuddleStore.swift`/`AppSettingsTests.swift` (the two App-layer
+  files are Xcode-only; this is syntax-only, same as the brief notes). `AppSettingsTests.swift`
+  new, `#if canImport(HuddleCore)`-guarded like `SnapshotRunnerTests` (empty on Linux, a real
+  round-trip suite on Mac, always on a throwaway suite). `python3 Tools/gen_xcodeproj.py` +
+  `git diff --exit-code`: the new test file registered, no other drift.
+- Next steps: `RobotAvatar` jumpHeight/timing + Reduce Motion + the freeze-at-jump-top
+  environment value, `UI/MascotIcon.swift`, the header break-off/minimize button + drag area,
+  `App/Shell/FloatingPanel.swift`, app delegate wiring, new snapshots, then Mac CI.
+- Blockers: none.
+
+## 2026-12-27 16:00 — window lane — step 1: MascotRules + PanelPlacement (pure, Linux-tested)
+- What changed: `Core/Rules/MascotRules.swift` (W6 — which robot the minimized icon shows: an
+  open request oldest-first, else the `.working` agent with the latest `workingSince` (nil =
+  oldest, ties keep feed order), else the last `.done`/`.failed` agent by `updatedAt`, else the
+  most recently updated agent of any other state, else the neutral empty-list robot) and
+  `Core/Rules/PanelPlacement.swift` (the spec's placement rules: `screen(for:among:)` —
+  largest-overlap else nearest; `clamp`; `minimize`/`expand` mapping the window's/icon's own
+  top-right corner, with the "window never moved since opened from the icon" exact-restore
+  case; `heightChanged` keeping the top-left corner and shifting up only if the bottom would
+  leave the screen; `isDrag` (3pt click-vs-drag threshold); `validated` rejecting non-finite
+  saved points; `PanelMode` with an unknown/missing stored value reading as `.closed`) — both
+  pure Foundation (`CGRect`/`CGPoint`/`CGSize` bridge through Foundation on Linux too), no
+  AppKit, so both compile and run on this Linux box.
+- Current state: `bash Tools/test.sh` 300/300 (was 266; +34: 12 `MascotRulesTests`, 22
+  `PanelPlacementTests` covering every rule above plus two screens, a screen left of the main
+  one (negative x), the display-gone fallback, and the open/minimize/open/minimize-same-position
+  then window-moved-icon-follows sequence). `python3 Tools/gen_xcodeproj.py` + `git diff
+  --exit-code` on the pbxproj: the two new files registered, no other drift. `swiftc -parse`
+  clean on both.
+- Next steps: `AppSettings` (panelMode/windowTopLeft/iconTopLeft), `HuddleStore` seam
+  (openAsWindow/minimizeWindow), `RobotAvatar` jumpHeight/timing + Reduce Motion, the header
+  break-off/minimize button + drag area, `App/Shell/FloatingPanel.swift` (the NSPanel/controller
+  itself), app delegate wiring, new snapshots, then Mac CI.
+- Blockers: none.
+
 ## 2026-12-27 15:31 — PM (Johnny5), floating window spec
 - What changed: docs only. `docs/design/floating-window.md`: Johnny's ask verbatim and decisions W1-W10 (panel breaks off the tray into a window above all apps, minimizes to the agent's robot, close returns it to the tray).
 - Current state: not built yet; one harness lane (`window`) starts from this commit.

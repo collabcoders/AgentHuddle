@@ -31,6 +31,18 @@
 - 2026-12-25 (round 2) — `HuddleRequest`'s answer contract (`choices`/`question`/`multiSelect`/`hasJobs`, `RequestAnswer.choice`/`.multiChoice`, the `approval.respond`/`clarify.respond` frames) matches the real gateway verbatim, grepped read-only from `/opt/hermes` (never import/call the running gateway): `tui_gateway/contracts/canonical.py` (`ClarifyRespondParams`, `PromptResponseResult`), `canonical_sessions.py` (`CanonicalApprovalParams`, `CanonicalPendingPrompt`), `gateway/session_pending_controls.py` (choices construction, the respond dispatcher), `approval/clarify_gateway.py` (multi-select JSON-array-string encoding). Citations with file:line live in `docs/design/feed-contract.md`/`answer-path.md`. The round-1 contract had invented `allow`/`note`/`answers` fields the gateway would have refused.
 - 2026-12-25 (round 2) — `AppSettings` (`UserDefaults`, injectable suite) makes `demoMode` default TRUE until a dashboard URL is saved, so a normal `Tools/run-app.sh` launch shows the demo team instead of an empty signed-out panel; `HUDDLE_DEMO` still wins when set. CI/snapshots always construct `AppSettings` on a throwaway suite (`AppSettings.throwawaySuite()`), never `.standard` — Johnny's real defaults are never touched by a build or a snapshot render.
 - 2026-12-25 (round 2, core's 17-defect fix) — `AppSettings.demoMode` is legacy/inert: `SessionController.signOut()` still writes it (harmless), but nothing reads it for the demo decision any more, because that write is an automatic side effect, not a deliberate choice, and was silently flipping a signed-out app with a saved dashboard URL back into showing the demo team. The real decision (`HuddleStore.resetFeedForCurrentConnection`) is `HUDDLE_DEMO` env first, then `dashboardURL.isEmpty || AppSettings.showDemoOverride`. `HuddleStore.demoMode` (get/set) is the new seam onto `showDemoOverride` — a deliberate, user-facing "Show demo team" switch that DOES override a saved URL in both directions (unlike the sign-out side effect). Any lane adding a demo toggle to Settings binds to `store.demoMode`, never constructs its own `AppSettings()`.
+- 2026-12-27 — Floating window (`docs/design/floating-window.md`): one panel, one place at a
+  time — `PanelMode` (`closed`/`window`/`icon`) and all placement/decision math (clamp, minimize/
+  expand, height change, hot-key/tray-click/Esc/launch) are pure Foundation in
+  `Core/Rules/PanelPlacement.swift`, Linux-tested; `MascotRules.swift` decides which robot the
+  minimized icon shows. `App/Shell/FloatingPanel.swift`: `FloatingPanelController` owns both
+  `NSPanel`s + `mode` (every AppKit effect behind a settable closure, so tests never show a real
+  window); it alone sets frames — panels use a plain `HuddleHostingView` (`NSHostingView`
+  subclass) as `contentView`, never `NSHostingController`/`preferredContentSize`, so AppKit never
+  resizes either one behind it. `MascotIcon.contentSize` is the ONE real-content-size constant
+  for the icon (panel size + placement math + its own `.frame` all use it — the robot itself
+  stays 44pt). Rounded corners + the window's own drop shadow come from `NSVisualEffectView`'s
+  PUBLIC `maskImage` (stretchable, cap insets = radius) — never any private `NSWindow` property.
 
 ## Conventions
 - Branch / push policy: one branch, `main`; standing push to `main`. No `dev` branch.

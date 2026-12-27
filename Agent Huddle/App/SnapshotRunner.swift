@@ -18,14 +18,21 @@ enum SnapshotRunner {
         "list", "team", "detail", "permission", "question", "queue", "long", "empty", "settings",
         "permission-detail", "team-request", "settings-connected", "link-failed", "permission-sent",
         "very-long",
+        // The floating window/minimized-icon surfaces.
+        "window", "icon-working", "icon-working-top", "icon-done", "icon-asks",
     ]
+
+    /// Icons are their own tiny content (just the robot, no `HuddleRoot` chrome) — rendered
+    /// separately from everything else.
+    private static let iconScreenNames: Set<String> = ["icon-working", "icon-working-top", "icon-done", "icon-asks"]
 
     static func run(outputDir: String) {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 200_000_000)
             var failed = false
             for name in screenNames {
-                if !renderOne(name: name, outputDir: outputDir) { failed = true }
+                let ok = iconScreenNames.contains(name) ? renderIcon(name: name, outputDir: outputDir) : renderOne(name: name, outputDir: outputDir)
+                if !ok { failed = true }
             }
             exit(failed ? 1 : 0)
         }
@@ -35,7 +42,10 @@ enum SnapshotRunner {
         let store = storeFor(screen: name)
         // Freeze `phaseAnimator` (RobotAvatar bounce, IndeterminateBar sweep, item E) so two
         // runs of the same screen render identically.
-        let root = HuddleRoot(solidBackground: true).environmentObject(store).environment(\.huddleFreezeAnimations, true)
+        let root = HuddleRoot(solidBackground: true)
+            .environmentObject(store)
+            .environment(\.huddleFreezeAnimations, true)
+            .environment(\.huddlePanelSurface, name == "window" ? .window : .popover)
         let host = NSHostingController(rootView: root)
         host.sizingOptions = [.preferredContentSize]
 
@@ -102,6 +112,10 @@ enum SnapshotRunner {
         case "list", "empty":
             store.feed = DemoTeam.feed(now: now, variant: screen == "empty" ? "empty" : nil)
             store.route = .list
+        case "window":
+            // The list, but rendered with the window-mode header.
+            store.feed = DemoTeam.feed(now: now, variant: nil)
+            store.route = .list
         case "team":
             store.feed = DemoTeam.feed(now: now, variant: nil)
             if let group = store.feed.groups.first { store.route = .team(groupId: group.id) }
@@ -152,5 +166,56 @@ enum SnapshotRunner {
         guard let agent = requestingAgent(in: store.feed), let request = agent.requests.first else { return }
         store.answerOutcomes[request.id] = .sent(label: AnswerResultText.sentLabel(kind: .permission, answer: .choice("once")))
         store.feed = AnsweredRequestFilter.removingAnswered(store.feed, answeredIds: [request.id])
+    }
+
+    // MARK: - Icons
+
+    /// Rendered on a mid-grey background with some margin, so a clipped robot is visible.
+    /// `icon-working-top` freezes at the TOP of the jump (`huddleFreezeAtJumpTop`); `icon-working`
+    /// freezes at ground (the one-phase `huddleFreezeAnimations` case); the non-jumping screens
+    /// don't animate at all, so freezing changes nothing for them.
+    private static func renderIcon(name: String, outputDir: String) -> Bool {
+        let mascot: Mascot
+        switch name {
+        case "icon-working", "icon-working-top":
+            mascot = Mascot(agentId: "demo-icon-working", title: "Rendering animations", mood: .jumping)
+        case "icon-done":
+            mascot = Mascot(agentId: "demo-icon-done", title: "Cheat sheet · Tokens", mood: .still)
+        case "icon-asks":
+            mascot = Mascot(agentId: "demo-icon-asks", title: "Which hook should I use?", mood: .asking)
+        default:
+            mascot = Mascot(agentId: nil, title: nil, mood: .still)
+        }
+        let color = mascot.agentId.map { Color.robot(for: $0) } ?? Color.huddleDim
+        let freezeAtTop = name == "icon-working-top"
+        let content = MascotIcon(mascot: mascot, color: color)
+            .environment(\.huddleFreezeAnimations, true)
+            .environment(\.huddleFreezeAtJumpTop, freezeAtTop)
+            .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(white: 0.5))
+
+        let host = NSHostingController(rootView: content)
+        host.sizingOptions = [.preferredContentSize]
+        let width: CGFloat = 140
+        host.view.frame = NSRect(x: 0, y: 0, width: width, height: 1)
+        host.view.layoutSubtreeIfNeeded()
+        var height = host.view.fittingSize.height
+        if !height.isFinite || height < 40 || height > 400 { height = 140 }
+        host.view.frame = NSRect(x: 0, y: 0, width: width, height: height)
+        host.view.layoutSubtreeIfNeeded()
+
+        guard let rep = host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds) else { return false }
+        rep.pixelsWide = Int(host.view.bounds.width * 2)
+        rep.pixelsHigh = Int(host.view.bounds.height * 2)
+        host.view.cacheDisplay(in: host.view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        let url = URL(fileURLWithPath: outputDir).appendingPathComponent("\(name).png")
+        do {
+            try png.write(to: url)
+        } catch {
+            return false
+        }
+        return !isBlank(rep)
     }
 }

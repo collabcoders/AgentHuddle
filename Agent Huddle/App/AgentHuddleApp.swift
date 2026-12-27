@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var hotKey: HotKey?
     private let keyMonitor = KeyMonitor()
     private var notifier: Notifier?
+    /// The floating window/minimized-icon surfaces, built once `store`/`settings` exist.
+    private var panelController: FloatingPanelController!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let opensPanel: Bool
@@ -70,6 +72,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let (feedSource, responder, promptWatcher) = buildServices()
         store = HuddleStore(settings: settings, feedSource: feedSource, responder: responder, promptWatcher: promptWatcher, jumpOpener: BrowserOpener.open)
         sessionController.onStateChange = { [weak self] state in self?.store.linkState = state }
+        panelController = FloatingPanelController(settings: settings, store: store)
+        panelController.onModeChanged = { [weak self] mode in
+            guard let self else { return }
+            // `setPanelOpen(true)` while the window OR the icon is visible, so the icon
+            // reacts within about 3s; going back to `.closed` is each closer's own job (so a
+            // late `popoverDidClose` after a break-off never undoes it — see that delegate
+            // method below).
+            if mode != .closed { self.store.setPanelOpen(true) }
+        }
+        panelController.startObservingScreenChanges()
         store.signInAction = { [weak self, sessionController] in
             guard let self else { return }
             // Item 1: `isSigningIn` is the explicit signal `HuddleStore.poll()` checks instead of
@@ -125,7 +137,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // to hear about that close.
         popover.delegate = self
 
-        store.closePopover = { [weak self] in self?.popover.performClose(nil) }
+        store.closePopover = { [weak self] in self?.closePanel() }
+        store.openAsWindow = { [weak self] in self?.breakOffToWindow() }
+        store.minimizeWindow = { [weak self] in
+            self?.panelController.minimizeWindow()
+        }
+        store.windowDragEnded = { [weak self] in self?.panelController.windowDidFinishDragging() }
+        store.windowContentHeightChanged = { [weak self] height in self?.panelController.contentHeightChanged(height) }
         store.onNewRequest = { [weak self] request in self?.showAttention(for: request) }
         store.onFinished = { [weak self] agent in self?.handleFinished(agent) }
         // Item 6: the sound decision is made ONCE PER POLL (`AttentionRules.soundToPlay`), not
@@ -160,23 +178,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             DispatchQueue.main.async { self?.hotKeyPressed() }
         }
         keyMonitor.start { [weak self] event in
-            guard let self, self.popover.isShown else { return false }
+            guard let self else { return false }
+            // The key monitor now also acts on the floating WINDOW (never the icon, which
+            // can't become key at all) when it is actually key — the popover path is unchanged.
+            let keyWindow: NSWindow?
+            if self.popover.isShown {
+                keyWindow = self.popover.contentViewController?.view.window
+            } else if let windowSurface = self.panelController.keyEventWindow, windowSurface.isKeyWindow {
+                keyWindow = windowSurface
+            } else {
+                keyWindow = nil
+            }
+            guard let keyWindow else { return false }
             // Defect 3 (MIT `handleKeyDown`): typing in a text field (the free-text "Other
             // answer…"/dashboard-URL fields) must never trigger a shortcut — "d" denying and
             // digits picking options while Johnny is mid-sentence. A focused `NSTextField`'s
             // editor IS an `NSTextView` (the field editor), so checking the first responder's
             // type catches every text field in the panel. Likewise ⌘/⌃/⌥ combinations are left
             // to the system (e.g. ⌘C copy) rather than swallowed as a shortcut.
-            let firstResponder = self.popover.contentViewController?.view.window?.firstResponder
+            let firstResponder = keyWindow.firstResponder
             let textView = firstResponder as? NSTextView
             let hasAppKitModifier = !event.modifierFlags.intersection([.command, .control, .option]).isEmpty
             let keyName = self.keyName(for: event)
             if keyName == "escape" {
                 // Defect 3: Escape with text typed keeps the field (lets the field editor itself
-                // handle it); only an EMPTY field (or no field focused) closes the panel.
+                // handle it); only an EMPTY field (or no field focused) acts.
                 if let textView, !textView.string.isEmpty { return false }
-                self.popover.performClose(nil)
-                self.store.setPanelOpen(false)
+                // Esc in the window minimizes it (same guard as the popover's own close);
+                // the popover keeps its existing close behaviour.
+                if self.popover.isShown {
+                    self.popover.performClose(nil)
+                    self.store.setPanelOpen(false)
+                } else if PanelPlacement.escMinimizesWindow(mode: self.panelController.mode) {
+                    self.panelController.minimizeWindow()
+                }
                 return true
             }
             if textView != nil || hasAppKitModifier { return false }
@@ -186,13 +221,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if opensPanel {
             // Launching has to show something: the icon alone is easy to miss, and macOS may hide
             // it. The short wait lets the menu bar place the icon first.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.openPanel() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.restoreOnLaunch() }
+        }
+    }
+
+    /// Reopens exactly how the panel was left (popover, window or icon); `HUDDLE_BACKGROUND`
+    /// already short-circuited `opensPanel` to false before this is ever scheduled. Reads the
+    /// SAVED mode directly (`settings.panelMode`) — `panelController.mode` always starts
+    /// `.closed` until this runs.
+    private func restoreOnLaunch() {
+        switch PanelPlacement.launchAction(mode: settings.panelMode, opensPanel: true) {
+        case .showNothing:
+            break
+        case .openPopover:
+            openPanel()
+        case .showWindow, .showIcon:
+            // Johnny could have clicked the tray icon himself during the short wait before this
+            // ran, opening the popover — close it first so the window/icon doesn't open as a
+            // second surface alongside it.
+            if popover.isShown { popover.performClose(nil) }
+            panelController.restoreOnLaunch()
         }
     }
 
     /// Opening the app again (Finder, Spotlight) while it runs shows the panel.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if store != nil { openPanel() }
+        if store != nil { bringToFront() }
         return false
     }
 
@@ -200,6 +254,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if !popover.isShown { panelAnchor.show(popover, from: statusItem.button) }
         PanelFocus.focus(popover)
         store.setPanelOpen(popover.isShown)
+    }
+
+    /// Tray icon click / reopening the app / clicking a notification — all three bring
+    /// whichever surface is active to the front the same way.
+    private func bringToFront() {
+        switch PanelPlacement.bringToFrontAction(mode: panelController.mode) {
+        case .openPopover:
+            openPanel()
+        case .expandFromIcon:
+            panelController.expandFromIcon()
+        case .focusWindow:
+            panelController.focusWindow()
+        }
+    }
+
+    /// Closes the popover and opens the window in the same on-screen place the popover's
+    /// CONTENT had (not the popover window's own frame, which includes the arrow).
+    private func breakOffToWindow() {
+        let popoverFrame = popoverContentScreenFrame() ?? CGRect(x: 0, y: 0, width: 340, height: 400)
+        popover.performClose(nil)
+        panelAnchor.release()
+        panelController.openAsWindow(popoverFrame: popoverFrame)
+    }
+
+    /// The popover content view's own frame, converted to screen coordinates — deliberately NOT
+    /// `popover.contentViewController?.view.window?.frame`, which is the popover's window and
+    /// includes the arrow.
+    private func popoverContentScreenFrame() -> CGRect? {
+        guard let view = popover.contentViewController?.view, let window = view.window else { return nil }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
+    }
+
+    /// The X always calls this — routes to whichever surface (popover, window, icon) is
+    /// actually open. The window/icon path sets `setPanelOpen(false)` itself (there is no
+    /// `NSPopoverDelegate`-style callback for a plain `NSPanel` close); the popover path reuses
+    /// the existing `popoverDidClose` plumbing.
+    private func closePanel() {
+        if panelController.mode != .closed {
+            panelController.close()
+            store.setPanelOpen(false)
+        } else if popover.isShown {
+            popover.performClose(nil)
+        }
     }
 
     /// Defect 8: built fresh from `AppSettings`/`SessionController` every time the connection
@@ -231,14 +328,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func openFromNotification(agentId: String) {
         store.route = .agent(agentId: agentId)
-        openPanel()
+        bringToFront()
     }
 
-    /// D2: never takes keyboard focus (no `PanelFocus.focus` here) and never changes the screen
-    /// if Johnny is already looking at an open request. D11: when the menu bar is hidden
-    /// (a full-screen app is in front), notify only — never open the panel then. Item 6: the
-    /// sound itself is decided once per poll by `store.onPollEvents`, never here.
+    /// Never takes keyboard focus in list/team context and never changes the screen if Johnny is
+    /// already looking at an open request. The sound itself is decided once per poll by
+    /// `store.onPollEvents`, never here. The window/icon surfaces are checked FIRST, before the
+    /// menu-bar check: both stay visible above a full-screen app (their own `.statusBar` level
+    /// and `.fullScreenAuxiliary` collection behaviour), so they must never fall back to a
+    /// notification just because the menu bar itself is hidden. In `.window` mode this is
+    /// identical to the popover's own rule; in `.icon` mode the icon stays an icon (the badge/
+    /// sound already follow `store.mascot`/`onPollEvents`) and must never pop the popover open
+    /// by itself.
     private func showAttention(for request: HuddleRequest) {
+        switch panelController.mode {
+        case .window:
+            if !isCurrentlyShowingAnOpenRequest() { store.route = .list }
+            return
+        case .icon:
+            store.route = .list
+            return
+        case .closed:
+            break
+        }
         guard NSMenu.menuBarVisible() else {
             notifier?.notify(request)
             return
@@ -277,30 +389,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    /// A tray icon click brings whichever surface is active to the front; only in `.closed`
+    /// mode does it keep today's toggle (open the popover / close it if already shown).
     @objc private func togglePopover() {
-        if popover.isShown {
-            popover.performClose(nil)
-            store.setPanelOpen(false)
-        } else {
-            openPanel()
-        }
-    }
-
-    /// Defect 11 (MIT `hotKeyPressed`): ⌃⌥A is NOT a plain toggle — pressed while the panel is
-    /// open but unfocused (e.g. Johnny clicked back into another app) it gives the panel focus
-    /// rather than closing something he wasn't even looking at; it only closes when the panel
-    /// is both open AND focused. Opening it from scratch always focuses it (same as a manual
-    /// click, `togglePopover`).
-    private func hotKeyPressed() {
-        if popover.isShown {
-            if panelHasFocus() {
+        switch panelController.mode {
+        case .closed:
+            if popover.isShown {
                 popover.performClose(nil)
                 store.setPanelOpen(false)
             } else {
-                PanelFocus.focus(popover)
+                openPanel()
             }
-        } else {
-            openPanel()
+        case .window, .icon:
+            bringToFront()
+        }
+    }
+
+    /// Defect 11 (MIT `hotKeyPressed`): ⌃⌥A is NOT a plain toggle — pressed while the panel
+    /// is open but unfocused (e.g. Johnny clicked back into another app) it gives the panel focus
+    /// rather than closing something he wasn't even looking at; it only closes/minimizes when the
+    /// panel is both open AND focused. Opening it from scratch always focuses it (same as a
+    /// manual click, `togglePopover`).
+    private func hotKeyPressed() {
+        switch PanelPlacement.hotKeyAction(mode: panelController.mode, windowIsFocused: panelController.isWindowFocused) {
+        case .openPopover:
+            if popover.isShown {
+                if panelHasFocus() {
+                    popover.performClose(nil)
+                    store.setPanelOpen(false)
+                } else {
+                    PanelFocus.focus(popover)
+                }
+            } else {
+                openPanel()
+            }
+        case .expandFromIcon:
+            panelController.expandFromIcon()
+        case .focusWindow:
+            panelController.focusWindow()
+        case .minimizeWindow:
+            panelController.minimizeWindow()
         }
     }
 
@@ -309,11 +437,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     /// Defect 9: `NSPopoverDelegate` — the only reliable way to hear that the popover closed
-    /// itself (outside click, `.transient` behaviour) rather than through `togglePopover`.
+    /// itself (outside click, `.transient` behaviour) rather than through `togglePopover`. It
+    /// also fires right after `breakOffToWindow`'s own `popover.performClose(nil)` — by then the
+    /// window is already open, so this must never flip polling back to slow underneath it.
     func popoverDidClose(_ notification: Notification) {
         // Already open again (closed and reopened quickly): keep its anchor and polling rate.
         guard !popover.isShown else { return }
         panelAnchor.release()
+        guard PanelPlacement.popoverDidCloseShouldHaltPolling(mode: panelController.mode) else { return }
         store.setPanelOpen(false)
     }
 

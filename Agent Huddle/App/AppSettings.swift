@@ -23,6 +23,11 @@ final class AppSettings {
         static let soundOn = "huddle.soundOn"
         static let compact = "huddle.compact"
         static let dismissed = "huddle.dismissed"
+        static let panelMode = "huddle.panelMode"
+        static let windowTopLeftX = "huddle.windowTopLeft.x"
+        static let windowTopLeftY = "huddle.windowTopLeft.y"
+        static let iconTopLeftX = "huddle.iconTopLeft.x"
+        static let iconTopLeftY = "huddle.iconTopLeft.y"
     }
 
     init(suite: UserDefaults = .standard) {
@@ -76,5 +81,40 @@ final class AppSettings {
     /// (round-2 item A).
     static func throwawaySuite() -> UserDefaults {
         UserDefaults(suiteName: "huddle-throwaway-\(UUID().uuidString)") ?? .standard
+    }
+
+    // MARK: - Floating window: mode and positions, plain plist values.
+
+    /// An unknown or missing stored value reads as `.closed` (`PanelMode.from(stored:)`).
+    var panelMode: PanelMode {
+        get { PanelMode.from(stored: defaults.string(forKey: Key.panelMode)) }
+        set { defaults.set(newValue.rawValue, forKey: Key.panelMode) }
+    }
+
+    var windowTopLeft: CGPoint? {
+        get { point(xKey: Key.windowTopLeftX, yKey: Key.windowTopLeftY) }
+        set { setPoint(newValue, xKey: Key.windowTopLeftX, yKey: Key.windowTopLeftY) }
+    }
+
+    var iconTopLeft: CGPoint? {
+        get { point(xKey: Key.iconTopLeftX, yKey: Key.iconTopLeftY) }
+        set { setPoint(newValue, xKey: Key.iconTopLeftX, yKey: Key.iconTopLeftY) }
+    }
+
+    /// Missing (never saved yet) or non-finite (`PanelPlacement.validated` — a corrupt plist
+    /// write, or a NaN that slipped through somehow) both read as nil, never a bogus point.
+    private func point(xKey: String, yKey: String) -> CGPoint? {
+        guard defaults.object(forKey: xKey) != nil, defaults.object(forKey: yKey) != nil else { return nil }
+        return PanelPlacement.validated(CGPoint(x: defaults.double(forKey: xKey), y: defaults.double(forKey: yKey)))
+    }
+
+    private func setPoint(_ point: CGPoint?, xKey: String, yKey: String) {
+        guard let point = PanelPlacement.validated(point) else {
+            defaults.removeObject(forKey: xKey)
+            defaults.removeObject(forKey: yKey)
+            return
+        }
+        defaults.set(Double(point.x), forKey: xKey)
+        defaults.set(Double(point.y), forKey: yKey)
     }
 }

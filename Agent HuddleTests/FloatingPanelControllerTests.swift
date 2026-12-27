@@ -1,0 +1,313 @@
+#if canImport(HuddleCore)
+// Linux: `FloatingPanelController` is AppKit, never compiled into the `HuddleCore` package —
+// this suite only runs via Xcode on macOS, same split as `SnapshotRunnerTests`.
+#else
+import AppKit
+import XCTest
+@testable import Agent_Huddle
+
+/// Every controller here is given no-op `showPanel`/`hidePanel`/`makeKeyAndFront` closures so
+/// tests never put a window on screen, take focus, or touch `UserDefaults.standard`, and a
+/// fixed fake `screens()` — real `NSPanel` objects are still created (so panel-property
+/// assertions are meaningful), just never ordered on screen.
+@MainActor
+final class FloatingPanelControllerTests: XCTestCase {
+    private let oneScreen = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+
+    private func makeController(store: HuddleStore? = nil) -> FloatingPanelController {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let realStore = store ?? HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: realStore)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { [weak self] in self?.oneScreen ?? [] }
+        return controller
+    }
+
+    func testStartsClosed() {
+        XCTAssertEqual(makeController().mode, .closed)
+    }
+
+    /// A saved `.window`/`.icon` mode (e.g. `HUDDLE_BACKGROUND`, which never calls
+    /// `restoreOnLaunch()`) must never leave the controller thinking a panel already exists —
+    /// a tray click would then try to focus/expand nothing.
+    func testControllerAlwaysStartsClosedRegardlessOfTheSavedMode() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.panelMode = .window
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        XCTAssertEqual(controller.mode, .closed)
+        XCTAssertEqual(PanelPlacement.bringToFrontAction(mode: controller.mode), .openPopover)
+    }
+
+    func testRestoreOnLaunchBuildsTheSavedWindowMode() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.panelMode = .window
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.restoreOnLaunch()
+        XCTAssertEqual(controller.mode, .window)
+        XCTAssertNotNil(controller.currentWindowPanel)
+    }
+
+    func testRestoreOnLaunchBuildsTheSavedIconMode() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.panelMode = .icon
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.restoreOnLaunch()
+        XCTAssertEqual(controller.mode, .icon)
+        XCTAssertNotNil(controller.currentIconPanel)
+    }
+
+    func testClosingAlwaysSavesClosed() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        controller.close()
+        XCTAssertEqual(settings.panelMode, .closed)
+    }
+
+    func testOpenAsWindowSetsModeWindowAndBuildsARealPanel() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertEqual(controller.mode, .window)
+        let panel = controller.currentWindowPanel
+        XCTAssertNotNil(panel)
+        XCTAssertEqual(panel?.styleMask, [.borderless, .nonactivatingPanel])
+        XCTAssertEqual(panel?.level, .statusBar)
+        XCTAssertTrue(panel?.collectionBehavior.contains(.canJoinAllSpaces) ?? false)
+        XCTAssertTrue(panel?.collectionBehavior.contains(.fullScreenAuxiliary) ?? false)
+        XCTAssertFalse(panel?.hidesOnDeactivate ?? true)
+        XCTAssertFalse(panel?.isReleasedWhenClosed ?? true)
+        XCTAssertEqual(panel?.canBecomeKey, true)
+        XCTAssertFalse(panel?.canBecomeMain ?? true)
+        XCTAssertEqual(panel?.hasShadow, true)
+        // AppKit must never size this panel itself: a plain hosting view, no view controller.
+        XCTAssertNil(panel?.contentViewController)
+        XCTAssertNotNil(panel?.contentView)
+    }
+
+    /// Break-off always uses the popover's own place — never a saved position (which is only
+    /// for launch) — even when a stale position was saved by an earlier drag.
+    func testOpenAsWindowAlwaysUsesThePopoverFrameNeverASavedPosition() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        settings.windowTopLeft = CGPoint(x: 900, y: 800)
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        let popoverFrame = CGRect(x: 100, y: 100, width: 340, height: 400)
+        controller.openAsWindow(popoverFrame: popoverFrame)
+        XCTAssertEqual(controller.currentWindowPanel?.frame, PanelPlacement.clamp(popoverFrame, to: self.oneScreen))
+    }
+
+    /// Positions are saved the moment a panel is presented, not only after a drag.
+    func testOpeningTheWindowSavesItsPositionImmediately() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        let frame = CGRect(x: 123, y: 456, width: 340, height: 400)
+        controller.openAsWindow(popoverFrame: frame)
+        XCTAssertEqual(settings.windowTopLeft, PanelPlacement.topLeft(of: frame))
+    }
+
+    func testMinimizingSavesTheIconPositionImmediately() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        controller.minimizeWindow()
+        let iconFrame = controller.currentIconPanel?.frame
+        XCTAssertNotNil(iconFrame)
+        XCTAssertEqual(settings.iconTopLeft, iconFrame.map { PanelPlacement.topLeft(of: $0) })
+    }
+
+    func testIconPanelIsTransparentAndNeverKey() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        controller.minimizeWindow()
+        let icon = controller.currentIconPanel
+        XCTAssertNotNil(icon)
+        XCTAssertFalse(icon?.isOpaque ?? true)
+        XCTAssertFalse(icon?.hasShadow ?? true)
+        XCTAssertEqual(icon?.canBecomeKey, false)
+        // A click between the robot's legs must not fall through to the app underneath, and
+        // the tool tip must show even while the app isn't frontmost.
+        XCTAssertEqual(icon?.ignoresMouseEvents, false)
+        XCTAssertEqual(icon?.allowsToolTipsWhenApplicationIsInactive, true)
+        // The real content size (padding, jump and badge included) — never a guess.
+        XCTAssertEqual(icon?.frame.size, MascotIcon.contentSize)
+    }
+
+    func testFullModeCycle() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertEqual(controller.mode, .window)
+        controller.minimizeWindow()
+        XCTAssertEqual(controller.mode, .icon)
+        controller.expandFromIcon()
+        XCTAssertEqual(controller.mode, .window)
+        controller.close()
+        XCTAssertEqual(controller.mode, .closed)
+    }
+
+    func testModePersistsAcrossControllerInstancesViaSettings() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertEqual(settings.panelMode, .window)
+
+        // A fresh instance always starts `.closed` (see `testControllerAlwaysStartsClosedRegardlessOfTheSavedMode`)
+        // — it only reopens the saved mode once `restoreOnLaunch()` is actually called.
+        let laterController = FloatingPanelController(settings: settings, store: store)
+        XCTAssertEqual(laterController.mode, .closed)
+        laterController.showPanel = { _ in }
+        laterController.hidePanel = { _ in }
+        laterController.makeKeyAndFront = { _ in }
+        laterController.screens = { self.oneScreen }
+        laterController.restoreOnLaunch()
+        XCTAssertEqual(laterController.mode, .window)
+    }
+
+    func testMinimizeThenExpandWithoutMovingRestoresTheExactIconPosition() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 500, width: 340, height: 400))
+        controller.minimizeWindow()
+        let firstIconFrame = controller.currentIconPanel?.frame
+        controller.expandFromIcon()
+        controller.minimizeWindow()
+        XCTAssertEqual(controller.currentIconPanel?.frame, firstIconFrame)
+    }
+
+    /// A height change while the window is open (the content got taller/shorter) must never make
+    /// the icon creep on the next minimize — only an actual move (a real drag) should.
+    func testHeightChangeWhileOpenNeverMovesTheRestoredIconPosition() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 20, width: 340, height: 400))
+        controller.minimizeWindow()
+        let firstIconFrame = controller.currentIconPanel?.frame
+        controller.expandFromIcon()
+        controller.contentHeightChanged(650)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        controller.minimizeWindow()
+        XCTAssertEqual(controller.currentIconPanel?.frame, firstIconFrame)
+    }
+
+    /// A real drag DOES forget the exact position, so the icon follows the window instead.
+    func testDraggingTheWindowMakesTheIconFollowOnTheNextMinimize() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 500, width: 340, height: 400))
+        controller.minimizeWindow()
+        let firstIconFrame = controller.currentIconPanel?.frame
+        controller.expandFromIcon()
+        controller.currentWindowPanel?.setFrameOrigin(CGPoint(x: 400, y: 500))
+        controller.windowDidFinishDragging()
+        controller.minimizeWindow()
+        XCTAssertNotEqual(controller.currentIconPanel?.frame, firstIconFrame)
+    }
+
+    func testOnModeChangedFiresOnEveryTransition() {
+        let controller = makeController()
+        var seen: [PanelMode] = []
+        controller.onModeChanged = { seen.append($0) }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        controller.minimizeWindow()
+        controller.close()
+        XCTAssertEqual(seen, [.window, .icon, .closed])
+    }
+
+    // MARK: - Height changes (the top edge stays put, applied on the next main-loop turn)
+
+    func testHeightChangeIsAppliedOnTheNextMainLoopTurnNotSynchronously() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 400, width: 340, height: 400))
+        controller.contentHeightChanged(550)
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 400)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 550)
+    }
+
+    func testBreakOffKeepsThePopoverHeightUntilTheContentReportsItsOwn() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 596))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 596)
+    }
+
+    func testNonFiniteOrNonPositiveHeightsAreIgnored() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 400, width: 340, height: 400))
+        controller.contentHeightChanged(CGFloat.nan)
+        controller.contentHeightChanged(0)
+        controller.contentHeightChanged(-10)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 400)
+    }
+
+    // MARK: - setPanelOpen kept true after the late `popoverDidClose`
+
+    /// Mirrors the app delegate's own `popoverDidClose` guard: `PanelPlacement
+    /// .popoverDidCloseShouldHaltPolling` must say "no" once the window/icon is the active
+    /// surface, so a popover-close notification arriving right after a break-off never halts
+    /// polling underneath the just-opened window.
+    func testPopoverDidCloseNeverHaltsPollingOnceTheWindowIsOpen() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertFalse(PanelPlacement.popoverDidCloseShouldHaltPolling(mode: controller.mode))
+    }
+
+    func testPopoverDidCloseHaltsPollingOnceActuallyClosed() {
+        let controller = makeController()
+        XCTAssertTrue(PanelPlacement.popoverDidCloseShouldHaltPolling(mode: controller.mode))
+    }
+
+    // MARK: - Esc / hot key decisions (thin wrapper over the pure functions, real controller state)
+
+    func testHotKeyMinimizesOnlyWhenTheRealWindowIsKey() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        // The test's `makeKeyAndFront` is a no-op, so the real panel is never actually key.
+        XCTAssertFalse(controller.isWindowFocused)
+        XCTAssertEqual(
+            PanelPlacement.hotKeyAction(mode: controller.mode, windowIsFocused: controller.isWindowFocused), .focusWindow
+        )
+    }
+
+    func testEscMinimizesWindowModeOnly() {
+        let controller = makeController()
+        XCTAssertFalse(PanelPlacement.escMinimizesWindow(mode: controller.mode))
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertTrue(PanelPlacement.escMinimizesWindow(mode: controller.mode))
+    }
+}
+#endif
