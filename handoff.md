@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-27 15:31 — PM (Johnny5), floating window spec
+- What changed: docs only. `docs/design/floating-window.md`: Johnny's ask verbatim and decisions W1-W10 (panel breaks off the tray into a window above all apps, minimizes to the agent's robot, close returns it to the tray).
+- Current state: not built yet; one harness lane (`window`) starts from this commit.
+- Next steps: lane green on Mac CI, PM review of the diff and the snapshots, merge, push.
+- Blockers: none.
+
 ## 2026-12-26 22:07 — PM (Johnny5), review of round 6
 - What changed: prose about secrets is dropped by a stricter rule (`_safe_line`, checked on the whole line before shortening): `attack4.py` found 8 of 26 sentence shapes leaking, and 26 of the 67 `attack2.py` commands leaked when quoted in a sentence; both 0 now. 1373 of the last 1500 real PM first lines are still shown. The newest update wins over an older PROGRESS line, Markdown marks are removed, short sentences are filled up to 120 characters.
 - Current state: see the CI run for this commit.
