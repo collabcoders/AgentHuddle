@@ -11,6 +11,23 @@
 
 ## Log
 
+## 2026-12-27 17:03 — window lane — CI GREEN (run 52133880925), icon background fix
+- What changed: Mac CI round 3 (run 52133880925, `6d18b30`) is GREEN: `Executed 438 tests, with
+  0 failures` (base 381 + 57 this lane added: 12 `MascotRulesTests`, 28 `PanelPlacementTests`,
+  6 `AppSettingsTests`, 11 `FloatingPanelControllerTests`). Downloaded the `snapshots` artifact
+  and looked at every one with `vision_analyze`: `window.png` shows the minimize button (not
+  break-off) plus sound/compact/settings/close, the six demo rows render correctly, no clipping.
+  All four icon screens show the robot fully visible, correctly coloured/dimmed, the jump-top
+  pose clearly separated from its ground shadow, and the "?" badge fully visible and unclipped
+  — but the mid-grey background only covered the SwiftUI content's own intrinsic width, leaving
+  white strips on both sides of the 140pt canvas (the host view's frame was forced to 140pt but
+  nothing told the content to expand to fill it). Fixed: `.frame(maxWidth: .infinity, maxHeight:
+  .infinity)` before `.background(Color(white: 0.5))` in `SnapshotRunner.renderIcon`.
+- Current state: `bash Tools/test.sh` 306/306 (doc/snapshot-only change). Re-dispatching Mac CI
+  once more to regenerate the four icon PNGs with the fix and confirm visually.
+- Next steps: Mac CI, re-check the icon snapshots, `RUN_LOCAL.md`/`MEMORY.md`, final report.
+- Blockers: none.
+
 ## 2026-12-27 16:58 — window lane — step 5c: guard maskImage KVC (Mac CI round 2)
 - What changed: Mac CI round 2 (run 52133594693, `2eb6aff`) BUILT clean and ran 438 tests — the
   whole feature's first real compile succeeded first try apart from one thing: every

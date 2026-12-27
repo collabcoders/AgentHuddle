@@ -192,6 +192,7 @@ enum SnapshotRunner {
             .environment(\.huddleFreezeAnimations, true)
             .environment(\.huddleFreezeAtJumpTop, freezeAtTop)
             .padding(20)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(white: 0.5))
 
         let host = NSHostingController(rootView: content)
