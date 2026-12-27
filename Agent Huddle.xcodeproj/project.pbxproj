@@ -76,6 +76,7 @@
 		B1AAD759C38D445798D26A8D /* RequestCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1AAD759C38D445798D26A8D /* RequestCard.swift */; };
 		B1C3361379121852724DE0C8 /* SettingsScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1C3361379121852724DE0C8 /* SettingsScreen.swift */; };
 		B12109D005B2F4F79208C7AA /* AnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12109D005B2F4F79208C7AA /* AnswerTests.swift */; };
+		B12547BD7D2E09C2BC242122 /* AppSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12547BD7D2E09C2BC242122 /* AppSettingsTests.swift */; };
 		B1FF030608ED71674DCE63BE /* AttentionRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FF030608ED71674DCE63BE /* AttentionRulesTests.swift */; };
 		B1FBADA35EF128B9B8EC57B1 /* AuthTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1FBADA35EF128B9B8EC57B1 /* AuthTests.swift */; };
 		B195EA2E1CB237F6AB8BD264 /* ContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F195EA2E1CB237F6AB8BD264 /* ContractTests.swift */; };
@@ -175,6 +176,7 @@
 		F1AAD759C38D445798D26A8D /* RequestCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RequestCard.swift; sourceTree = "<group>"; };
 		F1C3361379121852724DE0C8 /* SettingsScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsScreen.swift; sourceTree = "<group>"; };
 		F12109D005B2F4F79208C7AA /* AnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AnswerTests.swift; sourceTree = "<group>"; };
+		F12547BD7D2E09C2BC242122 /* AppSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettingsTests.swift; sourceTree = "<group>"; };
 		F1FF030608ED71674DCE63BE /* AttentionRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttentionRulesTests.swift; sourceTree = "<group>"; };
 		F1FBADA35EF128B9B8EC57B1 /* AuthTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthTests.swift; sourceTree = "<group>"; };
 		F195EA2E1CB237F6AB8BD264 /* ContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContractTests.swift; sourceTree = "<group>"; };
@@ -459,6 +461,7 @@
 			isa = PBXGroup;
 			children = (
 				F12109D005B2F4F79208C7AA /* AnswerTests.swift */,
+				F12547BD7D2E09C2BC242122 /* AppSettingsTests.swift */,
 				F1FF030608ED71674DCE63BE /* AttentionRulesTests.swift */,
 				F1FBADA35EF128B9B8EC57B1 /* AuthTests.swift */,
 				F195EA2E1CB237F6AB8BD264 /* ContractTests.swift */,
@@ -652,6 +655,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B12109D005B2F4F79208C7AA /* AnswerTests.swift in Sources */,
+				B12547BD7D2E09C2BC242122 /* AppSettingsTests.swift in Sources */,
 				B1FF030608ED71674DCE63BE /* AttentionRulesTests.swift in Sources */,
 				B1FBADA35EF128B9B8EC57B1 /* AuthTests.swift in Sources */,
 				B195EA2E1CB237F6AB8BD264 /* ContractTests.swift in Sources */,

@@ -11,6 +11,27 @@
 
 ## Log
 
+## 2026-12-27 16:10 — window lane — step 2: AppSettings + HuddleStore seam
+- What changed: `App/AppSettings.swift` — `panelMode`/`windowTopLeft`/`iconTopLeft` as plain
+  plist values (`PanelMode.from(stored:)`/`PanelPlacement.validated` for the unknown/missing/
+  non-finite rules); `App/HuddleStore.swift` — `openAsWindow`/`minimizeWindow` closures next to
+  `closePopover` (set by the app delegate, `closePopover` keeps its name and keeps routing to
+  whichever surface is open), `var mascot: Mascot` (W6, reads `MascotRules.mascot(for:
+  dismissedAt:)`). `Core/Rules/PanelPlacement.swift` also gained the brief's "put the decisions
+  in a pure function too" pieces: `bringToFrontAction`/`hotKeyAction`/`escMinimizesWindow`/
+  `launchAction` (tray click, ⌃⌥A incl. the "already focused minimizes" twist, Esc, launch —
+  all pure, over `PanelMode` alone).
+- Current state: `bash Tools/test.sh` 305/305 (was 300; +5 decision tests). `swiftc -parse`
+  clean on `AppSettings.swift`/`HuddleStore.swift`/`AppSettingsTests.swift` (the two App-layer
+  files are Xcode-only; this is syntax-only, same as the brief notes). `AppSettingsTests.swift`
+  new, `#if canImport(HuddleCore)`-guarded like `SnapshotRunnerTests` (empty on Linux, a real
+  round-trip suite on Mac, always on a throwaway suite). `python3 Tools/gen_xcodeproj.py` +
+  `git diff --exit-code`: the new test file registered, no other drift.
+- Next steps: `RobotAvatar` jumpHeight/timing + Reduce Motion + the freeze-at-jump-top
+  environment value, `UI/MascotIcon.swift`, the header break-off/minimize button + drag area,
+  `App/Shell/FloatingPanel.swift`, app delegate wiring, new snapshots, then Mac CI.
+- Blockers: none.
+
 ## 2026-12-27 16:00 — window lane — step 1: MascotRules + PanelPlacement (pure, Linux-tested)
 - What changed: `Core/Rules/MascotRules.swift` (W6 — which robot the minimized icon shows: an
   open request oldest-first, else the `.working` agent with the latest `workingSince` (nil =

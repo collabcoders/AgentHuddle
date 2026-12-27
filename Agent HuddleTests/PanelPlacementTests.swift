@@ -199,4 +199,37 @@ final class PanelPlacementTests: XCTestCase {
         XCTAssertEqual(PanelMode.from(stored: "icon"), .icon)
         XCTAssertEqual(PanelMode.from(stored: "closed"), .closed)
     }
+
+    // MARK: - Decisions
+
+    func testBringToFrontAction() {
+        XCTAssertEqual(PanelPlacement.bringToFrontAction(mode: .closed), .openPopover)
+        XCTAssertEqual(PanelPlacement.bringToFrontAction(mode: .icon), .expandFromIcon)
+        XCTAssertEqual(PanelPlacement.bringToFrontAction(mode: .window), .focusWindow)
+    }
+
+    func testHotKeyActionMinimizesOnlyWhenTheWindowAlreadyHasFocus() {
+        XCTAssertEqual(PanelPlacement.hotKeyAction(mode: .window, windowIsFocused: true), .minimizeWindow)
+        XCTAssertEqual(PanelPlacement.hotKeyAction(mode: .window, windowIsFocused: false), .focusWindow)
+        XCTAssertEqual(PanelPlacement.hotKeyAction(mode: .icon, windowIsFocused: true), .expandFromIcon)
+        XCTAssertEqual(PanelPlacement.hotKeyAction(mode: .closed, windowIsFocused: true), .openPopover)
+    }
+
+    func testEscMinimizesOnlyInWindowMode() {
+        XCTAssertTrue(PanelPlacement.escMinimizesWindow(mode: .window))
+        XCTAssertFalse(PanelPlacement.escMinimizesWindow(mode: .icon))
+        XCTAssertFalse(PanelPlacement.escMinimizesWindow(mode: .closed))
+    }
+
+    func testLaunchActionBackgroundAlwaysShowsNothing() {
+        for mode in [PanelMode.closed, .window, .icon] {
+            XCTAssertEqual(PanelPlacement.launchAction(mode: mode, opensPanel: false), .showNothing)
+        }
+    }
+
+    func testLaunchActionReopensExactlyHowItWasLeft() {
+        XCTAssertEqual(PanelPlacement.launchAction(mode: .closed, opensPanel: true), .openPopover)
+        XCTAssertEqual(PanelPlacement.launchAction(mode: .window, opensPanel: true), .showWindow)
+        XCTAssertEqual(PanelPlacement.launchAction(mode: .icon, opensPanel: true), .showIcon)
+    }
 }

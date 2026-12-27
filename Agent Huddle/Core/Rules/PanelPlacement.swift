@@ -128,6 +128,74 @@ public enum PanelPlacement {
         return point
     }
 
+    // MARK: - Decisions (hot key, tray click, Esc, launch) — pure, so Linux tests them too.
+
+    /// What bringing the panel to the front does (tray icon click, reopening the app, clicking
+    /// a notification — W8, same outcome for all three): `.closed` opens the tray popover
+    /// (unchanged, decided by the caller the same way it is today); `.icon` expands to the
+    /// window; `.window` just brings the already-visible window to the front (no mode change).
+    public enum BringToFrontAction: Equatable, Sendable {
+        case openPopover
+        case expandFromIcon
+        case focusWindow
+    }
+
+    public static func bringToFrontAction(mode: PanelMode) -> BringToFrontAction {
+        switch mode {
+        case .closed: return .openPopover
+        case .icon: return .expandFromIcon
+        case .window: return .focusWindow
+        }
+    }
+
+    /// ⌃⌥A (W8): the same as `bringToFrontAction`, EXCEPT a window that already has keyboard
+    /// focus minimizes instead of merely refocusing itself (today's popover equivalent of
+    /// "open but unfocused gets focus, open and focused closes").
+    public enum HotKeyAction: Equatable, Sendable {
+        case openPopover
+        case expandFromIcon
+        case focusWindow
+        case minimizeWindow
+    }
+
+    public static func hotKeyAction(mode: PanelMode, windowIsFocused: Bool) -> HotKeyAction {
+        if mode == .window, windowIsFocused { return .minimizeWindow }
+        switch bringToFrontAction(mode: mode) {
+        case .openPopover: return .openPopover
+        case .expandFromIcon: return .expandFromIcon
+        case .focusWindow: return .focusWindow
+        }
+    }
+
+    /// Esc inside the panel (W8): in `.window` mode it minimizes (instead of the popover's own
+    /// close); every other mode is unaffected by this function (the popover's existing Esc
+    /// behaviour is unchanged, and `.icon`/`.closed` have no text view to receive a key event at
+    /// all). The "a text field with text in it keeps Esc" exception is still the caller's own
+    /// first-responder check, same as today — this only says what Esc DOES once it is not
+    /// swallowed by a field.
+    public static func escMinimizesWindow(mode: PanelMode) -> Bool {
+        mode == .window
+    }
+
+    /// What a normal launch shows (W10): `opensPanel == false` (`HUDDLE_BACKGROUND`) always
+    /// shows nothing, regardless of the saved mode. Otherwise the app reopens exactly how it was
+    /// left: the tray popover, the window, or the icon.
+    public enum LaunchAction: Equatable, Sendable {
+        case showNothing
+        case openPopover
+        case showWindow
+        case showIcon
+    }
+
+    public static func launchAction(mode: PanelMode, opensPanel: Bool) -> LaunchAction {
+        guard opensPanel else { return .showNothing }
+        switch mode {
+        case .closed: return .openPopover
+        case .window: return .showWindow
+        case .icon: return .showIcon
+        }
+    }
+
     // MARK: - Private helpers
 
     private static func isFinite(_ rect: CGRect) -> Bool {
