@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-27 — PM (Johnny5), floating window landed
+- What changed: lane `window` merged. The panel breaks off the tray into a window above all apps, minimizes to the agent's robot, and returns to the tray on close.
+- Current state: Mac CI on the merged code green (run 52138796450, 452 tests, 0 failures); Linux 308 tests; QA and UI/UX reviews: LAND, no blockers. The harness `build` gate cannot run on this box, the Mac run replaces it.
+- Next steps: Johnny tries on his screen what tests cannot prove (dragging, clicks, corners, staying on top of other apps). Known, small: with a full-screen app in front, "finished" notifications still appear although the window or robot is visible (`handleFinished`); a request in the first 0.5 s after launch can flash the tray panel.
+- Blockers: none.
+
 ## 2026-12-27 — PM (Johnny5), break-off height
 - What changed: the window keeps the popover's height at break-off until its content reports its own (it shrank to 400 pt for a moment). One test.
 - Current state: PM review of fix round 1 done; CI and the landing reviews run on this commit.
