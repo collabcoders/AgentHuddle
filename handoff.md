@@ -11,6 +11,16 @@
 
 ## Log
 
+## 2026-12-27 17:16 — window lane — DONE: CI re-confirmed green on the final pushed SHA
+- What changed: nothing further — this entry just records that Mac CI (run 52134951408) is
+  green on `9e11e1c` (the docs-only commit that is now HEAD): `Executed 438 tests, with 0
+  failures`. `harness verify window` (bare, not under `flock`): test/server gates pass (306
+  tests), `build` prints "NOT RUN — this host is linux", exactly as expected on this box.
+- Current state: ready for the PM's review of the diff and the snapshots; branch pushed through
+  `9e11e1c`.
+- Next steps: none for this lane; the PM merges.
+- Blockers: none.
+
 ## 2026-12-27 17:10 — window lane — DONE: CI green on final SHA, RUN_LOCAL.md/MEMORY.md updated
 - What changed: `RUN_LOCAL.md` section 3 gained three plain sentences on break off (the window
   button), minimize (the robot icon), and close (X/Esc/⌃⌥A, reopens exactly how it was left).
