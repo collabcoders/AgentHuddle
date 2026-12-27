@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-27 — PM (Johnny5), README description
+- What changed: the README intro is replaced with Johnny's own text, byte-exact. Do not reword it.
+- Current state: docs only, no code touched.
+- Next steps: none.
+- Blockers: none.
+
 ## 2026-12-27 — PM (Johnny5), README
 - What changed: `README.md` added, images in `docs/images/`. `agent-live.png` and `question-live.png` are Johnny's own screenshots, unedited; the other four are CI snapshots of the demo team (run 52138796450; `permission.png` cropped at a card edge).
 - Current state: docs only, no code touched.

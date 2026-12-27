@@ -1,6 +1,10 @@
 # Agent Huddle
 
-A small Mac menu-bar app that shows what your [Hermes](https://hermes-agent.nousresearch.com/docs) agents are doing, and lets you answer them without opening Slack.
+Agent Huddle is a lightweight macOS command center for managing your agentic software factory. Through its integration with Hermes, it brings multiple AI agents, roles, tasks, agent harnesses, and workflows together in one unified interface.
+
+Monitor agent activity, track task progress, coordinate multi-agent workflows, respond to questions, and approve actions in real time. Stay connected to your agents through Slack or similar collaboration and communication platforms without constantly switching between applications.
+
+Designed for agentic software development, Agent Huddle bridges the gap between autonomous execution and human oversight, providing a centralized workspace to manage, monitor, and orchestrate your AI-powered software factory.
 
 <p align="center">
   <img src="docs/images/agent-live.png" width="344" alt="A PM agent at work: status line, progress bar and its latest steps">
