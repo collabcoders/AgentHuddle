@@ -187,7 +187,15 @@ final class FloatingPanelControllerTests: XCTestCase {
         controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
         XCTAssertEqual(settings.panelMode, .window)
 
+        // A fresh instance always starts `.closed` (see `testControllerAlwaysStartsClosedRegardlessOfTheSavedMode`)
+        // — it only reopens the saved mode once `restoreOnLaunch()` is actually called.
         let laterController = FloatingPanelController(settings: settings, store: store)
+        XCTAssertEqual(laterController.mode, .closed)
+        laterController.showPanel = { _ in }
+        laterController.hidePanel = { _ in }
+        laterController.makeKeyAndFront = { _ in }
+        laterController.screens = { self.oneScreen }
+        laterController.restoreOnLaunch()
         XCTAssertEqual(laterController.mode, .window)
     }
 

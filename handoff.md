@@ -11,6 +11,24 @@
 
 ## Log
 
+## 2026-12-27 17:45 — window lane — PM fix round 1b: Mac CI round 1 fixes (3 test failures)
+- What changed: Mac CI round 1 (run 52137000722, `9f5c862`) BUILT clean, 451 tests, only 3
+  failures: `testModePersistsAcrossControllerInstancesViaSettings` was simply stale (it expected
+  the OLD pre-item-8 behavior, a fresh controller instance picking up the saved mode on its own —
+  updated to match item 8: a fresh instance starts `.closed`, only `restoreOnLaunch()` reopens
+  the saved mode). The other two (`testHeightChangeIsAppliedOnTheNextMainLoopTurnNotSynchronously`,
+  `testNonFiniteOrNonPositiveHeightsAreIgnored`) found a REAL bug `swiftc -parse` and the Linux
+  gate can't see: `NSHostingView`, when actually laid out (as it is once really on a real panel,
+  unlike the offscreen snapshot renderer), silently resizes the WINDOW to its own intrinsic
+  content size — exactly the AppKit auto-sizing item 3 was trying to eliminate by dropping
+  `NSHostingController`. Fixed: `hostingView.translatesAutoresizingMaskIntoConstraints = true` on
+  both panels' hosting views, so only this file's own `setFrame` calls ever move them.
+- Current state: `bash Tools/test.sh` 308/308 (unaffected — Mac-only files). `swiftc -parse`
+  clean. `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: no drift. Re-dispatching Mac
+  CI.
+- Next steps: Mac CI, look at the five new snapshots, final report.
+- Blockers: none.
+
 ## 2026-12-27 17:30 — window lane — PM fix round 1: items 1-14 (AppKit defects CI can't see)
 - What changed (PM review of 59752f8, 15 items):
   1. `openAsWindow` always uses the popover's place, never a saved position (that's launch-only);
