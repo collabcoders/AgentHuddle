@@ -1,0 +1,97 @@
+# Agent Huddle
+
+A small Mac menu-bar app that shows what your [Hermes](https://hermes-agent.nousresearch.com/docs) agents are doing, and lets you answer them without opening Slack.
+
+<p align="center">
+  <img src="docs/images/agent-live.png" width="344" alt="A PM agent at work: status line, progress bar and its latest steps">
+  &nbsp;&nbsp;
+  <img src="docs/images/question-live.png" width="357" alt="An agent asking which hook to use, with three answers to pick from">
+</p>
+
+<p align="center"><em>Left: a PM working on a real project. Right: an agent asking a question (demo team).</em></p>
+
+## What it does
+
+- **One row per project.** Each row shows the PM's status and progress. Click it to see the whole team, then an agent to see its steps.
+- **Questions answered in place.** Pick an option or type your own answer.
+- **Allow or deny commands.** You see the command first. A long one has to be opened in full before Allow works.
+- **Tells you when it matters.** One sound and notification when an agent needs you, a different sound when one finishes.
+- **Arrow** jumps to the agent's Slack thread. **X** crosses a row off; it comes back when that agent starts new work or needs you.
+
+<p align="center">
+  <img src="docs/images/list.png" width="340" alt="The project list with working, failed and idle rows">
+  &nbsp;&nbsp;
+  <img src="docs/images/permission.png" width="340" alt="An agent asking permission to run a command, with Allow and Deny buttons">
+</p>
+
+<p align="center"><em>The project list, and a permission request (demo team).</em></p>
+
+## Floating window
+
+Click the window icon next to the X to break the panel off the menu bar. It stays above your other apps, and you can drag it anywhere by its header.
+
+Minimize it and only the agent's robot is left on screen. It jumps while the agent works, stands still when the agent is done, and shows a **?** when one needs you. Click it to open the window again.
+
+<p align="center">
+  <img src="docs/images/robot-working.png" width="140" alt="The robot of a working agent">
+  &nbsp;&nbsp;
+  <img src="docs/images/robot-asks.png" width="140" alt="The robot with a question mark badge">
+</p>
+
+## Run it
+
+You need macOS 14 or later and Xcode.
+
+```bash
+git clone https://github.com/collabcoders/AgentHuddle.git
+```
+
+```bash
+cd AgentHuddle && bash Tools/run-app.sh
+```
+
+The panel opens at the top right of the screen with a built-in demo team, so you can try everything before connecting. There is no Dock icon: use the robot in the menu bar or ⌃⌥A.
+
+To open the demo on a specific screen, add `question`, `permission`, `queue`, `long` or `empty`:
+
+```bash
+bash Tools/run-app.sh question
+```
+
+## Connect your own team
+
+1. Install the feed on the machine that runs Hermes: copy `Server/huddle/dashboard/` to `plugins/huddle/dashboard/` in your Hermes home, and add `huddle` to `plugins.enabled` in the Hermes config. The feed's file paths are set at the top of `feed_core.py` and assume a Hermes home of `/opt/data`.
+2. Set `dashboard.sessions: gateway` in the Hermes config and restart the dashboard. Without it the app can't see questions.
+3. In the app, open Settings (the gear), paste your dashboard URL and click **Sign in**. Your browser opens the dashboard's own sign-in page.
+
+The feed is read-only and never sends command text or command output. Your sign-in is kept in the Mac's Keychain.
+
+Sign-in messages and what they mean are in [RUN_LOCAL.md](RUN_LOCAL.md).
+
+## Keys
+
+- **⌃⌥A**: open the panel, or minimize the floating window
+- **1–3**: pick an answer
+- **↩**: send the answer, or allow
+- **D**: deny
+- **← →**: move between waiting requests
+- **Esc**: close the panel, or minimize the floating window
+
+## Code
+
+- `Agent Huddle/`: the app (Swift, SwiftUI and AppKit)
+- `Server/huddle/`: the read-only Hermes dashboard plugin (Python)
+- `Tools/`: run, test and project scripts
+- `docs/design/`: design notes and the feed format
+
+```bash
+bash Tools/test.sh
+```
+
+```bash
+bash Tools/test-server.sh
+```
+
+## Credits
+
+The look is ported from [ahmeddwaheed/agent-huddle](https://github.com/ahmeddwaheed/agent-huddle) (MIT). Its license is in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-27 — PM (Johnny5), README
+- What changed: `README.md` added, images in `docs/images/`. `agent-live.png` and `question-live.png` are Johnny's own screenshots, unedited; the other four are CI snapshots of the demo team (run 52138796450; `permission.png` cropped at a card edge).
+- Current state: docs only, no code touched.
+- Next steps: re-export the four snapshots when those screens change.
+- Blockers: none.
+
 ## 2026-12-27 — PM (Johnny5), floating window landed
 - What changed: lane `window` merged. The panel breaks off the tray into a window above all apps, minimizes to the agent's robot, and returns to the tray on close.
 - Current state: Mac CI on the merged code green (run 52138796450, 452 tests, 0 failures); Linux 308 tests; QA and UI/UX reviews: LAND, no blockers. The harness `build` gate cannot run on this box, the Mac run replaces it.
