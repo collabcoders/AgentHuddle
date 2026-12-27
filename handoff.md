@@ -11,6 +11,19 @@
 
 ## Log
 
+## 2026-12-27 17:52 — window lane — PM fix round 1c: Mac CI round 2 (same 2 failures persisted)
+- What changed: Mac CI round 2 (run 52137381514, `1ce0bca`) — `translatesAutoresizingMaskIntoConstraints`
+  did NOT stop it; the same two tests still landed on 596pt. `NSHostingView`'s auto-resize hook
+  runs independent of that flag (it reports SwiftUI's own ideal size through
+  `intrinsicContentSize`, not through Auto Layout constraint participation). Fixed for real this
+  time: `HuddleHostingView` overrides `intrinsicContentSize` to report `NSView.noIntrinsicMetric`
+  on both axes — nothing left to auto-resize to. `HuddleRoot`'s own content-height reporting
+  (`TotalHeightKey`/`contentHeightChanged`) is a separate SwiftUI-preference mechanism, untouched
+  by this.
+- Current state: `bash Tools/test.sh` 308/308 (unaffected — Mac-only file). Re-dispatching Mac CI.
+- Next steps: Mac CI, snapshots, final report.
+- Blockers: none.
+
 ## 2026-12-27 17:45 — window lane — PM fix round 1b: Mac CI round 1 fixes (3 test failures)
 - What changed: Mac CI round 1 (run 52137000722, `9f5c862`) BUILT clean, 451 tests, only 3
   failures: `testModePersistsAcrossControllerInstancesViaSettings` was simply stale (it expected

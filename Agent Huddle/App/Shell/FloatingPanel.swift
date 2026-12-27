@@ -125,6 +125,16 @@ final class HuddleHostingView<Content: View>: NSHostingView<Content> {
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Otherwise `NSHostingView` reports SwiftUI's own ideal size here and keeps nudging its
+    /// window to match it the moment it lays out for real — the exact auto-sizing this whole
+    /// file exists to avoid. Reporting "no intrinsic size" leaves every frame decision to this
+    /// controller's own `setFrame` calls; `HuddleRoot`'s own content-height reporting (the
+    /// `TotalHeightKey` SwiftUI preference `contentHeightChanged` reads) is unaffected — that is
+    /// a separate, explicit mechanism, not tied to this property at all.
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
+    }
 }
 
 // MARK: - The panel itself
