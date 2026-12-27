@@ -225,6 +225,8 @@ final class FloatingPanelController {
     /// Always `popoverFrame` — never a saved position, which is for launch only (`restoreOnLaunch`).
     func openAsWindow(popoverFrame: CGRect) {
         iconFrameAtExpand = nil
+        // The popover's height is the right one until the window reports its own.
+        if popoverFrame.height.isFinite, popoverFrame.height > 0 { lastContentHeight = popoverFrame.height }
         presentWindow(at: PanelPlacement.clamp(popoverFrame, to: screens()))
     }
 

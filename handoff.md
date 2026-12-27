@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2026-12-27 — PM (Johnny5), break-off height
+- What changed: the window keeps the popover's height at break-off until its content reports its own (it shrank to 400 pt for a moment). One test.
+- Current state: PM review of fix round 1 done; CI and the landing reviews run on this commit.
+- Next steps: merge, push.
+- Blockers: none.
+
 ## 2026-12-27 18:08 — window lane — PM fix round 1 DONE: CI green, all 15 items, snapshots checked
 - What changed: nothing further — this entry records the final state. All 15 PM-review items
   from `window-fix1.md` are done (see the 17:30 entry for the per-item breakdown, plus 17:45/

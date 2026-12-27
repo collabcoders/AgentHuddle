@@ -257,6 +257,13 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertEqual(controller.currentWindowPanel?.frame.height, 550)
     }
 
+    func testBreakOffKeepsThePopoverHeightUntilTheContentReportsItsOwn() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 596))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 596)
+    }
+
     func testNonFiniteOrNonPositiveHeightsAreIgnored() {
         let controller = makeController()
         controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 400, width: 340, height: 400))
