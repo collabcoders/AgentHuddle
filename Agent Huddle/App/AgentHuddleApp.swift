@@ -427,7 +427,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Already open again (closed and reopened quickly): keep its anchor and polling rate.
         guard !popover.isShown else { return }
         panelAnchor.release()
-        guard panelController.mode == .closed else { return }
+        guard PanelPlacement.popoverDidCloseShouldHaltPolling(mode: panelController.mode) else { return }
         store.setPanelOpen(false)
     }
 

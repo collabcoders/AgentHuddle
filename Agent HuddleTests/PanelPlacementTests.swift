@@ -232,4 +232,10 @@ final class PanelPlacementTests: XCTestCase {
         XCTAssertEqual(PanelPlacement.launchAction(mode: .window, opensPanel: true), .showWindow)
         XCTAssertEqual(PanelPlacement.launchAction(mode: .icon, opensPanel: true), .showIcon)
     }
+
+    func testPopoverDidCloseOnlyHaltsPollingWhenActuallyClosed() {
+        XCTAssertTrue(PanelPlacement.popoverDidCloseShouldHaltPolling(mode: .closed))
+        XCTAssertFalse(PanelPlacement.popoverDidCloseShouldHaltPolling(mode: .window))
+        XCTAssertFalse(PanelPlacement.popoverDidCloseShouldHaltPolling(mode: .icon))
+    }
 }

@@ -11,6 +11,35 @@
 
 ## Log
 
+## 2026-12-27 16:50 — window lane — step 5: snapshots + Mac-only controller tests
+- What changed: `App/SnapshotRunner.swift` — 5 new screens (item 8): `window` (the list, with
+  the window-mode header via `huddlePanelSurface`), `icon-working`/`icon-working-top` (frozen at
+  ground / at the top of the jump via the new `huddleFreezeAtJumpTop` env value), `icon-done`,
+  `icon-asks` — all four icon screens render `MascotIcon` directly (no `HuddleRoot` chrome) on a
+  mid-grey background with margin, per the brief, so a clipped robot would be visible.
+  `Core/Rules/PanelPlacement.swift` gained `popoverDidCloseShouldHaltPolling(mode:)` (the
+  `popoverDidClose`-fires-after-break-off gotcha, now a pure/Linux-tested decision instead of an
+  inline check); `App/Shell/FloatingPanel.swift` gained `currentWindowPanel`/`currentIconPanel`
+  test-only introspection. New `Agent HuddleTests/FloatingPanelControllerTests.swift` (Mac-only,
+  `#if canImport(HuddleCore)` split like `SnapshotRunnerTests`): panel properties (styleMask,
+  level, collectionBehavior, `canBecomeKey`/`canBecomeMain`, the icon's transparency), the full
+  mode cycle (closed, window, icon, window, closed), `onModeChanged` firing on every transition,
+  mode persisting across controller instances via `AppSettings`, the "window never moved since
+  opened from icon" exact-icon-restore case, `setPanelOpen` kept true after a late
+  `popoverDidClose` (now expressed through the new pure function), Esc/hot-key decisions against
+  real (never shown) controller state. Every controller in this file gets no-op
+  `showPanel`/`hidePanel`/`makeKeyAndFront` closures and a throwaway-suite `AppSettings` — never
+  a real window on screen, never `.standard`.
+- Current state: `bash Tools/test.sh` 306/306 (was 305; +1 Linux-visible
+  `testPopoverDidCloseOnlyHaltsPollingWhenActuallyClosed`; `FloatingPanelControllerTests` itself
+  is Mac-only, outside the Linux-compiled `HuddleCore` package). `swiftc -parse` clean on all
+  touched files. `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: the new test file
+  registered, no other drift.
+- Next steps: Mac CI (first real compile of the whole feature — build + test + snapshots),
+  download and look at every new PNG, fix whatever CI finds, `RUN_LOCAL.md`/`MEMORY.md` updates,
+  final report.
+- Blockers: none.
+
 ## 2026-12-27 16:40 — window lane — step 4: app delegate wiring
 - What changed: `App/AgentHuddleApp.swift` — constructs `FloatingPanelController` alongside
   `HuddleStore`, wires `store.openAsWindow`/`minimizeWindow`/`windowDragEnded`/

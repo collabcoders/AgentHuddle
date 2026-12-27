@@ -136,6 +136,11 @@ final class FloatingPanelController {
     /// monitor reads this for its first-responder check (W8: "keys only act when the window is
     /// expanded and is key").
     var keyEventWindow: NSWindow? { mode == .window ? windowPanel : nil }
+    /// Test-only introspection (`FloatingPanelControllerTests`): the real panels this controller
+    /// built, without ever putting them on screen (`showPanel`/`hidePanel`/`makeKeyAndFront` are
+    /// no-ops in a test).
+    var currentWindowPanel: NSPanel? { windowPanel }
+    var currentIconPanel: NSPanel? { iconPanel }
 
     func startObservingScreenChanges() {
         guard screenObserver == nil else { return }

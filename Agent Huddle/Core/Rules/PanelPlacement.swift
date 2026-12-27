@@ -196,6 +196,14 @@ public enum PanelPlacement {
         }
     }
 
+    /// `NSPopoverDelegate.popoverDidClose` fires right after `breakOffToWindow`'s own
+    /// `performClose` (the popover closing itself is how the break-off works) — by then the
+    /// window (or icon) is already the active surface, and must keep polling at the fast
+    /// (panel-open) rate. Only an ACTUAL close (mode is `.closed`) should halt it.
+    public static func popoverDidCloseShouldHaltPolling(mode: PanelMode) -> Bool {
+        mode == .closed
+    }
+
     // MARK: - Private helpers
 
     private static func isFinite(_ rect: CGRect) -> Bool {
