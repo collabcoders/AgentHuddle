@@ -35,6 +35,15 @@ variable if you want to force it) — nothing is signed in yet, and nothing on y
 Keychain, a notification permission prompt) is touched until you actually save a dashboard URL
 in Settings (see "Sign in for real" below).
 
+Click the window icon just before the X in the header to break the panel off into its own
+floating window that stays above every other app and can be dragged anywhere by its header; click
+the minus that replaces it there to shrink the window down to just the working agent's robot
+(jumping while it works, still once it is done, with a small "?" badge if it needs you), and
+clicking that robot expands the window again. Closing either the window or the icon (the X, Esc,
+or ⌃⌥A while it has focus) puts the panel away entirely, but the app keeps running and the tray
+icon still opens it — next launch reopens exactly whichever of the three (tray, window, icon) you
+left it in.
+
 **Signing (r4 integration item 6):** the build above is unsigned
 (`CODE_SIGNING_ALLOWED=NO`, same as CI). `run-app.sh` then code-signs the built app itself, so
 macOS treats it as the SAME app across rebuilds instead of a brand-new one each time (which would

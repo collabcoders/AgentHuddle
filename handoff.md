@@ -11,6 +11,22 @@
 
 ## Log
 
+## 2026-12-27 17:10 — window lane — DONE: CI green on final SHA, RUN_LOCAL.md/MEMORY.md updated
+- What changed: `RUN_LOCAL.md` section 3 gained three plain sentences on break off (the window
+  button), minimize (the robot icon), and close (X/Esc/⌃⌥A, reopens exactly how it was left).
+  `MEMORY.md` gained a durable architecture entry for the whole feature (`PanelPlacement`/
+  `MascotRules`/`FloatingPanel(Controller)`/the header drag areas/`RobotAvatar`'s jump params)
+  plus the `maskImage` KVC gotcha this lane hit on real Mac CI. No code changes this step.
+- Current state: Mac CI green on `416fd14` (run 52134433982): `Executed 438 tests, with 0
+  failures` (base 381 + 57 this lane added). `bash Tools/test.sh` 306/306 on Linux throughout.
+  Every new snapshot (`window`, `icon-working`, `icon-working-top`, `icon-done`, `icon-asks`)
+  looked at with `vision_analyze`: all clean (minimize button in the window header, correct
+  content, robots fully visible/coloured/dimmed correctly, the jump-top pose clearly separated
+  from its shadow, the "?" badge unclipped, grey background filling edge-to-edge after the one
+  fix this lane made).
+- Next steps: none for this lane; report follows for the PM's review of the diff.
+- Blockers: none.
+
 ## 2026-12-27 17:03 — window lane — CI GREEN (run 52133880925), icon background fix
 - What changed: Mac CI round 3 (run 52133880925, `6d18b30`) is GREEN: `Executed 438 tests, with
   0 failures` (base 381 + 57 this lane added: 12 `MascotRulesTests`, 28 `PanelPlacementTests`,
