@@ -130,7 +130,7 @@ final class HuddleHostingView<Content: View>: NSHostingView<Content> {
     /// window to match it the moment it lays out for real — the exact auto-sizing this whole
     /// file exists to avoid. Reporting "no intrinsic size" leaves every frame decision to this
     /// controller's own `setFrame` calls; `HuddleRoot`'s own content-height reporting (the
-    /// `TotalHeightKey` SwiftUI preference `contentHeightChanged` reads) is unaffected — that is
+    /// `onGeometryChange` that ends up in `contentHeightChanged`) is unaffected — that is
     /// a separate, explicit mechanism, not tied to this property at all.
     override var intrinsicContentSize: NSSize {
         NSSize(width: NSView.noIntrinsicMetric, height: NSView.noIntrinsicMetric)
@@ -375,7 +375,10 @@ final class FloatingPanelController {
             .environment(\.huddlePanelSurface, .window)
             // Pinned to the top: a frame that lags the content by one tick (AppKit/SwiftUI
             // never perfectly in lockstep) never shows the content centred in the gap instead.
-            .frame(maxHeight: .infinity, alignment: .top)
+            // `minHeight: 0` is what makes the pin hold when the window is the SHORTER of the two:
+            // without it this frame grows to its content's height and the hosting view centres the
+            // overflow, cutting off the header as well as the bottom.
+            .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
             .background(HuddleVisualEffect(cornerRadius: Self.cornerRadius))
             .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
         let hostingView = HuddleHostingView(rootView: root)

@@ -29,10 +29,9 @@ struct HuddleRoot: View {
         // just the scroll content) to keep its top edge put through `PanelPlacement
         // .heightChanged` — the popover is unaffected (`FloatingPanelController` is the only
         // reader, and only acts while `surface == .window`).
-        .background(GeometryReader { geo in
-            Color.clear.preference(key: TotalHeightKey.self, value: geo.size.height)
-        })
-        .onPreferenceChange(TotalHeightKey.self) { height in
+        .onGeometryChange(for: CGFloat.self) { geo in
+            geo.size.height
+        } action: { height in
             if surface == .window { store.windowContentHeightChanged(height) }
         }
     }
@@ -180,12 +179,6 @@ struct HuddleRoot: View {
 private struct HeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
-}
-
-/// The whole panel's own total height (not just the scroll content) — see `HuddleRoot.body`.
-private struct TotalHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 /// Item 9: the content's bottom-edge Y in the scroll view's own coordinate space; only the
