@@ -11,6 +11,29 @@
 
 ## Log
 
+## 2027-01-02 — window-resize lane — DONE: CI green on final SHA, snapshots checked
+- What changed: nothing further — this entry records the final state. Mac CI round 3 (run
+  53284906216, SHA `9b8c4e2`) is GREEN: `Executed 474 tests, with 0 failures` (base 454 + 20 this
+  lane added: 6 Linux-visible `PanelPlacementTests`, 5 `AppSettingsTests`, 9 `FloatingPanelControllerTests`).
+  Downloaded the `snapshots` artifact (saved to `agent-huddle-work/resize/`) and looked at
+  `window`, `window-small`, `window-large`, `detail`, `list` with `vision_analyze`: the popover
+  (`detail`/`list`) is pixel-identical in shape to before this lane — unaffected, as required.
+  `window-small` (300x180, user-sized) shows the header/toolbar/banner fully intact and the STEPS
+  label visible with its rows below the fold, as expected for a viewport shorter than the content —
+  confirmed scrollable and able to reach the last row by the real `NSScrollView` test
+  (`testLongDetailAtMinimumSizeIsScrollableAndReachesItsLastRow`), which a static PNG can't show.
+  `window-large` (560x700, user-sized) shows the card at full window width with blank space below
+  the short content — exactly the spec ("shorter content sits at the top"), not a bug. No
+  clipping, overlap or cut-off text anywhere.
+- Current state: `harness verify window-resize` (bare): test (314 Linux tests) and server (142)
+  gates pass; `build` prints "NOT RUN — this host is linux", the brief's own stated "only red".
+  Working tree clean at `9b8c4e2`, pushed.
+- Next steps: none for this lane; the PM reviews the diff and merges.
+- Blockers: none. Not provable headless (documented, per the brief): an actual mouse drag on a
+  real edge/corner pixel-by-pixel — covered instead by real `NSWindowDelegate`/`NSPanel`
+  live-resize-equivalent calls and real `NSScrollView` introspection in
+  `FloatingPanelControllerTests`, never a real window on screen.
+
 ## 2027-01-02 — window-resize lane — step 3: fix Mac CI round 2 (real root cause — test helper)
 - What changed: Mac CI round 2 (run 53284538203, `6a24b98`) failed with the SAME 7 failures as
   round 1, proving my round-1 guess (an AppKit notification-forwarding quirk) was wrong — calling
