@@ -11,6 +11,31 @@
 
 ## Log
 
+## 2027-01-02 — installer lane — step 1: app icon (Pillow) + asset catalog wiring
+- What changed: `Tools/installer/make_icon.py` (Pillow, Linux) draws the app's robot — same
+  proportions as `RobotAvatar` in `Agent Huddle/UI/Components.swift` (body, two eyes, mouth, two
+  legs), `robotPalette[0]` blue, standing still — on an 824x824 rounded-square tile (radius 185,
+  `huddleBackground` dark grey with a subtle vertical gradient) centred on a 1024 transparent
+  canvas; drawn at 4x and downsampled. Writes all ten mac `AppIcon.appiconset` sizes (16-512,
+  1x/2x) from one 1024 master. New `Agent Huddle/Assets.xcassets/Contents.json` (catalog) and
+  `AppIcon.appiconset/Contents.json` (standard mac image list). `Tools/gen_xcodeproj.py`:
+  `RESOURCE_FOLDERS = ["Assets.xcassets"]`, registered as ONE `folder.assetcatalog` file
+  reference (not a plain `folder`) in the app group and the app target's Resources phase;
+  `walk()` now also excludes any `*.xcassets`-suffixed dir generically, not just the named one;
+  app settings gained `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;`. `MARKETING_VERSION` bumped
+  to `0.2.0`. Looked at the rendered icon with `vision_analyze` at 1024/128/32px (first pass was
+  too small/plugin-like — body height bumped from 0.34x to 0.46x of the canvas, leg corner radius
+  softened from a near-square 1pt-equivalent to 0.18x the leg width); final pass: well centred, no
+  clipping, face legible down to 32px.
+- Current state: `python3 Tools/gen_xcodeproj.py` + `pbxcheck.py`: 0 dangling refs, 0 missing file
+  refs, app target lists `Assets.xcassets` as a resource, no other drift. `bash Tools/test.sh`
+  308/308 (unaffected — Python/resource-only change). `bash Tools/test-server.sh` unaffected, not
+  yet re-run this step.
+- Next steps: `Tools/make-installer.sh` (build, sign, verify, dmgbuild), `Tools/installer/`
+  (dmg_settings.py, background.png via make_background.py), `.github/workflows/installer.yml`,
+  docs, then dispatch CI on this branch.
+- Blockers: none.
+
 ## 2027-01-02 — PM (Johnny5), server test environment
 - What changed: `Tools/test-server.sh` also installs `ruamel.yaml`. A Hermes update made its redactor import it, so one server test failed on the VPS. Test environment only: the live feed runs in Hermes' own Python, where the redactor loads (checked).
 - Current state: server tests green again. Lane `installer` (drag-to-Applications disk image) is in progress.

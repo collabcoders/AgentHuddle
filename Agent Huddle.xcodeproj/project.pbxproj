@@ -95,6 +95,7 @@
 		B18C90332DF89EC275597B52 /* RowTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F18C90332DF89EC275597B52 /* RowTextTests.swift */; };
 		B1CDAC0611A987B4F28F48A1 /* SnapshotRunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1CDAC0611A987B4F28F48A1 /* SnapshotRunnerTests.swift */; };
 		B11E21B7DDA442921E66936E /* StoreRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F11E21B7DDA442921E66936E /* StoreRulesTests.swift */; };
+		B2DBCFED624B204DBC4EB49A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F2DBCFED624B204DBC4EB49A /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -198,6 +199,7 @@
 		F18C90332DF89EC275597B52 /* RowTextTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowTextTests.swift; sourceTree = "<group>"; };
 		F1CDAC0611A987B4F28F48A1 /* SnapshotRunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotRunnerTests.swift; sourceTree = "<group>"; };
 		F11E21B7DDA442921E66936E /* StoreRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreRulesTests.swift; sourceTree = "<group>"; };
+		F2DBCFED624B204DBC4EB49A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -239,6 +241,7 @@
 		6158358ADEF5AC70E36F46B4 /* Agent Huddle */ = {
 			isa = PBXGroup;
 			children = (
+				F2DBCFED624B204DBC4EB49A /* Assets.xcassets */,
 				61835611D8B2B34A47EAC449 /* App */,
 				6166941B0847C3F4F11D031F /* Core */,
 				61B04E7249B9D80D1B67DDFF /* UI */,
@@ -571,6 +574,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B2DBCFED624B204DBC4EB49A /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -784,6 +788,7 @@
 		AF0000000000000000000003 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -801,7 +806,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle;
 				PRODUCT_MODULE_NAME = Agent_Huddle;
 				PRODUCT_NAME = "Agent Huddle";
@@ -813,6 +818,7 @@
 		AF0000000000000000000004 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "-";
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
@@ -830,7 +836,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle;
 				PRODUCT_MODULE_NAME = Agent_Huddle;
 				PRODUCT_NAME = "Agent Huddle";
@@ -847,7 +853,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
@@ -864,7 +870,7 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 0.1.0;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.collabcoders.AgentHuddle.tests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;

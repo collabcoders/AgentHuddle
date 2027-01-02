@@ -28,9 +28,10 @@ MODULE = "Agent_Huddle"
 BUNDLE_ID = "com.collabcoders.AgentHuddle"
 TEAM = "599267FNH5"
 DEPLOYMENT_TARGET = "14.0"
-MARKETING_VERSION = "0.1.0"
-# Folders (relative to the app folder) that ship inside the app bundle as-is.
-RESOURCE_FOLDERS = []
+MARKETING_VERSION = "0.2.0"
+# Folders (relative to the app folder) that ship inside the app bundle as-is. An entry ending in
+# `.xcassets` becomes a single `folder.assetcatalog` file reference instead of a plain `folder`.
+RESOURCE_FOLDERS = ["Assets.xcassets"]
 
 PROJECT, MAIN_GROUP, PRODUCTS_GROUP = "AA0000000000000000000001", "AA0000000000000000000002", "AA0000000000000000000003"
 APP_PRODUCT, TEST_PRODUCT = "AB0000000000000000000001", "AB0000000000000000000002"
@@ -61,7 +62,10 @@ def walk(top):
         if rel in skip:
             subdirs[:] = []
             continue
-        subdirs[:] = sorted(d for d in subdirs if not d.startswith(".") and os.path.join(rel, d) not in skip)
+        subdirs[:] = sorted(
+            d for d in subdirs
+            if not d.startswith(".") and not d.endswith(".xcassets") and os.path.join(rel, d) not in skip
+        )
         dirs.append(rel)
         for n in sorted(names):
             if n.endswith(".swift"):
@@ -116,7 +120,8 @@ def main():
         w("\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = %s; sourceTree = \"<group>\"; };" % (oid("F1", f), n, q(n)))
     for r in resources:
         n = os.path.basename(r)
-        w("\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = folder; path = %s; sourceTree = \"<group>\"; };" % (oid("F2", r), n, q(n)))
+        file_type = "folder.assetcatalog" if n.endswith(".xcassets") else "folder"
+        w("\t\t%s /* %s */ = {isa = PBXFileReference; lastKnownFileType = %s; path = %s; sourceTree = \"<group>\"; };" % (oid("F2", r), n, file_type, q(n)))
     w("/* End PBXFileReference section */")
     w("")
 
@@ -336,6 +341,7 @@ def main():
         "ENABLE_APP_SANDBOX = NO;",
         "ENABLE_HARDENED_RUNTIME = YES;",
         "GENERATE_INFOPLIST_FILE = YES;",
+        "ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;",
         "INFOPLIST_KEY_CFBundleDisplayName = %s;" % q(APP),
         "INFOPLIST_KEY_LSApplicationCategoryType = \"public.app-category.developer-tools\";",
         "INFOPLIST_KEY_LSUIElement = YES;",
