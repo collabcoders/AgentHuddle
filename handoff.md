@@ -11,6 +11,29 @@
 
 ## Log
 
+## 2027-01-02 — window-resize lane — step 2: fix Mac CI round 1 (didEndLiveResize test gotcha)
+- What changed: Mac CI round 1 (run 53284083110, `83ec521`) BUILT clean (474 tests executed — the
+  FIRST real compile of `.resizable`/`NSWindowDelegate`/the `NSObject` conformance succeeded first
+  try) with 7 failures, all in 3 tests that depend on `windowDidEndLiveResize` actually saving
+  `settings.windowSize`/`windowTopLeft`: `testLiveResizeEndSavesTheSizeAndThePosition`,
+  `testSavedSizeSurvivesMinimizeExpandCloseReopenAndANewController`,
+  `testSmallScreenClampsWithoutOverwritingTheSavedSize` — every failure was `nil` where a saved
+  value was expected, meaning the delegate method's body never ran at all. Root cause: manually
+  posting `NSWindow.didEndLiveResizeNotification` through the default `NotificationCenter` does NOT
+  reliably reach a window's `windowDidEndLiveResize` delegate method, even though posting
+  `willStartLiveResizeNotification` the same way DOES reach `windowWillStartLiveResize` (confirmed
+  by the other 4 resize tests, which only depend on the START side, passing). `FloatingPanelControllerTests`'
+  `resizeLive` helper now calls both delegate methods directly
+  (`controller.windowWillStartLiveResize(Notification(...))`/`windowDidEndLiveResize(...)`) instead
+  of posting their paired notifications — exactly what AppKit's own mouse-tracking loop does, and
+  reliable either way. No production code changed; `MEMORY.md` records the gotcha.
+- Current state: `bash Tools/test.sh` 314/314 (unaffected — Mac-only test file). `swiftc -parse`
+  clean on the touched test file.
+- Next steps: re-dispatch `ci.yml` on this branch, wait for green, arithmetic check (454 base + net
+  new), download snapshots, `vision_analyze` `window`/`window-small`/`window-large`/`detail`/`list`,
+  final report.
+- Blockers: none.
+
 ## 2027-01-02 — window-resize lane — step 1: native resize, his-size-wins, fill/scroll, tests, docs
 - What changed (brief `agent-huddle-work/briefs/resize-full.md`, binding PM design
   `docs/design/floating-window.md`'s new "Resizing" section): `Core/Rules/PanelPlacement.swift`

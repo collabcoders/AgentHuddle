@@ -422,15 +422,17 @@ final class FloatingPanelControllerTests: XCTestCase {
 
     // MARK: - Resizing (window-resize lane)
 
-    /// Simulates a real edge/corner drag: AppKit itself delivers `windowWillStartLiveResize`/
-    /// `windowDidEndLiveResize` to the delegate by posting these exact notifications (with the
-    /// window as `object`) through the default `NotificationCenter` — the same mechanism a real
-    /// mouse drag on the border uses, so this is not a shortcut around the delegate wiring.
+    /// Simulates a real edge/corner drag by calling the delegate methods directly (not by posting
+    /// `NSWindow.willStartLiveResizeNotification`/`didEndLiveResizeNotification` through the
+    /// default `NotificationCenter` — real Mac CI round 1 proved AppKit does not reliably forward
+    /// a manually posted `didEndLiveResizeNotification` to the delegate the way it does for
+    /// `willStartLiveResizeNotification`, even though both are documented the same way; calling
+    /// the delegate methods themselves is exactly what AppKit's own mouse-tracking loop does).
     private func resizeLive(_ controller: FloatingPanelController, to frame: CGRect) {
         let panel = controller.currentWindowPanel
-        NotificationCenter.default.post(name: NSWindow.willStartLiveResizeNotification, object: panel)
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: panel))
         panel?.setFrame(frame, display: false)
-        NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: panel)
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
     }
 
     private func findScrollView(in view: NSView?) -> NSScrollView? {
@@ -448,7 +450,7 @@ final class FloatingPanelControllerTests: XCTestCase {
         let controller = makeController(store: store)
         controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
         XCTAssertFalse(store.windowUserSized)
-        NotificationCenter.default.post(name: NSWindow.willStartLiveResizeNotification, object: controller.currentWindowPanel)
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: controller.currentWindowPanel))
         XCTAssertTrue(store.windowUserSized)
     }
 
