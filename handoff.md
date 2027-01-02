@@ -11,6 +11,29 @@
 
 ## Log
 
+## 2027-01-02 — installer lane — DONE: both workflows green on final SHA, artifacts checked
+- What changed: nothing further — this entry records the final state. `installer.yml` (run
+  53272977254) and `ci.yml` (run 53272987432), both dispatched on `9c28c29` (the `__file__` fix),
+  came back green: `installer.yml` — build (universal, ad hoc signed, never touched the Keychain),
+  `hdiutil verify` valid, `/Applications` link present, inner app signature verified, the Release
+  build (first one this app has ever run) stayed up 8s headless and produced all 20 snapshots,
+  icon rendered with `sips`; `ci.yml` — `Executed 452 tests, with 0 failures` (unchanged from
+  base — this lane added no Swift tests), server plugin tests, app-opens, Linux `pbxproj`
+  generator drift check all green. DMG: `dist/Agent-Huddle-0.2.0.dmg`, 1,706,582 bytes (~1.63 MB),
+  `lipo -archs`: `x86_64 arm64`. dmgbuild `1.6.7` (pinned, via `uv run --no-project`). Downloaded
+  the `dmg`/`icon-preview`/`snapshots` artifacts, saved to
+  `/opt/data/projects/agent-huddle-work/installer/` (DMG, `icon-preview.png`, `snapshots/`).
+  `vision_analyze`: the CI-compiled icon (extracted from the real `.icns` with `sips`, not just
+  the source PNG) matches the design with no asset-catalog corruption at 256px downscaled to
+  128/32; `Tools/installer/background.png` is a flat plain grey with one arrow, no text; a sample
+  UI snapshot (`list.png`) renders cleanly.
+- Current state: `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: no drift on this head.
+  `harness verify installer` (bare): test 308/308, server (142, via the full suite) pass, `build`
+  prints "NOT RUN — this host is linux" as expected. Working tree clean at `9c28c29`.
+- Next steps: none for this lane; the PM removes the `push: branches: [harness/**/installer]`
+  trigger from `installer.yml` at merge time and reviews the diff.
+- Blockers: none.
+
 ## 2027-01-02 — installer lane — step 3: fix dmgbuild `__file__` crash (CI round 1)
 - What changed: CI round 1 (run 53272333872, `d08757e`) failed at the "Build the DMG" step:
   `dmg_settings.py` computed its own directory with `os.path.dirname(os.path.abspath(__file__))`,
