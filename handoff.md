@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2027-01-02 — PM (Johnny5), installer merged
+- What changed: merged lane `installer` (0.2.0: app icon, `Tools/make-installer.sh`, `installer.yml`). On top: the script quits a running copy before opening the disk image, because the app has no Quit command and Finder will not replace a running app; README corrected to match; lane-only push trigger removed from `installer.yml` (manual dispatch only).
+- Current state: lane CI and installer runs green on 9c28c29. Harness verdict BLOCKED only on the macOS-only `build` gate, which CI covers.
+- Next steps: Johnny builds and installs it on his Mac. That is the first run of the Apple Development signing path (CI signs ad hoc).
+- Blockers: none.
+
 ## 2027-01-02 — PM (Johnny5), installer scope
 - What changed: MEMORY.md records Johnny's answer: the installer is for his own Macs, so no notarization and no public release.
 - Current state: lane `installer` in progress.

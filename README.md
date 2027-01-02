@@ -50,8 +50,7 @@ bash Tools/make-installer.sh
 
 This builds a universal Release copy of the app and opens `Agent-Huddle-<version>.dmg`. Drag
 **Agent Huddle** onto the **Applications** shortcut, then open it from there — not from the DMG
-itself. If a copy is already running, quit it first (the robot in the menu bar, or ⌃⌥A then the
-X) before replacing it.
+itself. The script quits a running copy first, so the new one can replace it.
 
 There is no Dock icon: look for the robot in the menu bar, or press ⌃⌥A.
 

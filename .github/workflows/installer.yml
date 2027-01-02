@@ -8,13 +8,7 @@ name: Installer
 #
 # The repo (and its logs) are PUBLIC: never print an identity name, a token, or a home-folder
 # listing. `--adhoc` below means make-installer.sh never looks up or names a Keychain identity.
-#
-# The `push` trigger below only exists so this lane can dispatch the workflow on its own branch
-# before it reaches main (workflow_dispatch needs the file on the default branch first) — the PM
-# removes it at merge time.
 on:
-  push:
-    branches: ["harness/**/installer"]
   workflow_dispatch:
     inputs:
       hosted:

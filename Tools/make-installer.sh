@@ -148,5 +148,9 @@ echo "$OUT"
 echo "Drag Agent Huddle to Applications"
 
 if [ "$no_open" -eq 0 ]; then
+  # The app has no Quit command, and Finder refuses to replace an app that is running.
+  if pkill -x "Agent Huddle"; then
+    echo "Quit the running copy of Agent Huddle so it can be replaced."
+  fi
   open "$OUT"
 fi
