@@ -2,20 +2,24 @@
 
 Invoked by `Tools/make-installer.sh` as:
 
-    dmgbuild -s Tools/installer/dmg_settings.py -D app=<path to .app> "Agent Huddle" <out.dmg>
+    dmgbuild -s Tools/installer/dmg_settings.py -D app=<path> -D installer_dir=<path> "Agent Huddle" <out.dmg>
 
-`-D app=<path>` is the only thing the shell script passes in (`defines['app']`); everything else
-here is fixed. No AppleScript/Finder scripting anywhere — dmgbuild writes the .DS_Store and the
-volume icon directly.
+`-D app=`/`-D installer_dir=` are the only things the shell script passes in (`defines['app']`/
+`defines['installer_dir']`) — dmgbuild `exec()`s this file without `__file__` being defined, so
+the background image's own directory has to come in as a define, not be derived here. No
+AppleScript/Finder scripting anywhere — dmgbuild writes the .DS_Store and the volume icon
+directly.
 """
 import os
 
 app = defines.get("app")  # noqa: F821 - `defines` is injected by dmgbuild itself
+installer_dir = defines.get("installer_dir")  # noqa: F821
 if not app:
     raise SystemExit("dmg_settings.py needs -D app=<path to Agent Huddle.app>")
+if not installer_dir:
+    raise SystemExit("dmg_settings.py needs -D installer_dir=<path to Tools/installer>")
 
 app_name = os.path.basename(app)
-installer_dir = os.path.dirname(os.path.abspath(__file__))
 
 volume_name = "Agent Huddle"
 format = "UDZO"

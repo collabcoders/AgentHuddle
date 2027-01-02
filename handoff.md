@@ -11,6 +11,21 @@
 
 ## Log
 
+## 2027-01-02 — installer lane — step 3: fix dmgbuild `__file__` crash (CI round 1)
+- What changed: CI round 1 (run 53272333872, `d08757e`) failed at the "Build the DMG" step:
+  `dmg_settings.py` computed its own directory with `os.path.dirname(os.path.abspath(__file__))`,
+  but dmgbuild `exec()`s the settings file without ever setting `__file__` in its namespace —
+  `NameError: name '__file__' is not defined`. Fixed: `installer_dir` now comes in as a second
+  `-D installer_dir=<path>` define from `Tools/make-installer.sh`, read the same way as `-D app=`,
+  instead of being derived inside the settings file.
+- Current state: `bash -n Tools/make-installer.sh` clean. `bash Tools/test.sh` 308/308,
+  `bash Tools/test-server.sh` 142/142 (both unaffected). `harness verify installer` (bare, took
+  the shared build lock itself): test/server gates pass (308 tests, 26 files), `build` prints
+  "NOT RUN — this host is linux" as expected — the brief's own stated "only red".
+- Next steps: push, re-dispatch `installer.yml`, dispatch `ci.yml` on this branch (it doesn't run
+  on lane branches by itself), wait for both green, download artifacts, `vision_analyze` them.
+- Blockers: none.
+
 ## 2027-01-02 — installer lane — step 2: make-installer.sh, dmgbuild settings, CI workflow, docs
 - What changed: `Tools/make-installer.sh` (macOS only, `set -euo pipefail`) — Release universal
   build (`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`, `-destination 'generic/platform=macOS'`,

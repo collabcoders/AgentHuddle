@@ -134,6 +134,7 @@ echo "Building $OUT with dmgbuild…"
 "$UV_BIN" run --no-project --with dmgbuild==1.6.7 -- dmgbuild \
   -s "$BG_DIR/dmg_settings.py" \
   -D app="$APP" \
+  -D installer_dir="$(cd "$BG_DIR" && pwd)" \
   "Agent Huddle" "$OUT"
 
 rm -f "$BG_TIFF"
