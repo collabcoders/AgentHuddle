@@ -325,9 +325,18 @@ final class FloatingPanelController: NSObject {
 
     func windowDidFinishDragging() {
         guard let windowPanel else { return }
+        // It may now be on another screen, with another maximum. Only a window too big for that
+        // screen is moved and shrunk; any other may hang over an edge, as he left it. The saved
+        // size stays what he chose.
+        let available = screens()
+        if let onScreen = PanelPlacement.screen(for: windowPanel.frame, among: available) {
+            windowPanel.maxSize = onScreen.size
+            if windowPanel.frame.width > onScreen.width || windowPanel.frame.height > onScreen.height {
+                windowPanel.setFrame(PanelPlacement.clamp(windowPanel.frame, to: [onScreen]), display: true)
+                windowPanel.invalidateShadow()
+            }
+        }
         settings.windowTopLeft = PanelPlacement.topLeft(of: windowPanel.frame)
-        // It may now be on another screen, with another maximum.
-        if let onScreen = PanelPlacement.screen(for: windowPanel.frame, among: screens()) { windowPanel.maxSize = onScreen.size }
         // A real move invalidates the "didn't move since expand" memory.
         iconFrameAtExpand = nil
     }
@@ -349,6 +358,7 @@ final class FloatingPanelController: NSObject {
             let newFrame = PanelPlacement.clamp(wanted, to: available)
             if let onScreen = PanelPlacement.screen(for: newFrame, among: available) { windowPanel.maxSize = onScreen.size }
             windowPanel.setFrame(newFrame, display: true)
+            windowPanel.invalidateShadow()
             settings.windowTopLeft = PanelPlacement.topLeft(of: newFrame)
         }
         if let iconPanel, mode == .icon {

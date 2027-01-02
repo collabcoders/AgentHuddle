@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2027-01-02 — PM (Johnny5), lane window-resize reviewer fixes
+- What changed: a window too big for the screen it is dragged to is fitted there (saved size kept); the user-sized window shows the normal scroll bar and flashes it when its height changes; the list title truncates before any header button is pushed out. New snapshots for the two most crowded headers at 300 pt.
+- Current state: waiting for CI.
+- Next steps: merge when green.
+- Blockers: none.
+
 ## 2027-01-02 — PM (Johnny5), lane window-resize review fixes
 - What changed: pressing an edge without dragging no longer freezes the window at that size; the maximum size follows the screen the window is dragged to; a window shrunk by a smaller screen gets its saved size back on a bigger one. Three Mac tests added.
 - Current state: waiting for CI and the two reviewers.

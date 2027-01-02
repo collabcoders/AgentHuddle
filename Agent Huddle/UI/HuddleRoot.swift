@@ -168,7 +168,10 @@ struct HuddleRoot: View {
                 })
         }
         .coordinateSpace(name: "huddleScroll")
-        .scrollIndicators(.never)
+        // At his own size the window shows the normal Mac scroll bar, and flashes it whenever the
+        // room changes, so a small window visibly has more below.
+        .scrollIndicators(isUserSizedWindow ? .automatic : .never)
+        .scrollIndicatorsFlash(trigger: isUserSizedWindow ? viewportHeight : 0)
         .frame(height: isUserSizedWindow ? nil : min(contentHeight, 520))
         // User-sized: the body fills whatever is left of the window below the header/lines
         // instead of capping itself at 520 — shorter content still sits at the top (the outer

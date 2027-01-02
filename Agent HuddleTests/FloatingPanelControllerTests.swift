@@ -663,5 +663,32 @@ final class FloatingPanelControllerTests: XCTestCase {
         controller.windowDidFinishDragging()
         XCTAssertEqual(controller.currentWindowPanel?.maxSize, big.size)
     }
+
+    func testDraggingABigWindowToASmallerScreenFitsItThereAndKeepsHisSize() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let controller = FloatingPanelController(settings: settings, store: HuddleStore(settings: settings))
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        let small = CGRect(x: 2560, y: 0, width: 1280, height: 775)
+        controller.screens = { [CGRect(x: 0, y: 0, width: 2560, height: 1415), small] }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 700, height: 1200))
+        controller.currentWindowPanel?.setFrameOrigin(CGPoint(x: 2800, y: -200))
+        controller.windowDidFinishDragging()
+        let frame = controller.currentWindowPanel?.frame ?? .zero
+        XCTAssertEqual(frame.size, CGSize(width: 700, height: 775))
+        XCTAssertTrue(small.contains(frame))
+        XCTAssertEqual(settings.windowSize, CGSize(width: 700, height: 1200))
+    }
+
+    /// A window that fits its screen may hang over an edge, as before.
+    func testDraggingAWindowPartlyOffScreenLeavesItThere() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        controller.currentWindowPanel?.setFrameOrigin(CGPoint(x: -120, y: 100))
+        controller.windowDidFinishDragging()
+        XCTAssertEqual(controller.currentWindowPanel?.frame, CGRect(x: -120, y: 100, width: 340, height: 400))
+    }
 }
 #endif

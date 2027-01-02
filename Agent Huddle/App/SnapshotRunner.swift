@@ -23,6 +23,8 @@ enum SnapshotRunner {
         // User-sized window (window-resize lane): a detail screen rendered at the minimum size
         // (300x180) and at a large size (560x700), proving nothing clips or overlaps at either end.
         "window-small", "window-large",
+        // The two most crowded headers at the minimum width: a two-digit count, and six robots.
+        "window-small-list", "window-small-robots",
     ]
 
     /// Icons are their own tiny content (just the robot, no `HuddleRoot` chrome) — rendered
@@ -32,6 +34,8 @@ enum SnapshotRunner {
     private static let windowSizedScreens: [String: CGSize] = [
         "window-small": CGSize(width: 300, height: 180),
         "window-large": CGSize(width: 560, height: 700),
+        "window-small-list": PanelPlacement.minimumWindowSize,
+        "window-small-robots": PanelPlacement.minimumWindowSize,
     ]
 
     static func run(outputDir: String) {
@@ -128,6 +132,24 @@ enum SnapshotRunner {
     private static func renderUserSizedWindow(name: String, size: CGSize, outputDir: String) -> Bool {
         let store = storeFor(screen: "detail")
         store.windowUserSized = true
+        if let first = store.feed.groups.first, let pm = first.agents.first {
+            let now = Date().timeIntervalSince1970
+            if name == "window-small-list" {
+                let groups = (0..<12).map { HuddleGroup(id: "g\($0)", title: first.title, slackUrl: nil, agents: first.agents) }
+                store.feed = HuddleFeed(version: 1, generatedAt: now, groups: groups)
+                store.route = .list
+            } else if name == "window-small-robots" {
+                let agents = (0..<6).map { index in
+                    HuddleAgent(
+                        id: "a\(index)", groupId: first.id, role: pm.role, title: pm.title, statusLine: pm.statusLine,
+                        state: pm.state, progress: pm.progress, steps: pm.steps, terminal: nil, slackUrl: nil,
+                        requests: [], updatedAt: now, workingSince: pm.workingSince
+                    )
+                }
+                store.feed = HuddleFeed(version: 1, generatedAt: now, groups: [HuddleGroup(id: first.id, title: first.title, slackUrl: nil, agents: agents)])
+                store.route = .agent(agentId: "a0")
+            }
+        }
         let root = HuddleRoot(solidBackground: true)
             .environmentObject(store)
             .environment(\.huddleFreezeAnimations, true)
