@@ -61,6 +61,12 @@
   because Finder draws a disk image's own item labels black in light mode and white in dark mode,
   and the image itself never changes with that — a near-white or near-black background would only
   keep one of the two readable.
+- 2027-01-02 — Window height: `HuddleRoot` reports its own height with `onGeometryChange`, never a
+  `PreferenceKey` (that report never reached the controller, so the window kept the popover's height
+  and long screens were cut off). The hosted root needs `.frame(minHeight: 0, maxHeight: .infinity,
+  alignment: .top)`: without `minHeight: 0` the overflow is centred and the header is cut too.
+  `FloatingPanelControllerTests` covers both with real layout; the panel snapshots do not, because
+  they render `HuddleRoot` without the panel.
 - 2027-01-02 — App icon: `Tools/installer/make_icon.py` (Pillow) draws the same robot as
   `RobotAvatar` (body/eyes/mouth/legs, `robotPalette[0]` blue, standing still) onto the standard
   macOS 824-on-1024 rounded-square tile, at 4x then downsampled, into

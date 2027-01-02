@@ -14,8 +14,8 @@
 ## 2027-01-02 — PM (Johnny5), lane window-crop
 - What changed: two Mac-only tests that reproduce Johnny's report (window mode, PM with a long checklist: top and bottom cut off).
 - Also changed: the window reads its content height with `onGeometryChange` (the preference it used before never reached the controller, so the window kept the popover's height), and the content is pinned to the top even when it is taller than the window.
-- Current state: both tests were red on a4685ba (window stuck at 400 pt for content of 130 to 453 pt); fix being checked in CI.
-- Next steps: merge when CI is green.
+- Current state: both tests were red on a4685ba (window stuck at 400 pt for content of 130 to 453 pt); green with the fix on d2a5ec2 (454 tests). Version 0.2.1.
+- Next steps: merge; Johnny checks it on his Mac.
 - Blockers: none.
 
 ## 2027-01-02 — PM (Johnny5), installer merged
