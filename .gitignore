@@ -30,3 +30,7 @@ __pycache__/
 .venv/
 Tools/.server-venv/
 .pytest_cache/
+
+# Installer build output (Tools/make-installer.sh, macOS only)
+dist/
+Tools/installer/background.tiff

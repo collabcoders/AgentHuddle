@@ -11,6 +11,54 @@
 
 ## Log
 
+## 2027-01-02 — installer lane — step 2: make-installer.sh, dmgbuild settings, CI workflow, docs
+- What changed: `Tools/make-installer.sh` (macOS only, `set -euo pipefail`) — Release universal
+  build (`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`, `-destination 'generic/platform=macOS'`,
+  `-derivedDataPath .build/installer`, `CODE_SIGNING_ALLOWED=NO`), logged to a file with the
+  `error:`/`BUILD FAILED` lines printed on failure; signs with `--options runtime` (first Apple
+  Development identity, same lookup as `run-app.sh`, or ad hoc — `--adhoc` skips the Keychain
+  lookup entirely, never falls through silently like `run-app.sh`'s disposable debug build does);
+  checks both archs (`lipo -archs`), `codesign --verify --deep --strict`, the
+  `CFBundleShortVersionString`, and the icon (`CFBundleIconFile`/`CFBundleIconName` + a real
+  `.icns` in Resources) before packing, failing loudly on any miss; combines
+  `Tools/installer/background.png`/`@2x` into one retina TIFF with `tiffutil -cathidpicheck`
+  (falls back to the plain PNG if `tiffutil` is missing); builds
+  `dist/Agent-Huddle-<version>.dmg` with `dmgbuild` pinned to `1.6.7` through
+  `uv run --no-project --with dmgbuild==1.6.7` (clear message if `uv`/`~/.local/bin/uv` is
+  missing); removes an older DMG of the same name first; prints the path and "Drag Agent Huddle
+  to Applications"; opens it unless `--no-open`. `Tools/installer/dmg_settings.py`: volume name
+  `Agent Huddle`, UDZO/APFS, app + `/Applications` link, fixed 600x400 icon-view window (no
+  toolbar/sidebar/status bar/pathbar), 128px icons, reads the app path from `-D app=` (no other
+  dmgbuild secrets/options). `Tools/installer/make_background.py` (Pillow) draws a flat mid-light
+  grey background with one plain arrow, no text (tuned after `vision_analyze` flagged the first
+  pass — `#ADACB0` — as too light for white Finder labels in dark mode; settled on `#8C8C90`,
+  ~6:1 contrast for black labels and ~3.4:1 for white). `.github/workflows/installer.yml`:
+  `workflow_dispatch` (same `hosted` checkbox/`runs-on` expression as `ci.yml`) plus
+  `push: branches: ["harness/**/installer"]` (PM removes at merge — a workflow absent from main
+  can't be dispatched yet); `permissions: contents: read`, no release/tag trigger, no secrets;
+  builds with `--adhoc --no-open` (never touches the Keychain on Johnny's own runner); verifies
+  the DMG itself (`hdiutil verify`, attach `-nobrowse -readonly` under `$RUNNER_TEMP`, checks the
+  `/Applications` symlink and the inner app's signature, copies the app out, always detaches via
+  `trap ... EXIT`); runs that Release build headless for 8s then again with
+  `HUDDLE_SNAPSHOT_DIR`, both killed by PID only, exactly as `ci.yml`'s own steps; renders the
+  `.icns` to a PNG with `sips`; uploads the DMG, icon PNG and snapshots as artifacts. No identity
+  name, token or home-folder listing is ever printed (public repo). README gained an `## Install`
+  section before `## Run it` (build command, drag to Applications, quit-before-replace, no Dock
+  icon, the other-Mac Gatekeeper "Open Anyway" case) without touching Johnny's own intro
+  paragraphs; `RUN_LOCAL.md` gained a matching "Build the installer DMG" section with the Mac
+  path. `MEMORY.md`: durable facts on why ad hoc in CI, why no AppleScript, the background's
+  contrast reasoning, and the asset-catalog wiring from step 1.
+- Current state: `bash -n Tools/make-installer.sh` clean; the installer workflow's YAML parses
+  and every `run:` block passes `bash -n` (checked offline with a local PyYAML script, no CI round
+  spent). `bash Tools/test.sh` 308/308, `bash Tools/test-server.sh` 142/142 — both unaffected
+  (no Swift/server source touched this lane). `python3 Tools/gen_xcodeproj.py` + `git diff
+  --exit-code`: no drift.
+- Next steps: `harness verify installer`; dispatch `installer.yml` and `ci.yml` on this branch;
+  wait for both green; download the DMG/icon/snapshot artifacts and look at them with
+  `vision_analyze`; save copies to `/opt/data/projects/agent-huddle-work/installer/`; final
+  report.
+- Blockers: none.
+
 ## 2027-01-02 — installer lane — step 1: app icon (Pillow) + asset catalog wiring
 - What changed: `Tools/installer/make_icon.py` (Pillow, Linux) draws the app's robot — same
   proportions as `RobotAvatar` in `Agent Huddle/UI/Components.swift` (body, two eyes, mouth, two
