@@ -31,7 +31,7 @@ One panel, one place at a time: `closed` (tray only) / `window` / `icon` (minimi
 - Everything here is a pure function with tests.
 
 ## Resizing (window-resize lane)
-Johnny, 2026-12-27 spec, D5: "I should be able to hold and drag the corners to resize like any
+Johnny, 2027-01-02: "I should be able to hold and drag the corners to resize like any
 other app and when small the window scrollable." Window mode only; the popover is untouched.
 
 - **Native resize.** `[.borderless, .nonactivatingPanel, .resizable]` on the window panel's style

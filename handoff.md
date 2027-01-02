@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2027-01-02 — PM (Johnny5), window resizing merged
+- What changed: merged lane `window-resize` (0.3.0): native edge/corner resizing, scrolling body, saved size. QA and UI/UX findings fixed on 1176ede (Mac CI 479 tests green).
+- Current state: on main. Harness verdict BLOCKED only on the macOS-only `build` gate, which CI covers.
+- Next steps: Johnny drags an edge and a corner on his Mac; a real mouse drag cannot be tested in CI. Eye-test: a large window leaves empty space under short content.
+- Blockers: none.
+
 ## 2027-01-02 — PM (Johnny5), lane window-resize reviewer fixes
 - What changed: a window too big for the screen it is dragged to is fitted there (saved size kept); the user-sized window shows the normal scroll bar and flashes it when its height changes; the list title truncates before any header button is pushed out. New snapshots for the two most crowded headers at 300 pt.
 - Current state: waiting for CI.
