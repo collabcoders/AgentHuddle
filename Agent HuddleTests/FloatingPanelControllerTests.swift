@@ -617,5 +617,51 @@ final class FloatingPanelControllerTests: XCTestCase {
         // The saved size itself is untouched — a later launch on a bigger screen sees it again.
         XCTAssertEqual(settings.windowSize, CGSize(width: 600, height: 700))
     }
+
+    /// A press on an edge without dragging must not freeze the window at its current size.
+    func testPressingAnEdgeWithoutDraggingKeepsFittingTheContent() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        let frame = CGRect(x: 100, y: 300, width: 340, height: 400)
+        controller.openAsWindow(popoverFrame: frame)
+        resizeLive(controller, to: frame)
+        XCTAssertFalse(store.windowUserSized)
+        XCTAssertNil(settings.windowSize)
+        controller.contentHeightChanged(450)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 450)
+    }
+
+    /// Unplugging a monitor shrinks the window to fit; plugging it back in restores his size.
+    func testHisSizeComesBackWhenABiggerScreenReturns() {
+        let controller = makeController()
+        var available = oneScreen
+        controller.screens = { available }
+        controller.openAsWindow(popoverFrame: CGRect(x: 0, y: 100, width: 340, height: 400))
+        let settingsSize = CGSize(width: 600, height: 700)
+        resizeLive(controller, to: CGRect(origin: CGPoint(x: 0, y: 100), size: settingsSize))
+        available = [CGRect(x: 0, y: 0, width: 500, height: 500)]
+        controller.reclampToCurrentScreens()
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, CGSize(width: 500, height: 500))
+        available = oneScreen
+        controller.reclampToCurrentScreens()
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, settingsSize)
+    }
+
+    func testMaximumSizeFollowsTheScreenTheWindowIsDraggedTo() {
+        let controller = makeController()
+        let big = CGRect(x: 1440, y: 0, width: 2560, height: 1415)
+        controller.screens = { [CGRect(x: 0, y: 0, width: 1440, height: 900), big] }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertEqual(controller.currentWindowPanel?.maxSize, CGSize(width: 1440, height: 900))
+        controller.currentWindowPanel?.setFrameOrigin(CGPoint(x: 2000, y: 300))
+        controller.windowDidFinishDragging()
+        XCTAssertEqual(controller.currentWindowPanel?.maxSize, big.size)
+    }
 }
 #endif

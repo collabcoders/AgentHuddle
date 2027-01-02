@@ -167,6 +167,9 @@ final class FloatingPanelController: NSObject {
     /// position. A height change alone never clears this.
     private var iconFrameAtExpand: CGRect?
     private var lastContentHeight: CGFloat = 400
+    /// The window's size and the user-sized flag when a live resize began: a press on an edge
+    /// that never changes the size must leave the window fitting its content as before.
+    private var liveResizeStart: (size: CGSize, wasUserSized: Bool)?
 
     static let windowWidth: CGFloat = 340
     static let cornerRadius: CGFloat = 12
@@ -323,6 +326,8 @@ final class FloatingPanelController: NSObject {
     func windowDidFinishDragging() {
         guard let windowPanel else { return }
         settings.windowTopLeft = PanelPlacement.topLeft(of: windowPanel.frame)
+        // It may now be on another screen, with another maximum.
+        if let onScreen = PanelPlacement.screen(for: windowPanel.frame, among: screens()) { windowPanel.maxSize = onScreen.size }
         // A real move invalidates the "didn't move since expand" memory.
         iconFrameAtExpand = nil
     }
@@ -334,10 +339,14 @@ final class FloatingPanelController: NSObject {
 
     // MARK: - Screen changes
 
-    private func reclampToCurrentScreens() {
+    func reclampToCurrentScreens() {
         let available = screens()
         if let windowPanel, mode == .window {
-            let newFrame = PanelPlacement.clamp(windowPanel.frame, to: available)
+            // From the saved size, not the shown one: a window a small screen had shrunk gets its
+            // own size back on a bigger one.
+            let size = store.windowUserSized ? currentWindowSize() : windowPanel.frame.size
+            let wanted = PanelPlacement.frame(topLeft: PanelPlacement.topLeft(of: windowPanel.frame), size: size)
+            let newFrame = PanelPlacement.clamp(wanted, to: available)
             if let onScreen = PanelPlacement.screen(for: newFrame, among: available) { windowPanel.maxSize = onScreen.size }
             windowPanel.setFrame(newFrame, display: true)
             settings.windowTopLeft = PanelPlacement.topLeft(of: newFrame)
@@ -498,6 +507,7 @@ extension FloatingPanelController: NSWindowDelegate {
     /// user resize, only an actual live drag reaches this delegate method at all.
     func windowWillStartLiveResize(_ notification: Notification) {
         guard let panel = notification.object as? NSWindow, panel === windowPanel else { return }
+        liveResizeStart = (panel.frame.size, store.windowUserSized)
         store.windowUserSized = true
     }
 
@@ -506,6 +516,13 @@ extension FloatingPanelController: NSWindowDelegate {
     /// `iconFrameAtExpand` exactly like a header drag does (`windowDidFinishDragging`).
     func windowDidEndLiveResize(_ notification: Notification) {
         guard let panel = notification.object as? NSWindow, panel === windowPanel else { return }
+        let start = liveResizeStart
+        liveResizeStart = nil
+        if let start, start.size == panel.frame.size {
+            store.windowUserSized = start.wasUserSized
+            if !start.wasUserSized { scheduleHeightApply() }
+            return
+        }
         settings.windowSize = PanelPlacement.validated(panel.frame.size)
         settings.windowTopLeft = PanelPlacement.topLeft(of: panel.frame)
         iconFrameAtExpand = nil

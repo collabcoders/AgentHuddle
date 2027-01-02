@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2027-01-02 — PM (Johnny5), lane window-resize review fixes
+- What changed: pressing an edge without dragging no longer freezes the window at that size; the maximum size follows the screen the window is dragged to; a window shrunk by a smaller screen gets its saved size back on a bigger one. Three Mac tests added.
+- Current state: waiting for CI and the two reviewers.
+- Next steps: merge when both are clean.
+- Blockers: none.
+
 ## 2027-01-02 — window-resize lane — DONE: CI green on final SHA, snapshots checked
 - What changed: nothing further — this entry records the final state. Mac CI round 3 (run
   53284906216, SHA `9b8c4e2`) is GREEN: `Executed 474 tests, with 0 failures` (base 454 + 20 this
