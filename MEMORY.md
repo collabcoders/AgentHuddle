@@ -14,6 +14,7 @@
 - 2026-12-25 — App name `Agent Huddle` (byte-exact), native macOS, Xcode/Swift.
 - 2026-12-25 — List layout: he answered "A" = grouped: one row per project/PM, click to see its team (the other option was flat, every agent its own row).
 - 2026-12-25 — "once the probe and plan is complete, please move to the new #agent-huddle channel to move to our standard process/workflow/harness": all building runs in the home channel through the harness (scaffold → lanes → verify → merge), not in the brainstorm thread.
+- 2027-01-02 — Installer is for Johnny's own Macs only (he answered "A"): no Developer ID certificate, no notarization, no public release. Revisit only if other people need to install it.
 
 ## Architecture decisions
 - 2026-12-25 — The look is ported from the MIT project `ahmeddwaheed/agent-huddle` @ `00d7efb` (it is the app in his video); only the data layer is ours. Why: "exactly like this video" is cheapest and most exact from the original views. Its licence + copyright line must ship in `THIRD_PARTY_NOTICES.md`. A copy of that source (no .git) is at `/opt/data/projects/agent-huddle-work/oss-ref`.

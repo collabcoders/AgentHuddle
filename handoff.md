@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2027-01-02 — PM (Johnny5), installer scope
+- What changed: MEMORY.md records Johnny's answer: the installer is for his own Macs, so no notarization and no public release.
+- Current state: lane `installer` in progress.
+- Next steps: land the lane, send him the DMG.
+- Blockers: none.
+
 ## 2027-01-02 — PM (Johnny5), server test environment
 - What changed: `Tools/test-server.sh` also installs `ruamel.yaml`. A Hermes update made its redactor import it, so one server test failed on the VPS. Test environment only: the live feed runs in Hermes' own Python, where the redactor loads (checked).
 - Current state: server tests green again. Lane `installer` (drag-to-Applications disk image) is in progress.
