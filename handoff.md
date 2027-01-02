@@ -11,6 +11,13 @@
 
 ## Log
 
+## 2027-01-02 — PM (Johnny5), lane window-crop
+- What changed: two Mac-only tests that reproduce Johnny's report (window mode, PM with a long checklist: top and bottom cut off).
+- Also changed: the window reads its content height with `onGeometryChange` (the preference it used before never reached the controller, so the window kept the popover's height), and the content is pinned to the top even when it is taller than the window.
+- Current state: both tests were red on a4685ba (window stuck at 400 pt for content of 130 to 453 pt); green with the fix on d2a5ec2 (454 tests). Version 0.2.1.
+- Next steps: merge; Johnny checks it on his Mac.
+- Blockers: none.
+
 ## 2027-01-02 — PM (Johnny5), installer merged
 - What changed: merged lane `installer` (0.2.0: app icon, `Tools/make-installer.sh`, `installer.yml`). On top: the script quits a running copy before opening the disk image, because the app has no Quit command and Finder will not replace a running app; README corrected to match; lane-only push trigger removed from `installer.yml` (manual dispatch only).
 - Current state: lane CI and installer runs green on 9c28c29. Harness verdict BLOCKED only on the macOS-only `build` gate, which CI covers.

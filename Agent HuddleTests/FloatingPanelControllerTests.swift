@@ -3,6 +3,7 @@
 // this suite only runs via Xcode on macOS, same split as `SnapshotRunnerTests`.
 #else
 import AppKit
+import SwiftUI
 import XCTest
 @testable import Agent_Huddle
 
@@ -308,6 +309,112 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertFalse(PanelPlacement.escMinimizesWindow(mode: controller.mode))
         controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
         XCTAssertTrue(PanelPlacement.escMinimizesWindow(mode: controller.mode))
+    }
+
+    // MARK: - The window always shows the whole content (top and bottom never cut off)
+
+    private func longAgent(steps: Int, lastLabel: String = "I have all the numbers.") -> HuddleAgent {
+        let long = "Now the spec, with every difference as a numbered item, and a short list of iPhone screens to compare"
+        let rows = (0..<steps).map { index in
+            HuddleStep(
+                id: "s\(index)", kind: .other,
+                label: index == steps - 1 ? lastLabel : (index % 2 == 0 ? long : "Both sides now have pictures."),
+                state: index == steps - 1 ? .running : .done
+            )
+        }
+        return HuddleAgent(
+            id: "pm", groupId: "g", role: .pm, title: "PM", statusLine: lastLabel, state: .working,
+            progress: nil, steps: rows, terminal: nil, slackUrl: nil, requests: [], updatedAt: 1
+        )
+    }
+
+    private func feed(_ agent: HuddleAgent) -> HuddleFeed {
+        HuddleFeed(version: 1, generatedAt: 1, groups: [HuddleGroup(id: "g", title: "Project", slackUrl: nil, agents: [agent])])
+    }
+
+    private func settle(_ controller: FloatingPanelController) {
+        for _ in 0..<12 {
+            controller.currentWindowPanel?.contentView?.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    /// The height the same screen takes when nothing constrains it (a fresh view, popover path).
+    private func wantedHeight(_ store: HuddleStore) -> CGFloat {
+        let host = NSHostingController(rootView: HuddleRoot().environmentObject(store).environment(\.huddleFreezeAnimations, true))
+        host.sizingOptions = [.preferredContentSize]
+        host.view.frame = NSRect(x: 0, y: 0, width: 340, height: 1)
+        for _ in 0..<6 {
+            host.view.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        }
+        return host.view.fittingSize.height
+    }
+
+    func testWindowHeightFollowsALongDetailScreenAsItGrows() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        store.windowContentHeightChanged = { [weak controller] in controller?.contentHeightChanged($0) }
+        store.linkState = .live
+        store.feed = feed(longAgent(steps: 3))
+        store.route = .list
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 300, width: 340, height: 400))
+        settle(controller)
+
+        func check(_ what: String) {
+            settle(controller)
+            let got = controller.currentWindowPanel?.frame.height ?? 0
+            let want = wantedHeight(store)
+            XCTAssertEqual(got, want, accuracy: 1, "\(what): window \(got), content \(want)")
+        }
+        check("list")
+        store.route = .agent(agentId: "pm")
+        check("detail, 3 steps")
+        store.feed = feed(longAgent(steps: 8))
+        check("8 steps")
+        store.feed = feed(longAgent(steps: 12))
+        check("12 steps, 4 earlier")
+        store.feed = feed(longAgent(steps: 12, lastLabel: "Everything I measured now lands within about 2 to 5 dp of iPhone, and the boxes match in size."))
+        check("last step and status wrap to two lines")
+        store.route = .list
+        check("back to the list")
+        store.route = .agent(agentId: "pm")
+        check("detail again")
+    }
+
+    /// If the window is ever shorter than its content, the header must stay whole at the top.
+    func testHeaderStaysAtTheTopWhenTheWindowIsShorterThanItsContent() throws {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        store.linkState = .live
+        store.feed = feed(longAgent(steps: 12))
+        store.route = .agent(agentId: "pm")
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 700))
+        settle(controller)
+        let panel = try XCTUnwrap(controller.currentWindowPanel)
+        let tall = try headerRow(panel)
+        panel.setFrame(CGRect(x: 100, y: 100, width: 340, height: 300), display: true)
+        settle(controller)
+        let short = try headerRow(panel)
+        XCTAssertNotNil(tall)
+        XCTAssertEqual(short, tall, "first drawn header row moved: tall \(String(describing: tall)), short \(String(describing: short))")
+    }
+
+    /// The first pixel row from the top with the back chevron's near-white pixels in it.
+    private func headerRow(_ panel: NSPanel) throws -> Int? {
+        let view = try XCTUnwrap(panel.contentView)
+        let rep = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        view.cacheDisplay(in: view.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsWide) / view.bounds.width
+        for y in 0..<Int(80 * scale) where y < rep.pixelsHigh {
+            for x in Int(8 * scale)..<Int(34 * scale) {
+                if let color = rep.colorAt(x: x, y: y), color.alphaComponent > 0.3,
+                   let rgb = color.usingColorSpace(.deviceRGB), rgb.brightnessComponent > 0.45 { return y }
+            }
+        }
+        return nil
     }
 }
 #endif
