@@ -15,6 +15,115 @@
 - What changed: MEMORY.md records Johnny's answer: the installer is for his own Macs, so no notarization and no public release.
 - Current state: lane `installer` in progress.
 - Next steps: land the lane, send him the DMG.
+## 2027-01-02 — installer lane — DONE: both workflows green on final SHA, artifacts checked
+- What changed: nothing further — this entry records the final state. `installer.yml` (run
+  53272977254) and `ci.yml` (run 53272987432), both dispatched on `9c28c29` (the `__file__` fix),
+  came back green: `installer.yml` — build (universal, ad hoc signed, never touched the Keychain),
+  `hdiutil verify` valid, `/Applications` link present, inner app signature verified, the Release
+  build (first one this app has ever run) stayed up 8s headless and produced all 20 snapshots,
+  icon rendered with `sips`; `ci.yml` — `Executed 452 tests, with 0 failures` (unchanged from
+  base — this lane added no Swift tests), server plugin tests, app-opens, Linux `pbxproj`
+  generator drift check all green. DMG: `dist/Agent-Huddle-0.2.0.dmg`, 1,706,582 bytes (~1.63 MB),
+  `lipo -archs`: `x86_64 arm64`. dmgbuild `1.6.7` (pinned, via `uv run --no-project`). Downloaded
+  the `dmg`/`icon-preview`/`snapshots` artifacts, saved to
+  `/opt/data/projects/agent-huddle-work/installer/` (DMG, `icon-preview.png`, `snapshots/`).
+  `vision_analyze`: the CI-compiled icon (extracted from the real `.icns` with `sips`, not just
+  the source PNG) matches the design with no asset-catalog corruption at 256px downscaled to
+  128/32; `Tools/installer/background.png` is a flat plain grey with one arrow, no text; a sample
+  UI snapshot (`list.png`) renders cleanly.
+- Current state: `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code`: no drift on this head.
+  `harness verify installer` (bare): test 308/308, server (142, via the full suite) pass, `build`
+  prints "NOT RUN — this host is linux" as expected. Working tree clean at `9c28c29`.
+- Next steps: none for this lane; the PM removes the `push: branches: [harness/**/installer]`
+  trigger from `installer.yml` at merge time and reviews the diff.
+- Blockers: none.
+
+## 2027-01-02 — installer lane — step 3: fix dmgbuild `__file__` crash (CI round 1)
+- What changed: CI round 1 (run 53272333872, `d08757e`) failed at the "Build the DMG" step:
+  `dmg_settings.py` computed its own directory with `os.path.dirname(os.path.abspath(__file__))`,
+  but dmgbuild `exec()`s the settings file without ever setting `__file__` in its namespace —
+  `NameError: name '__file__' is not defined`. Fixed: `installer_dir` now comes in as a second
+  `-D installer_dir=<path>` define from `Tools/make-installer.sh`, read the same way as `-D app=`,
+  instead of being derived inside the settings file.
+- Current state: `bash -n Tools/make-installer.sh` clean. `bash Tools/test.sh` 308/308,
+  `bash Tools/test-server.sh` 142/142 (both unaffected). `harness verify installer` (bare, took
+  the shared build lock itself): test/server gates pass (308 tests, 26 files), `build` prints
+  "NOT RUN — this host is linux" as expected — the brief's own stated "only red".
+- Next steps: push, re-dispatch `installer.yml`, dispatch `ci.yml` on this branch (it doesn't run
+  on lane branches by itself), wait for both green, download artifacts, `vision_analyze` them.
+- Blockers: none.
+
+## 2027-01-02 — installer lane — step 2: make-installer.sh, dmgbuild settings, CI workflow, docs
+- What changed: `Tools/make-installer.sh` (macOS only, `set -euo pipefail`) — Release universal
+  build (`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`, `-destination 'generic/platform=macOS'`,
+  `-derivedDataPath .build/installer`, `CODE_SIGNING_ALLOWED=NO`), logged to a file with the
+  `error:`/`BUILD FAILED` lines printed on failure; signs with `--options runtime` (first Apple
+  Development identity, same lookup as `run-app.sh`, or ad hoc — `--adhoc` skips the Keychain
+  lookup entirely, never falls through silently like `run-app.sh`'s disposable debug build does);
+  checks both archs (`lipo -archs`), `codesign --verify --deep --strict`, the
+  `CFBundleShortVersionString`, and the icon (`CFBundleIconFile`/`CFBundleIconName` + a real
+  `.icns` in Resources) before packing, failing loudly on any miss; combines
+  `Tools/installer/background.png`/`@2x` into one retina TIFF with `tiffutil -cathidpicheck`
+  (falls back to the plain PNG if `tiffutil` is missing); builds
+  `dist/Agent-Huddle-<version>.dmg` with `dmgbuild` pinned to `1.6.7` through
+  `uv run --no-project --with dmgbuild==1.6.7` (clear message if `uv`/`~/.local/bin/uv` is
+  missing); removes an older DMG of the same name first; prints the path and "Drag Agent Huddle
+  to Applications"; opens it unless `--no-open`. `Tools/installer/dmg_settings.py`: volume name
+  `Agent Huddle`, UDZO/APFS, app + `/Applications` link, fixed 600x400 icon-view window (no
+  toolbar/sidebar/status bar/pathbar), 128px icons, reads the app path from `-D app=` (no other
+  dmgbuild secrets/options). `Tools/installer/make_background.py` (Pillow) draws a flat mid-light
+  grey background with one plain arrow, no text (tuned after `vision_analyze` flagged the first
+  pass — `#ADACB0` — as too light for white Finder labels in dark mode; settled on `#8C8C90`,
+  ~6:1 contrast for black labels and ~3.4:1 for white). `.github/workflows/installer.yml`:
+  `workflow_dispatch` (same `hosted` checkbox/`runs-on` expression as `ci.yml`) plus
+  `push: branches: ["harness/**/installer"]` (PM removes at merge — a workflow absent from main
+  can't be dispatched yet); `permissions: contents: read`, no release/tag trigger, no secrets;
+  builds with `--adhoc --no-open` (never touches the Keychain on Johnny's own runner); verifies
+  the DMG itself (`hdiutil verify`, attach `-nobrowse -readonly` under `$RUNNER_TEMP`, checks the
+  `/Applications` symlink and the inner app's signature, copies the app out, always detaches via
+  `trap ... EXIT`); runs that Release build headless for 8s then again with
+  `HUDDLE_SNAPSHOT_DIR`, both killed by PID only, exactly as `ci.yml`'s own steps; renders the
+  `.icns` to a PNG with `sips`; uploads the DMG, icon PNG and snapshots as artifacts. No identity
+  name, token or home-folder listing is ever printed (public repo). README gained an `## Install`
+  section before `## Run it` (build command, drag to Applications, quit-before-replace, no Dock
+  icon, the other-Mac Gatekeeper "Open Anyway" case) without touching Johnny's own intro
+  paragraphs; `RUN_LOCAL.md` gained a matching "Build the installer DMG" section with the Mac
+  path. `MEMORY.md`: durable facts on why ad hoc in CI, why no AppleScript, the background's
+  contrast reasoning, and the asset-catalog wiring from step 1.
+- Current state: `bash -n Tools/make-installer.sh` clean; the installer workflow's YAML parses
+  and every `run:` block passes `bash -n` (checked offline with a local PyYAML script, no CI round
+  spent). `bash Tools/test.sh` 308/308, `bash Tools/test-server.sh` 142/142 — both unaffected
+  (no Swift/server source touched this lane). `python3 Tools/gen_xcodeproj.py` + `git diff
+  --exit-code`: no drift.
+- Next steps: `harness verify installer`; dispatch `installer.yml` and `ci.yml` on this branch;
+  wait for both green; download the DMG/icon/snapshot artifacts and look at them with
+  `vision_analyze`; save copies to `/opt/data/projects/agent-huddle-work/installer/`; final
+  report.
+- Blockers: none.
+
+## 2027-01-02 — installer lane — step 1: app icon (Pillow) + asset catalog wiring
+- What changed: `Tools/installer/make_icon.py` (Pillow, Linux) draws the app's robot — same
+  proportions as `RobotAvatar` in `Agent Huddle/UI/Components.swift` (body, two eyes, mouth, two
+  legs), `robotPalette[0]` blue, standing still — on an 824x824 rounded-square tile (radius 185,
+  `huddleBackground` dark grey with a subtle vertical gradient) centred on a 1024 transparent
+  canvas; drawn at 4x and downsampled. Writes all ten mac `AppIcon.appiconset` sizes (16-512,
+  1x/2x) from one 1024 master. New `Agent Huddle/Assets.xcassets/Contents.json` (catalog) and
+  `AppIcon.appiconset/Contents.json` (standard mac image list). `Tools/gen_xcodeproj.py`:
+  `RESOURCE_FOLDERS = ["Assets.xcassets"]`, registered as ONE `folder.assetcatalog` file
+  reference (not a plain `folder`) in the app group and the app target's Resources phase;
+  `walk()` now also excludes any `*.xcassets`-suffixed dir generically, not just the named one;
+  app settings gained `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;`. `MARKETING_VERSION` bumped
+  to `0.2.0`. Looked at the rendered icon with `vision_analyze` at 1024/128/32px (first pass was
+  too small/plugin-like — body height bumped from 0.34x to 0.46x of the canvas, leg corner radius
+  softened from a near-square 1pt-equivalent to 0.18x the leg width); final pass: well centred, no
+  clipping, face legible down to 32px.
+- Current state: `python3 Tools/gen_xcodeproj.py` + `pbxcheck.py`: 0 dangling refs, 0 missing file
+  refs, app target lists `Assets.xcassets` as a resource, no other drift. `bash Tools/test.sh`
+  308/308 (unaffected — Python/resource-only change). `bash Tools/test-server.sh` unaffected, not
+  yet re-run this step.
+- Next steps: `Tools/make-installer.sh` (build, sign, verify, dmgbuild), `Tools/installer/`
+  (dmg_settings.py, background.png via make_background.py), `.github/workflows/installer.yml`,
+  docs, then dispatch CI on this branch.
 - Blockers: none.
 
 ## 2027-01-02 — PM (Johnny5), server test environment

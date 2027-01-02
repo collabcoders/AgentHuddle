@@ -42,6 +42,24 @@ Minimize it and only the agent's robot is left on screen. It jumps while the age
   <img src="docs/images/robot-asks.png" width="140" alt="The robot with a question mark badge">
 </p>
 
+## Install
+
+```bash
+bash Tools/make-installer.sh
+```
+
+This builds a universal Release copy of the app and opens `Agent-Huddle-<version>.dmg`. Drag
+**Agent Huddle** onto the **Applications** shortcut, then open it from there — not from the DMG
+itself. If a copy is already running, quit it first (the robot in the menu bar, or ⌃⌥A then the
+X) before replacing it.
+
+There is no Dock icon: look for the robot in the menu bar, or press ⌃⌥A.
+
+The app isn't notarized, so on another Mac the first open is blocked by Gatekeeper
+("Agent Huddle" can't be opened because Apple cannot check it for malicious software). Open
+**System Settings → Privacy & Security**, scroll to the message about Agent Huddle, and click
+**Open Anyway**.
+
 ## Run it
 
 You need macOS 14 or later and Xcode.

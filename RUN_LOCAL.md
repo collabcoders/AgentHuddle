@@ -126,3 +126,18 @@ Keychain or a system notification prompt. To see your ACTUAL team feed:
 8. Saving a DIFFERENT dashboard URL while already signed in signs you out of the old one first
    (so its own "sign out" call reaches the right server), then connects fresh to the new one.
 
+## 6. Build the installer DMG
+
+```bash
+cd /Users/jarguelles/Documents/AgentHuddle && git pull && bash Tools/make-installer.sh
+```
+
+Builds a universal (Apple Silicon + Intel) Release copy, signs it with your own Apple Development
+identity when Xcode has one installed (ad hoc otherwise — see "Signing" in section 3; the same
+rule applies here), and opens `dist/Agent-Huddle-<version>.dmg`. Drag **Agent Huddle** onto
+**Applications**, then run it from there. `--no-open` skips opening the DMG afterward;
+`--adhoc` forces an ad hoc signature even when a real identity is installed (what CI uses, since
+the runner must never touch your Keychain). Needs [uv](https://astral.sh/uv) for the DMG step
+(`curl -LsSf https://astral.sh/uv/install.sh | sh`) — everything else is Xcode command-line tools
+you already have.
+

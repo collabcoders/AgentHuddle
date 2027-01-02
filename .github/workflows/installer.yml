@@ -1,0 +1,161 @@
+name: Installer
+
+# Builds the drag-to-Applications DMG + app icon on Johnny's Mac, THIS repo's own self-hosted
+# runner (same one ci.yml uses) — never a sibling repo's, never the paid hosted runner unless the
+# `hosted` checkbox is ticked. The runner is the Mac Johnny works on: every step below must stay
+# invisible to him — no window, no sound, no permission/Keychain prompt, no install into
+# /Applications (HUDDLE_CI_HEADLESS / HUDDLE_SNAPSHOT_DIR, same as ci.yml).
+#
+# The repo (and its logs) are PUBLIC: never print an identity name, a token, or a home-folder
+# listing. `--adhoc` below means make-installer.sh never looks up or names a Keychain identity.
+#
+# The `push` trigger below only exists so this lane can dispatch the workflow on its own branch
+# before it reaches main (workflow_dispatch needs the file on the default branch first) — the PM
+# removes it at merge time.
+on:
+  push:
+    branches: ["harness/**/installer"]
+  workflow_dispatch:
+    inputs:
+      hosted:
+        description: "Run on GitHub's paid macOS runner instead of Johnny's Mac"
+        type: boolean
+        default: false
+
+concurrency:
+  group: installer-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  installer:
+    name: Build + verify the installer DMG (macOS)
+    runs-on: ${{ inputs.hosted && 'macos-latest' || fromJSON('["self-hosted","macOS","johnny-mac"]') }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the DMG (ad hoc signed, never touches the Keychain)
+        id: build
+        run: |
+          set -o pipefail
+          output=$(bash Tools/make-installer.sh --adhoc --no-open)
+          echo "$output"
+          dmg_path=$(echo "$output" | grep -E '^dist/Agent-Huddle-.*\.dmg$' | tail -1)
+          if [ -z "$dmg_path" ] || [ ! -e "$dmg_path" ]; then
+            echo "make-installer.sh did not report a DMG path"
+            exit 1
+          fi
+          echo "dmg_path=$dmg_path" >> "$GITHUB_OUTPUT"
+
+      - name: Verify the DMG itself (hdiutil, /Applications link, inner signature)
+        id: verify
+        run: |
+          set -o pipefail
+          dmg_path="${{ steps.build.outputs.dmg_path }}"
+
+          hdiutil verify "$dmg_path"
+
+          mount_dir="$RUNNER_TEMP/huddle-dmg-mount"
+          mkdir -p "$mount_dir"
+          trap 'hdiutil detach "$mount_dir" >/dev/null 2>&1 || true' EXIT
+
+          hdiutil attach "$dmg_path" -nobrowse -readonly -mountpoint "$mount_dir"
+
+          if [ ! -L "$mount_dir/Applications" ]; then
+            echo "No /Applications symlink inside the DMG"
+            exit 1
+          fi
+          echo "/Applications link: present"
+
+          codesign --verify --deep --strict "$mount_dir/Agent Huddle.app"
+          echo "Inner app signature: verified"
+
+          ditto "$mount_dir/Agent Huddle.app" "$RUNNER_TEMP/Agent Huddle.app"
+
+          icns=$(find "$RUNNER_TEMP/Agent Huddle.app/Contents/Resources" -maxdepth 1 -name "*.icns" -print -quit)
+          if [ -z "$icns" ]; then
+            echo "No .icns in the copied app's Resources"
+            exit 1
+          fi
+          echo "icns_path=$icns" >> "$GITHUB_OUTPUT"
+
+      - name: Render the app icon to a PNG
+        run: |
+          set -o pipefail
+          mkdir -p artifacts
+          sips -s format png "${{ steps.verify.outputs.icns_path }}" --out artifacts/icon-preview.png
+
+      - name: Run the Release build headless (first real run of a Release build)
+        run: |
+          set -o pipefail
+          status=0
+          BIN="$RUNNER_TEMP/Agent Huddle.app/Contents/MacOS/Agent Huddle"
+          if [ ! -x "$BIN" ]; then
+            echo "binary not found at $BIN"
+            exit 1
+          fi
+          HUDDLE_CI_HEADLESS=1 HUDDLE_DEMO=1 caffeinate -i -t 60 "$BIN" &
+          APP_PID=$!
+          sleep 8
+          if kill -0 "$APP_PID" 2>/dev/null; then
+            echo "Release build still running after 8 s (headless — no window, no status item)"
+          else
+            echo "Release build quit within 8 s — this is a real crash, not a workaround target"
+            status=1
+          fi
+          # Quit ONLY the copy this job started, by PID — never pkill by name.
+          kill "$APP_PID" 2>/dev/null || true
+          wait "$APP_PID" 2>/dev/null || true
+          exit $status
+
+      - name: Snapshots from the Release build
+        run: |
+          set -o pipefail
+          status=0
+          BIN="$RUNNER_TEMP/Agent Huddle.app/Contents/MacOS/Agent Huddle"
+          mkdir -p snapshots
+          HUDDLE_CI_HEADLESS=1 HUDDLE_SNAPSHOT_DIR="$PWD/snapshots" caffeinate -i -t 60 "$BIN" &
+          SNAP_PID=$!
+          for _ in $(seq 1 30); do
+            kill -0 "$SNAP_PID" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "$SNAP_PID" 2>/dev/null; then
+            echo "Snapshots: timed out after 30 s, killing pid $SNAP_PID"
+            kill "$SNAP_PID" 2>/dev/null || true
+            status=1
+          else
+            wait "$SNAP_PID" 2>/dev/null || status=$?
+          fi
+          ls -la snapshots
+          exit $status
+
+      - name: Upload DMG
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: dmg
+          path: ${{ steps.build.outputs.dmg_path }}
+          if-no-files-found: warn
+
+      - name: Upload icon preview
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: icon-preview
+          path: artifacts/icon-preview.png
+          if-no-files-found: warn
+
+      - name: Upload snapshots
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshots
+          path: snapshots
+          if-no-files-found: warn

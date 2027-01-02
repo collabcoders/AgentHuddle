@@ -45,6 +45,32 @@
   stays 44pt). Rounded corners + the window's own drop shadow come from `NSVisualEffectView`'s
   PUBLIC `maskImage` (stretchable, cap insets = radius) — never any private `NSWindow` property.
 
+- 2027-01-02 — Installer (`docs design` n/a, brief `agent-huddle-work/briefs/installer-full.md`):
+  `Tools/make-installer.sh` (macOS only) builds a universal Release `.app`
+  (`ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO`, `-destination 'generic/platform=macOS'`), signs it
+  (`--options runtime`, Apple Development identity or ad hoc — `--adhoc` skips the Keychain lookup
+  entirely, which is why CI always passes it on a public repo's runner), checks both archs +
+  `codesign --verify --deep --strict` + the version + the icon before packing, and builds
+  `dist/Agent-Huddle-<version>.dmg` with `dmgbuild` (pinned `1.6.7`, run through `uv run
+  --no-project --with dmgbuild==1.6.7` so no system Python install is needed) from
+  `Tools/installer/dmg_settings.py`. dmgbuild writes the window's `.DS_Store` and volume icon
+  directly (no AppleScript/Finder scripting — that raises a permission prompt on the runner, which
+  IS Johnny's own Mac). The DMG window background (`Tools/installer/background.png` + `@2x`,
+  drawn by `make_background.py`, combined into one retina TIFF with `tiffutil -cathidpicheck` at
+  build time) is a flat mid-light grey (`#8C8C90`) with one plain arrow and no text, chosen
+  because Finder draws a disk image's own item labels black in light mode and white in dark mode,
+  and the image itself never changes with that — a near-white or near-black background would only
+  keep one of the two readable.
+- 2027-01-02 — App icon: `Tools/installer/make_icon.py` (Pillow) draws the same robot as
+  `RobotAvatar` (body/eyes/mouth/legs, `robotPalette[0]` blue, standing still) onto the standard
+  macOS 824-on-1024 rounded-square tile, at 4x then downsampled, into
+  `Agent Huddle/Assets.xcassets/AppIcon.appiconset/` (all ten mac sizes, PNGs committed).
+  `Tools/gen_xcodeproj.py`'s `RESOURCE_FOLDERS` list now also accepts asset catalogs: an entry
+  ending in `.xcassets` is registered as ONE `folder.assetcatalog` file reference (not a plain
+  `folder`), and `walk()` never descends into any `*.xcassets` directory regardless of whether it
+  is named in that list. The app target needs `ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;` for
+  the catalog's icon set to actually become the bundle's icon.
+
 ## Conventions
 - Branch / push policy: one branch, `main`; standing push to `main`. No `dev` branch.
 - Home channel: C0D017UCTS9 (#agent-huddle, private), since 2026-12-25. Started in #brainstorming (C0BRV7C41R9) thread 1798203876.507289, Hermes session 20261225_130437_40a83d11 (history stays there, searchable).
