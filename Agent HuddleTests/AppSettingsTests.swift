@@ -53,5 +53,37 @@ final class AppSettingsTests: XCTestCase {
         s.iconTopLeft = nil
         XCTAssertNil(s.iconTopLeft)
     }
+
+    // MARK: - windowSize (window-resize lane)
+
+    func testWindowSizeDefaultsToNil() {
+        XCTAssertNil(settings().windowSize)
+    }
+
+    func testWindowSizeRoundTrips() {
+        let s = settings()
+        s.windowSize = CGSize(width: 560, height: 700)
+        XCTAssertEqual(s.windowSize, CGSize(width: 560, height: 700))
+    }
+
+    func testWindowSizeBelowTheMinimumIsRejected() {
+        let s = settings()
+        s.windowSize = CGSize(width: 100, height: 100)
+        XCTAssertNil(s.windowSize)
+    }
+
+    func testSettingANonFiniteSizeClearsItInstead() {
+        let s = settings()
+        s.windowSize = CGSize(width: 400, height: 400)
+        s.windowSize = CGSize(width: CGFloat.nan, height: 400)
+        XCTAssertNil(s.windowSize)
+    }
+
+    func testSettingNilClearsAPreviouslySavedWindowSize() {
+        let s = settings()
+        s.windowSize = CGSize(width: 400, height: 400)
+        s.windowSize = nil
+        XCTAssertNil(s.windowSize)
+    }
 }
 #endif

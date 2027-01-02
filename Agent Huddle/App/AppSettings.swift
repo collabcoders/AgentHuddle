@@ -28,6 +28,8 @@ final class AppSettings {
         static let windowTopLeftY = "huddle.windowTopLeft.y"
         static let iconTopLeftX = "huddle.iconTopLeft.x"
         static let iconTopLeftY = "huddle.iconTopLeft.y"
+        static let windowSizeWidth = "huddle.windowSize.width"
+        static let windowSizeHeight = "huddle.windowSize.height"
     }
 
     init(suite: UserDefaults = .standard) {
@@ -101,6 +103,14 @@ final class AppSettings {
         set { setPoint(newValue, xKey: Key.iconTopLeftX, yKey: Key.iconTopLeftY) }
     }
 
+    /// Johnny's own window size, once he has drag-resized it at least once — nil until then, or
+    /// if a stored value is corrupt/below `PanelPlacement.minimumWindowSize` (both read as "never
+    /// resized", same safety the points above already get from `PanelPlacement.validated`).
+    var windowSize: CGSize? {
+        get { size(widthKey: Key.windowSizeWidth, heightKey: Key.windowSizeHeight) }
+        set { setSize(newValue, widthKey: Key.windowSizeWidth, heightKey: Key.windowSizeHeight) }
+    }
+
     /// Missing (never saved yet) or non-finite (`PanelPlacement.validated` — a corrupt plist
     /// write, or a NaN that slipped through somehow) both read as nil, never a bogus point.
     private func point(xKey: String, yKey: String) -> CGPoint? {
@@ -116,5 +126,20 @@ final class AppSettings {
         }
         defaults.set(Double(point.x), forKey: xKey)
         defaults.set(Double(point.y), forKey: yKey)
+    }
+
+    private func size(widthKey: String, heightKey: String) -> CGSize? {
+        guard defaults.object(forKey: widthKey) != nil, defaults.object(forKey: heightKey) != nil else { return nil }
+        return PanelPlacement.validated(CGSize(width: defaults.double(forKey: widthKey), height: defaults.double(forKey: heightKey)))
+    }
+
+    private func setSize(_ size: CGSize?, widthKey: String, heightKey: String) {
+        guard let size = PanelPlacement.validated(size) else {
+            defaults.removeObject(forKey: widthKey)
+            defaults.removeObject(forKey: heightKey)
+            return
+        }
+        defaults.set(Double(size.width), forKey: widthKey)
+        defaults.set(Double(size.height), forKey: heightKey)
     }
 }

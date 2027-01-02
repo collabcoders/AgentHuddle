@@ -155,7 +155,7 @@ final class FloatingPanel: NSPanel {
 /// `@MainActor`: every AppKit call here, and every closure a notification/drag callback hops
 /// through, stays on the main actor.
 @MainActor
-final class FloatingPanelController {
+final class FloatingPanelController: NSObject {
     private let settings: AppSettings
     private let store: HuddleStore
     private var windowPanel: FloatingPanel?
@@ -192,6 +192,7 @@ final class FloatingPanelController {
     init(settings: AppSettings, store: HuddleStore) {
         self.settings = settings
         self.store = store
+        super.init()
     }
 
     var isWindowFocused: Bool { windowPanel?.isKeyWindow ?? false }
@@ -225,9 +226,18 @@ final class FloatingPanelController {
     /// Always `popoverFrame` — never a saved position, which is for launch only (`restoreOnLaunch`).
     func openAsWindow(popoverFrame: CGRect) {
         iconFrameAtExpand = nil
-        // The popover's height is the right one until the window reports its own.
+        // The popover's height is the right one until the window reports its own (only matters
+        // for the fit-to-content path — a user-sized window below ignores it).
         if popoverFrame.height.isFinite, popoverFrame.height > 0 { lastContentHeight = popoverFrame.height }
-        presentWindow(at: PanelPlacement.clamp(popoverFrame, to: screens()))
+        syncUserSizedFlag()
+        // His size is saved and used everywhere the window opens, including popping back out of
+        // the tray after he already resized once — positioned where the popover itself landed.
+        if let savedSize = PanelPlacement.validated(settings.windowSize) {
+            let frame = PanelPlacement.frame(topLeft: PanelPlacement.topLeft(of: popoverFrame), size: savedSize)
+            presentWindow(at: PanelPlacement.clamp(frame, to: screens()))
+        } else {
+            presentWindow(at: PanelPlacement.clamp(popoverFrame, to: screens()))
+        }
     }
 
     // MARK: - Minimize / expand
@@ -243,8 +253,8 @@ final class FloatingPanelController {
 
     func expandFromIcon() {
         guard let iconPanel else { return }
-        let windowSize = CGSize(width: Self.windowWidth, height: lastContentHeight)
-        let windowFrame = PanelPlacement.expand(iconFrame: iconPanel.frame, windowSize: windowSize, screens: screens())
+        syncUserSizedFlag()
+        let windowFrame = PanelPlacement.expand(iconFrame: iconPanel.frame, windowSize: currentWindowSize(), screens: screens())
         iconFrameAtExpand = iconPanel.frame
         hidePanel(iconPanel)
         presentWindow(at: windowFrame)
@@ -272,21 +282,25 @@ final class FloatingPanelController {
         case .closed:
             break
         case .window:
+            syncUserSizedFlag()
             presentWindow(at: savedWindowFrame().map { PanelPlacement.clamp($0, to: screens()) } ?? defaultWindowFrame())
         case .icon:
             presentIcon(at: savedIconFrame().map { PanelPlacement.clamp($0, to: screens()) } ?? defaultIconFrame())
         }
     }
 
-    // MARK: - Height change (the top edge stays put)
+    // MARK: - Height change (the top edge stays put — fit-to-content mode only)
 
-    /// `HuddleRoot`'s own total content height changed. Ignores anything not finite or <= 0.
-    /// The real `setFrame` always happens on the NEXT main-loop turn (never inside the SwiftUI
-    /// layout pass that triggered this), reading `lastContentHeight` fresh at that point so
-    /// several calls in a row still only apply once.
+    /// `HuddleRoot`'s own total content height changed. Ignores anything not finite or <= 0,
+    /// and — from the moment Johnny has drag-resized the window once — is ignored outright:
+    /// his size wins forever, content changes must never move a user-sized window. The real
+    /// `setFrame` always happens on the NEXT main-loop turn (never inside the SwiftUI layout pass
+    /// that triggered this), reading `lastContentHeight` fresh at that point so several calls in
+    /// a row still only apply once.
     func contentHeightChanged(_ height: CGFloat) {
         guard height.isFinite, height > 0 else { return }
         lastContentHeight = height
+        guard !store.windowUserSized else { return }
         scheduleHeightApply()
     }
 
@@ -295,7 +309,7 @@ final class FloatingPanelController {
     }
 
     private func applyPendingHeight() {
-        guard mode == .window, let windowPanel else { return }
+        guard mode == .window, !store.windowUserSized, let windowPanel else { return }
         let height = lastContentHeight
         guard height.isFinite, height > 0 else { return }
         let newFrame = PanelPlacement.heightChanged(currentFrame: windowPanel.frame, newHeight: height, screens: screens())
@@ -324,6 +338,7 @@ final class FloatingPanelController {
         let available = screens()
         if let windowPanel, mode == .window {
             let newFrame = PanelPlacement.clamp(windowPanel.frame, to: available)
+            if let onScreen = PanelPlacement.screen(for: newFrame, among: available) { windowPanel.maxSize = onScreen.size }
             windowPanel.setFrame(newFrame, display: true)
             settings.windowTopLeft = PanelPlacement.topLeft(of: newFrame)
         }
@@ -339,6 +354,7 @@ final class FloatingPanelController {
     private func presentWindow(at frame: CGRect) {
         let panel = windowPanel ?? makeWindowPanel()
         windowPanel = panel
+        if let onScreen = PanelPlacement.screen(for: frame, among: screens()) { panel.maxSize = onScreen.size }
         panel.setFrame(frame, display: false)
         settings.windowTopLeft = PanelPlacement.topLeft(of: frame)
         // The mode flips BEFORE the panel is shown: SwiftUI's first layout pass (triggered by
@@ -363,13 +379,15 @@ final class FloatingPanelController {
     private func makeWindowPanel() -> FloatingPanel {
         let panel = FloatingPanel(
             contentRect: CGRect(x: 0, y: 0, width: Self.windowWidth, height: lastContentHeight),
-            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false
+            styleMask: [.borderless, .nonactivatingPanel, .resizable], backing: .buffered, defer: false
         )
         panel.allowsKey = true
         configureCommon(panel)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
+        panel.minSize = PanelPlacement.minimumWindowSize
+        panel.delegate = self
         let root = HuddleRoot()
             .environmentObject(store)
             .environment(\.huddlePanelSurface, .window)
@@ -432,7 +450,7 @@ final class FloatingPanelController {
     }
 
     private func savedWindowFrame() -> CGRect? {
-        settings.windowTopLeft.map { PanelPlacement.frame(topLeft: $0, size: CGSize(width: Self.windowWidth, height: lastContentHeight)) }
+        settings.windowTopLeft.map { PanelPlacement.frame(topLeft: $0, size: currentWindowSize()) }
     }
 
     private func savedIconFrame() -> CGRect? {
@@ -440,13 +458,58 @@ final class FloatingPanelController {
     }
 
     private func defaultWindowFrame() -> CGRect {
-        guard let first = screens().first else { return CGRect(x: 0, y: 0, width: Self.windowWidth, height: lastContentHeight) }
-        return CGRect(x: first.maxX - Self.windowWidth - 12, y: first.maxY - lastContentHeight - 12, width: Self.windowWidth, height: lastContentHeight)
+        let size = currentWindowSize()
+        guard let first = screens().first else { return CGRect(x: 0, y: 0, width: size.width, height: size.height) }
+        return CGRect(x: first.maxX - size.width - 12, y: first.maxY - size.height - 12, width: size.width, height: size.height)
     }
 
     private func defaultIconFrame() -> CGRect {
         guard let first = screens().first else { return CGRect(origin: .zero, size: Self.iconSize) }
         return CGRect(x: first.maxX - Self.iconSize.width - 12, y: first.maxY - Self.iconSize.height - 12, width: Self.iconSize.width, height: Self.iconSize.height)
+    }
+
+    // MARK: - User-sized window (resizing)
+
+    /// Keeps `store.windowUserSized` in sync with whether a real saved size exists, right before
+    /// any call that is about to decide which size to open the window with. Once a live resize
+    /// sets it `true` (`windowWillStartLiveResize` below) it is never read from settings again
+    /// here — his size wins forever from that moment, even if `settings.windowSize` were somehow
+    /// cleared later.
+    private func syncUserSizedFlag() {
+        if !store.windowUserSized { store.windowUserSized = settings.windowSize != nil }
+    }
+
+    /// The size to open/expand the window with: Johnny's own saved size once he has resized
+    /// (`store.windowUserSized`), otherwise the fit-to-content size (fixed width, height
+    /// following the content, same as before this lane).
+    private func currentWindowSize() -> CGSize {
+        PanelPlacement.openWindowSize(
+            saved: store.windowUserSized ? settings.windowSize : nil,
+            fitToContent: CGSize(width: Self.windowWidth, height: lastContentHeight)
+        )
+    }
+}
+
+// MARK: - NSWindowDelegate (live resize)
+
+extension FloatingPanelController: NSWindowDelegate {
+    /// The MOMENT a drag-resize starts — not when it ends — his size wins: a plain programmatic
+    /// `setFrame` (break-off, minimize/expand, a screen-change reclamp) must never count as a
+    /// user resize, only an actual live drag reaches this delegate method at all.
+    func windowWillStartLiveResize(_ notification: Notification) {
+        guard let panel = notification.object as? NSWindow, panel === windowPanel else { return }
+        store.windowUserSized = true
+    }
+
+    /// Saves the size Johnny actually landed on, and — since resizing from the top or left edge
+    /// moves the window's own top-left corner — the position too, treating it as a real move for
+    /// `iconFrameAtExpand` exactly like a header drag does (`windowDidFinishDragging`).
+    func windowDidEndLiveResize(_ notification: Notification) {
+        guard let panel = notification.object as? NSWindow, panel === windowPanel else { return }
+        settings.windowSize = PanelPlacement.validated(panel.frame.size)
+        settings.windowTopLeft = PanelPlacement.topLeft(of: panel.frame)
+        iconFrameAtExpand = nil
+        panel.invalidateShadow()
     }
 }
 

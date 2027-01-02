@@ -11,6 +11,66 @@
 
 ## Log
 
+## 2027-01-02 — window-resize lane — step 1: native resize, his-size-wins, fill/scroll, tests, docs
+- What changed (brief `agent-huddle-work/briefs/resize-full.md`, binding PM design
+  `docs/design/floating-window.md`'s new "Resizing" section): `Core/Rules/PanelPlacement.swift`
+  gains `minimumWindowSize` (300x180 — every header already fits there, by construction, via
+  `DetailHeader`'s own `ViewThatFits` fallback for the 4-robot row, so the floor needed no
+  widening), `validated(_:minimum:)` for a saved `CGSize` (nil when missing/non-finite/below
+  minimum, same safety `validated(_:)` for `CGPoint` already had), `openWindowSize(saved:fitToContent:)`.
+  `App/AppSettings.swift` gains `windowSize: CGSize?`, same validated plist-pair pattern as
+  `windowTopLeft`/`iconTopLeft`. `App/HuddleStore.swift` gains `@Published var windowUserSized:
+  Bool` — window mode only, flips `true` the MOMENT a live drag starts and stays true forever.
+  `App/Shell/FloatingPanel.swift`: the window panel's style mask gains `.resizable` (native
+  edge/corner resize, no hand-made handles — the icon panel never gets it, stays fixed);
+  `FloatingPanelController` is now an `NSObject` subclass (required for `NSWindowDelegate`, same
+  pattern `AppDelegate` already uses for `NSPopoverDelegate`) and the window panel's own delegate:
+  `windowWillStartLiveResize` sets `store.windowUserSized = true` (a plain `setFrame` — break-off,
+  minimize/expand, a screen-change reclamp — never counts, only a real drag reaches this);
+  `windowDidEndLiveResize` saves the landed-on size and, since resizing from the top/left moves the
+  window's own top-left corner, the position too (same `iconFrameAtExpand`-clearing treatment as a
+  header drag). `openAsWindow`/`expandFromIcon`/`restoreOnLaunch` all route their window size
+  through a new `currentWindowSize()` (Johnny's saved size once user-sized, else fit-to-content) so
+  his size is used everywhere the window opens; `NSPanel.maxSize` tracks the current screen's
+  `visibleFrame` on every present and screen change; `contentHeightChanged`/`applyPendingHeight`
+  both guard on `!store.windowUserSized` — a content height report can never move a user-sized
+  window again. `UI/HuddleRoot.swift`: one new `isUserSizedWindow` (gated on `surface == .window`
+  too, so the popover is never affected) switches the outer `.frame(width: 340)` and the scroll's
+  `height: min(contentHeight, 520)` cap to fill mode (`maxWidth`/`maxHeight: .infinity`); a new
+  `viewportHeight` (via `onGeometryChange` on the scroll view itself) replaces the fixed `520` for
+  the scrolled-to-bottom and fade-overlay checks once user-sized, so the fade is measured against
+  the REAL viewport, not the old cap. `App/SnapshotRunner.swift` gains `window-small` (detail,
+  300x180) and `window-large` (detail, 560x700), both rendered with `store.windowUserSized = true`
+  and a fixed `NSHostingController` frame (never fit-to-content sizing).
+  Tests: 6 new Linux `PanelPlacementTests` (minimum size, `validated(_:)` for size incl. a custom
+  minimum, `openWindowSize`); 5 new Mac-only `AppSettingsTests` (`windowSize` round-trip, rejects
+  below minimum, clears on non-finite/nil); `FloatingPanelControllerTests` — the old exact
+  style-mask assertion updated to include `.resizable` plus a `minSize` check, the icon's own
+  assertion gained a `styleMask` check for the absence of `.resizable`, and 9 new tests (live-resize
+  start flips `windowUserSized` immediately, live-resize end saves size+position, a user-sized
+  window ignores `contentHeightChanged`, content growing/shrinking leaves a user-sized frame alone
+  — through the real `windowContentHeightChanged` pipeline, not a direct call —, the header stays at
+  the same pixel row at 300x180 and 600x700, a long detail at the minimum size never grows the
+  window and a real `NSScrollView` scroll reaches the document's own bottom, the body fills a large
+  window, a saved size survives minimize/expand/close/reopen/a brand-new controller instance, and a
+  small screen clamps what's shown without touching the saved value). `docs/design/floating-window.md`
+  gained the "Resizing" section (and dropped "Resizing the window" from "Not in this version");
+  `README.md`/`RUN_LOCAL.md` each gained one explanatory passage; `MEMORY.md` gained two durable
+  entries (the resizing architecture, and the `NSObject` conformance requirement).
+  `Tools/gen_xcodeproj.py`'s `MARKETING_VERSION` bumped to `0.3.0` per the brief; regenerated, no
+  other drift.
+- Current state: `bash Tools/test.sh` 314/314 on Linux (was 308; +6, all Linux-visible
+  `PanelPlacementTests`). `bash Tools/test-server.sh` 142/142 (unaffected — no server files
+  touched). `python3 Tools/gen_xcodeproj.py` + `git diff --exit-code -- '*.pbxproj'`: only the
+  expected version-bump diff, no other drift. `swiftc -parse` clean on every touched App/UI/test
+  file (syntax only — AppKit type-checking needs Mac CI, per the skill's own caveat; this is the
+  FIRST real compile of `.resizable`/`NSWindowDelegate`/the `NSObject` conformance change).
+- Next steps: `harness verify window-resize`, dispatch `ci.yml` on this branch, wait for green,
+  download the `snapshots` artifact and `vision_analyze` `window`, `window-small`, `window-large`,
+  `detail`, `list` (saved to `agent-huddle-work/resize/`), final report.
+- Blockers: none yet — the real mouse-drag-on-an-edge interaction itself cannot be proven headless
+  (documented as such in the final report, per the brief).
+
 ## 2027-01-02 — PM (Johnny5), lane window-crop
 - What changed: two Mac-only tests that reproduce Johnny's report (window mode, PM with a long checklist: top and bottom cut off).
 - Also changed: the window reads its content height with `onGeometryChange` (the preference it used before never reached the controller, so the window kept the popover's height), and the content is pinned to the top even when it is taller than the window.

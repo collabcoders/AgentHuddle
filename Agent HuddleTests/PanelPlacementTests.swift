@@ -259,4 +259,43 @@ final class PanelPlacementTests: XCTestCase {
         XCTAssertFalse(PanelPlacement.popoverDidCloseShouldHaltPolling(mode: .window))
         XCTAssertFalse(PanelPlacement.popoverDidCloseShouldHaltPolling(mode: .icon))
     }
+
+    // MARK: - Resizing
+
+    func testMinimumWindowSizeIs300By180() {
+        XCTAssertEqual(PanelPlacement.minimumWindowSize, CGSize(width: 300, height: 180))
+    }
+
+    func testValidatedSizeRejectsNilNonFiniteOrBelowMinimum() {
+        XCTAssertNil(PanelPlacement.validated(nil as CGSize?))
+        XCTAssertNil(PanelPlacement.validated(CGSize(width: CGFloat.nan, height: 300)))
+        XCTAssertNil(PanelPlacement.validated(CGSize(width: 300, height: CGFloat.infinity)))
+        XCTAssertNil(PanelPlacement.validated(CGSize(width: 299, height: 400))) // width just under minimum
+        XCTAssertNil(PanelPlacement.validated(CGSize(width: 400, height: 179))) // height just under minimum
+    }
+
+    func testValidatedSizeAcceptsAtOrAboveTheMinimum() {
+        XCTAssertEqual(PanelPlacement.validated(CGSize(width: 300, height: 180)), CGSize(width: 300, height: 180))
+        XCTAssertEqual(PanelPlacement.validated(CGSize(width: 560, height: 700)), CGSize(width: 560, height: 700))
+    }
+
+    func testValidatedSizeRespectsACustomMinimum() {
+        XCTAssertNil(PanelPlacement.validated(CGSize(width: 44, height: 44), minimum: CGSize(width: 50, height: 50)))
+        XCTAssertEqual(
+            PanelPlacement.validated(CGSize(width: 50, height: 50), minimum: CGSize(width: 50, height: 50)),
+            CGSize(width: 50, height: 50)
+        )
+    }
+
+    func testOpenWindowSizeUsesTheValidatedSavedSizeWhenThereIsOne() {
+        let fit = CGSize(width: 340, height: 400)
+        XCTAssertEqual(PanelPlacement.openWindowSize(saved: CGSize(width: 560, height: 700), fitToContent: fit), CGSize(width: 560, height: 700))
+    }
+
+    func testOpenWindowSizeFallsBackToFitToContentWhenNothingIsSavedOrItIsInvalid() {
+        let fit = CGSize(width: 340, height: 400)
+        XCTAssertEqual(PanelPlacement.openWindowSize(saved: nil, fitToContent: fit), fit)
+        XCTAssertEqual(PanelPlacement.openWindowSize(saved: CGSize(width: 100, height: 100), fitToContent: fit), fit)
+        XCTAssertEqual(PanelPlacement.openWindowSize(saved: CGSize(width: CGFloat.nan, height: 400), fitToContent: fit), fit)
+    }
 }

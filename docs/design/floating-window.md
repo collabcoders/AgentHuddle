@@ -30,5 +30,34 @@ One panel, one place at a time: `closed` (tray only) / `window` / `icon` (minimi
 - Height change: keep the top-left corner; if the bottom would leave the screen, move up just enough.
 - Everything here is a pure function with tests.
 
+## Resizing (window-resize lane)
+Johnny, 2026-12-27 spec, D5: "I should be able to hold and drag the corners to resize like any
+other app and when small the window scrollable." Window mode only; the popover is untouched.
+
+- **Native resize.** `[.borderless, .nonactivatingPanel, .resizable]` on the window panel's style
+  mask — every edge and corner resizes it the normal macOS way, no hand-made resize handles. The
+  minimized icon keeps `[.borderless, .nonactivatingPanel]` (no `.resizable`): it stays fixed.
+- **Size range.** Minimum 300x180 (`PanelPlacement.minimumWindowSize`, enforced live via
+  `NSPanel.minSize` and on every saved-size read) — every header (list, team, detail with 4
+  robots, settings) already fits there without truncation (`DetailHeader`'s `ViewThatFits` already
+  falls back to a horizontal scroll for the robots row before 340 would be needed), so the width
+  floor needed no widening. Maximum: the screen's own `visibleFrame` (`NSPanel.maxSize`, kept in
+  sync with the screen the window is actually on, including across a screen change).
+- **His size wins.** `FloatingPanelController` is the window panel's `NSWindowDelegate`:
+  `windowWillStartLiveResize` flips `store.windowUserSized` to `true` the moment a real drag
+  starts (never on a plain programmatic `setFrame` — break-off, minimize/expand and a screen-change
+  reclamp all stay fit-to-content until an actual drag happens), and `windowDidEndLiveResize` saves
+  the landed-on size (`AppSettings.windowSize`) and position. From that moment `contentHeightChanged`
+  is ignored outright — a content change must never move a user-sized window again.
+- **Fill instead of fit.** `HuddleRoot` reads one store flag, `windowUserSized` (gated on
+  `surface == .window`, so the popover is never affected): before a resize it keeps today's look
+  (340pt wide, body capped at 520pt, fit-to-content height); after one, the whole window fills with
+  content at full width and the body (`ScrollView`) fills the remaining height and scrolls when it
+  doesn't fit, scrolled-to-bottom fade measured against the real viewport height, not 520.
+- **Saved and reused everywhere.** The size (and, since resizing from the top/left moves the
+  window's own top-left corner, the position) is used on minimize/expand, close/reopen and
+  relaunch; a smaller screen clamps what is shown (`PanelPlacement.clamp` already shrinks an
+  oversized frame to whatever screen it lands on) without ever overwriting the saved value.
+
 ## Not in this version
-Resizing the window, tearing it off by dragging the popover (the button does it), several icons at once.
+Tearing the window off by dragging the popover (the break-off button does it instead), several icons at once.

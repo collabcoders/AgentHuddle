@@ -44,6 +44,13 @@ it. Only the X actually closes it — the icon has no X at all, just drag it or 
 puts the panel away entirely, but the app keeps running and the tray icon still opens it — next
 launch reopens exactly whichever of the three (tray, window, icon) you left it in.
 
+Drag any edge or corner of the floating window to resize it, exactly like any other app window —
+down to 300x180, up to the size of your screen. The first drag switches the window to YOUR size:
+it stops following the content's own height, the body scrolls instead, and that size (and
+position, if you resized from the top or left) is remembered everywhere the window opens again —
+minimize/expand, close and break off again, even after quitting and relaunching. A smaller screen
+only clamps what is shown; your saved size comes back once you're on a bigger one again.
+
 **Signing (r4 integration item 6):** the build above is unsigned
 (`CODE_SIGNING_ALLOWED=NO`, same as CI). `run-app.sh` then code-signs the built app itself, so
 macOS treats it as the SAME app across rebuilds instead of a brand-new one each time (which would

@@ -70,6 +70,14 @@ final class HuddleStore: ObservableObject {
     var windowDragEnded: () -> Void = {}
     /// The window surface's own total content height changed (never fires in popover mode).
     var windowContentHeightChanged: (CGFloat) -> Void = { _ in }
+    /// Window mode only: `FloatingPanelController`'s `NSWindowDelegate` hooks flip this to `true`
+    /// the MOMENT a live drag-resize starts (`windowWillStartLiveResize`) — from then on his size
+    /// wins forever, never back to fit-to-content. `HuddleRoot` reads this (gated on
+    /// `surface == .window`, so it never leaks into the popover, which stays exactly as it was)
+    /// to fill the window instead of capping itself at 340x520; the controller reads it too, to
+    /// stop applying `contentHeightChanged`. Restored from `AppSettings.windowSize != nil`
+    /// whenever the window is (re)built — not persisted itself (the saved SIZE is what matters).
+    @Published var windowUserSized: Bool = false
     /// Called once per request this store has never seen before (B.2).
     var onNewRequest: (HuddleRequest) -> Void = { _ in }
     /// Called once per agent that went `.working` -> `.done`/`.failed` (B.2).

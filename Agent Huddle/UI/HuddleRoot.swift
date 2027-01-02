@@ -7,12 +7,21 @@ struct HuddleRoot: View {
     @EnvironmentObject var store: HuddleStore
     @Environment(\.huddlePanelSurface) private var surface
     @State private var contentHeight: CGFloat = 200
+    /// The scroll VIEWPORT's own real height (the space available to scroll in) — only ever
+    /// differs from `min(contentHeight, 520)` once the window is user-sized, where it fills
+    /// whatever room the window itself actually gives it.
+    @State private var viewportHeight: CGFloat = 520
     /// Item 9: whether the scroll view's own content is currently scrolled all the way to its
     /// bottom — the fade below must never show once there, even though the content is still
     /// taller than the viewport (that only tells us there WAS more to scroll, not that there
     /// still is right now).
     @State private var isScrolledToBottom = false
     var solidBackground = false
+
+    /// Window mode only, and only once Johnny has drag-resized the window at least once — the
+    /// popover ignores this flag entirely (`surface` gates it) and keeps today's fixed 340pt
+    /// width / 520pt-capped scroll look no matter what `store.windowUserSized` says.
+    private var isUserSizedWindow: Bool { surface == .window && store.windowUserSized }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,14 +30,16 @@ struct HuddleRoot: View {
             promptProblemLine
             scroll { content }
         }
-        .frame(width: 340)
+        .frame(width: isUserSizedWindow ? nil : 340)
+        .frame(maxWidth: isUserSizedWindow ? .infinity : nil)
         .background(solidBackground ? Color.huddleBackground : Color.clear)
         .foregroundStyle(Color.white)
         .environment(\.colorScheme, .dark)
         // The window surface needs its own TOTAL height (header down to the scroll view, not
         // just the scroll content) to keep its top edge put through `PanelPlacement
         // .heightChanged` — the popover is unaffected (`FloatingPanelController` is the only
-        // reader, and only acts while `surface == .window`).
+        // reader, and only acts while `surface == .window`, and ignores it entirely once
+        // `windowUserSized` — his size wins, a content height report must never move the window).
         .onGeometryChange(for: CGFloat.self) { geo in
             geo.size.height
         } action: { height in
@@ -141,6 +152,10 @@ struct HuddleRoot: View {
             content()
                 .padding(.horizontal, 10)
                 .padding(.bottom, 10)
+                // User-sized: content fills the full window width, never just a 340pt column
+                // sitting in a wider window. `maxWidth: nil` in every other mode is a no-op —
+                // today's popover/fit-to-content look is untouched.
+                .frame(maxWidth: isUserSizedWindow ? .infinity : nil, alignment: .topLeading)
                 .background(GeometryReader { geo in
                     Color.clear.preference(key: HeightKey.self, value: geo.size.height)
                 })
@@ -154,17 +169,25 @@ struct HuddleRoot: View {
         }
         .coordinateSpace(name: "huddleScroll")
         .scrollIndicators(.never)
-        .frame(height: min(contentHeight, 520))
+        .frame(height: isUserSizedWindow ? nil : min(contentHeight, 520))
+        // User-sized: the body fills whatever is left of the window below the header/lines
+        // instead of capping itself at 520 — shorter content still sits at the top (the outer
+        // `.frame(..., alignment: .top)` in `FloatingPanel.swift` pins the whole VStack there).
+        .frame(maxHeight: isUserSizedWindow ? .infinity : nil)
+        .onGeometryChange(for: CGFloat.self) { geo in geo.size.height } action: { viewportHeight = $0 }
         .onPreferenceChange(HeightKey.self) { contentHeight = $0 }
         .onPreferenceChange(ScrollBottomKey.self) { bottomEdge in
-            isScrolledToBottom = bottomEdge <= min(contentHeight, 520) + 1
+            let viewport = isUserSizedWindow ? viewportHeight : min(contentHeight, 520)
+            isScrolledToBottom = bottomEdge <= viewport + 1
         }
         // Defect 17/item 9: the old panel just cut the last row off mid-text with no hint that
         // there was more below, and once fixed with a fade, that fade kept showing even once
         // Johnny had scrolled all the way down (it only ever checked total content height, never
         // actual scroll position) — show it only while there is still more below right now.
+        // User-sized: measured against the REAL viewport height, never the fixed 520 cap.
         .overlay(alignment: .bottom) {
-            if OverflowRules.showsFade(contentHeight: contentHeight, maxHeight: 520) && !isScrolledToBottom {
+            let maxHeight = isUserSizedWindow ? viewportHeight : 520
+            if OverflowRules.showsFade(contentHeight: contentHeight, maxHeight: maxHeight) && !isScrolledToBottom {
                 LinearGradient(
                     colors: [Color.huddleBackground.opacity(0), Color.huddleBackground.opacity(0.9)],
                     startPoint: .top, endPoint: .bottom

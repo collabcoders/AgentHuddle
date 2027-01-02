@@ -67,6 +67,26 @@
   alignment: .top)`: without `minHeight: 0` the overflow is centred and the header is cut too.
   `FloatingPanelControllerTests` covers both with real layout; the panel snapshots do not, because
   they render `HuddleRoot` without the panel.
+- 2027-01-02 — Window resizing (`docs/design/floating-window.md`'s "Resizing" section): the window
+  panel's style mask gains `.resizable` (native edge/corner resize, no hand-made handles); the icon
+  panel never does — it stays fixed. `FloatingPanelController` is the window panel's
+  `NSWindowDelegate`: `windowWillStartLiveResize` is the ONLY thing that ever sets
+  `store.windowUserSized = true` (a plain `setFrame` — break-off, minimize/expand, a screen-change
+  reclamp — never counts), and `windowDidEndLiveResize` saves `AppSettings.windowSize` (validated
+  against `PanelPlacement.minimumWindowSize`, 300x180 — every header already fits there, verified by
+  construction via `DetailHeader`'s own `ViewThatFits` fallback, not by widening the floor) and the
+  top-left corner (a resize from the top or left moves it). `HuddleRoot` reads `store.windowUserSized`
+  (gated on `surface == .window`, so the popover is never affected by it) to switch from the
+  fit-to-content look (340pt wide, body capped at 520pt) to filling the window at full width/height;
+  `contentHeightChanged` is a no-op forever once user-sized. `NSPanel.maxSize` is kept at the current
+  screen's `visibleFrame` size (re-set on every present + screen-change) so a live drag can never grow
+  the window past its screen; `PanelPlacement.clamp` (already existed) is what shrinks an oversized
+  SAVED size to fit a smaller screen without ever overwriting the saved value itself.
+- 2027-01-02 — `FloatingPanelController` had to become an `NSObject` subclass (it was a plain Swift
+  class) to conform to `NSWindowDelegate` — an `@objc` protocol needs `NSObjectProtocol`. `AppDelegate`
+  already does the same thing for `NSPopoverDelegate`; the same `@MainActor` class conforming to a
+  plain AppKit delegate protocol compiles fine in this project's Swift 5 language mode (proven by
+  that existing conformance, not a new risk this lane introduced).
 - 2027-01-02 — App icon: `Tools/installer/make_icon.py` (Pillow) draws the same robot as
   `RobotAvatar` (body/eyes/mouth/legs, `robotPalette[0]` blue, standing still) onto the standard
   macOS 824-on-1024 rounded-square tile, at 4x then downsampled, into
