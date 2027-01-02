@@ -99,6 +99,35 @@ public enum PanelPlacement {
         return result
     }
 
+    // MARK: - Resizing (window-resize lane)
+
+    /// Smallest the floating window is ever allowed, in either dimension. `FloatingPanel`
+    /// enforces this live (`NSWindow.minSize`); this is also the floor a saved size must clear
+    /// to count as real (`validated(_:minimum:)` below). Every current header (list, team,
+    /// detail with 4 robots, settings) fits at 300 wide without truncation or a fixed-width
+    /// element overflowing it (`DetailHeader`'s `ViewThatFits` already falls back to a
+    /// horizontal scroll for the robots row before that would happen), so 300 needs no widening.
+    public static let minimumWindowSize = CGSize(width: 300, height: 180)
+
+    /// A saved user window size: nil when missing, non-finite, or below `minimum` — the caller
+    /// then falls back to fitting the content, exactly as if Johnny had never resized at all.
+    /// The maximum (the screen's own `visibleFrame`) is enforced separately by `clamp(_:to:)`,
+    /// which already shrinks an oversized frame to whatever screen it lands on without ever
+    /// mutating the value that was asked for (so a small screen clamps what is SHOWN, never the
+    /// saved size itself).
+    public static func validated(_ size: CGSize?, minimum: CGSize = minimumWindowSize) -> CGSize? {
+        guard let size, size.width.isFinite, size.height.isFinite,
+              size.width >= minimum.width, size.height >= minimum.height else { return nil }
+        return size
+    }
+
+    /// Which size to open the window with: Johnny's own saved size once he has resized at least
+    /// once (validated — never a corrupt or sub-minimum value), otherwise `fitToContent` (the
+    /// popover-style size: fixed width, height following the content up to its own cap).
+    public static func openWindowSize(saved: CGSize?, fitToContent: CGSize) -> CGSize {
+        validated(saved) ?? fitToContent
+    }
+
     // MARK: - Frame <-> top-left (AppSettings only ever persists the top-left corner)
 
     public static func frame(topLeft: CGPoint, size: CGSize) -> CGRect {

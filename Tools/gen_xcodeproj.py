@@ -28,7 +28,7 @@ MODULE = "Agent_Huddle"
 BUNDLE_ID = "com.collabcoders.AgentHuddle"
 TEAM = "599267FNH5"
 DEPLOYMENT_TARGET = "14.0"
-MARKETING_VERSION = "0.2.1"
+MARKETING_VERSION = "0.3.0"
 # Folders (relative to the app folder) that ship inside the app bundle as-is. An entry ending in
 # `.xcassets` becomes a single `folder.assetcatalog` file reference instead of a plain `folder`.
 RESOURCE_FOLDERS = ["Assets.xcassets"]

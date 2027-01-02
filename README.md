@@ -36,6 +36,8 @@ Click the window icon next to the X to break the panel off the menu bar. It stay
 
 Minimize it and only the agent's robot is left on screen. It jumps while the agent works, stands still when the agent is done, and shows a **?** when one needs you. Click it to open the window again.
 
+Drag any edge or corner to resize it like any other window (300x180 minimum); once you do, your size is remembered everywhere the window opens, and the content scrolls instead of being cut off.
+
 <p align="center">
   <img src="docs/images/robot-working.png" width="140" alt="The robot of a working agent">
   &nbsp;&nbsp;

@@ -89,7 +89,8 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertEqual(controller.mode, .window)
         let panel = controller.currentWindowPanel
         XCTAssertNotNil(panel)
-        XCTAssertEqual(panel?.styleMask, [.borderless, .nonactivatingPanel])
+        XCTAssertEqual(panel?.styleMask, [.borderless, .nonactivatingPanel, .resizable])
+        XCTAssertEqual(panel?.minSize, PanelPlacement.minimumWindowSize)
         XCTAssertEqual(panel?.level, .statusBar)
         XCTAssertTrue(panel?.collectionBehavior.contains(.canJoinAllSpaces) ?? false)
         XCTAssertTrue(panel?.collectionBehavior.contains(.fullScreenAuxiliary) ?? false)
@@ -157,6 +158,8 @@ final class FloatingPanelControllerTests: XCTestCase {
         XCTAssertFalse(icon?.isOpaque ?? true)
         XCTAssertFalse(icon?.hasShadow ?? true)
         XCTAssertEqual(icon?.canBecomeKey, false)
+        // The minimized icon stays fixed — never resizable, unlike the window.
+        XCTAssertEqual(icon?.styleMask, [.borderless, .nonactivatingPanel])
         // A click between the robot's legs must not fall through to the app underneath, and
         // the tool tip must show even while the app isn't frontmost.
         XCTAssertEqual(icon?.ignoresMouseEvents, false)
@@ -415,6 +418,277 @@ final class FloatingPanelControllerTests: XCTestCase {
             }
         }
         return nil
+    }
+
+    // MARK: - Resizing (window-resize lane)
+
+    /// Simulates a real edge/corner drag by calling the delegate methods directly (not by posting
+    /// `NSWindow.willStartLiveResizeNotification`/`didEndLiveResizeNotification` through the
+    /// default `NotificationCenter` — real Mac CI round 1 proved AppKit does not reliably forward
+    /// a manually posted `didEndLiveResizeNotification` to the delegate the way it does for
+    /// `willStartLiveResizeNotification`, even though both are documented the same way; calling
+    /// the delegate methods themselves is exactly what AppKit's own mouse-tracking loop does).
+    private func resizeLive(_ controller: FloatingPanelController, to frame: CGRect) {
+        let panel = controller.currentWindowPanel
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: panel))
+        panel?.setFrame(frame, display: false)
+        controller.windowDidEndLiveResize(Notification(name: NSWindow.didEndLiveResizeNotification, object: panel))
+    }
+
+    private func findScrollView(in view: NSView?) -> NSScrollView? {
+        guard let view else { return nil }
+        if let scrollView = view as? NSScrollView { return scrollView }
+        for subview in view.subviews {
+            if let found = findScrollView(in: subview) { return found }
+        }
+        return nil
+    }
+
+    func testLiveResizeStartSwitchesToUserSizedImmediately() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertFalse(store.windowUserSized)
+        controller.windowWillStartLiveResize(Notification(name: NSWindow.willStartLiveResizeNotification, object: controller.currentWindowPanel))
+        XCTAssertTrue(store.windowUserSized)
+    }
+
+    func testLiveResizeEndSavesTheSizeAndThePosition() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        let resized = CGRect(x: 80, y: 90, width: 420, height: 500) // moved from the top/left too
+        resizeLive(controller, to: resized)
+        XCTAssertEqual(settings.windowSize, CGSize(width: 420, height: 500))
+        XCTAssertEqual(settings.windowTopLeft, PanelPlacement.topLeft(of: resized))
+    }
+
+    func testUserSizedWindowIgnoresContentHeightChanges() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 500, height: 600))
+        controller.contentHeightChanged(900)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 600)
+    }
+
+    /// Content growing or shrinking must leave a user-sized window's frame alone — checked
+    /// through the real pipeline (`store.windowContentHeightChanged` wired to the controller,
+    /// real route/feed changes triggering `HuddleRoot`'s own geometry report), not just a direct
+    /// `contentHeightChanged` call.
+    func testUserSizedWindowFrameIsUnaffectedByContentGrowingOrShrinking() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        store.windowContentHeightChanged = { [weak controller] in controller?.contentHeightChanged($0) }
+        store.linkState = .live
+        store.feed = feed(longAgent(steps: 1))
+        store.route = .list
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 300, width: 340, height: 400))
+        resizeLive(controller, to: CGRect(x: 100, y: 300, width: 400, height: 350))
+        settle(controller)
+        let sizeAfterResize = controller.currentWindowPanel?.frame.size
+        store.route = .agent(agentId: "pm")
+        store.feed = feed(longAgent(steps: 12))
+        settle(controller)
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, sizeAfterResize)
+        store.route = .list
+        settle(controller)
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, sizeAfterResize)
+    }
+
+    func testHeaderStaysAtTheSameTopOffsetAtMinimumAndLargeSize() throws {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        store.linkState = .live
+        store.feed = feed(longAgent(steps: 12))
+        store.route = .agent(agentId: "pm")
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 700))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 300, height: 180))
+        settle(controller)
+        let panel = try XCTUnwrap(controller.currentWindowPanel)
+        let small = try headerRow(panel)
+        panel.setFrame(CGRect(x: 100, y: 100, width: 600, height: 700), display: true)
+        settle(controller)
+        let large = try headerRow(panel)
+        XCTAssertNotNil(small)
+        XCTAssertEqual(small, large, "header row moved between sizes: small \(String(describing: small)), large \(String(describing: large))")
+    }
+
+    /// A long detail screen at the MINIMUM size must never grow the window to fit — the body
+    /// scrolls, and scrolling all the way down must actually reach the last row.
+    func testLongDetailAtMinimumSizeIsScrollableAndReachesItsLastRow() throws {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        store.linkState = .live
+        store.feed = feed(longAgent(steps: 20, lastLabel: "LAST ROW MARKER"))
+        store.route = .agent(agentId: "pm")
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 700))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 300, height: 180))
+        settle(controller)
+        let panel = try XCTUnwrap(controller.currentWindowPanel)
+        XCTAssertEqual(panel.frame.size, CGSize(width: 300, height: 180), "the window must never grow to fit tall content")
+        let scrollView = try XCTUnwrap(findScrollView(in: panel.contentView))
+        let doc = try XCTUnwrap(scrollView.documentView)
+        XCTAssertGreaterThan(doc.frame.height, scrollView.contentView.bounds.height, "content must actually be taller than the viewport")
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: doc.frame.height - scrollView.contentView.bounds.height))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        settle(controller)
+        XCTAssertEqual(scrollView.contentView.bounds.maxY, doc.frame.height, accuracy: 1, "scrolling to the bottom must actually reach the last row")
+    }
+
+    /// Short content in a LARGE user-sized window must still let the body fill the remaining
+    /// height, not shrink back down to its own natural size.
+    func testBodyFillsALargeUserSizedWindow() throws {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = makeController(store: store)
+        store.linkState = .live
+        store.feed = feed(longAgent(steps: 1))
+        store.route = .agent(agentId: "pm")
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 560, height: 700))
+        settle(controller)
+        let panel = try XCTUnwrap(controller.currentWindowPanel)
+        let scrollView = try XCTUnwrap(findScrollView(in: panel.contentView))
+        XCTAssertGreaterThan(scrollView.frame.height, 500, "short content must not shrink the scroll area in a large window")
+    }
+
+    func testSavedSizeSurvivesMinimizeExpandCloseReopenAndANewController() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 420, height: 480))
+
+        controller.minimizeWindow()
+        controller.expandFromIcon()
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, CGSize(width: 420, height: 480))
+
+        controller.close()
+        controller.openAsWindow(popoverFrame: CGRect(x: 50, y: 50, width: 340, height: 400))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, CGSize(width: 420, height: 480))
+
+        let laterController = FloatingPanelController(settings: settings, store: HuddleStore(settings: settings))
+        laterController.showPanel = { _ in }
+        laterController.hidePanel = { _ in }
+        laterController.makeKeyAndFront = { _ in }
+        laterController.screens = { self.oneScreen }
+        laterController.restoreOnLaunch()
+        XCTAssertEqual(laterController.currentWindowPanel?.frame.size, CGSize(width: 420, height: 480))
+    }
+
+    func testSmallScreenClampsWithoutOverwritingTheSavedSize() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 600, height: 700))
+        XCTAssertEqual(settings.windowSize, CGSize(width: 600, height: 700))
+
+        let smallScreen = [CGRect(x: 0, y: 0, width: 500, height: 500)]
+        let smallScreenController = FloatingPanelController(settings: settings, store: HuddleStore(settings: settings))
+        smallScreenController.showPanel = { _ in }
+        smallScreenController.hidePanel = { _ in }
+        smallScreenController.makeKeyAndFront = { _ in }
+        smallScreenController.screens = { smallScreen }
+        smallScreenController.restoreOnLaunch()
+
+        XCTAssertEqual(smallScreenController.currentWindowPanel?.frame.width, 500)
+        XCTAssertEqual(smallScreenController.currentWindowPanel?.frame.height, 500)
+        // The saved size itself is untouched — a later launch on a bigger screen sees it again.
+        XCTAssertEqual(settings.windowSize, CGSize(width: 600, height: 700))
+    }
+
+    /// A press on an edge without dragging must not freeze the window at its current size.
+    func testPressingAnEdgeWithoutDraggingKeepsFittingTheContent() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let store = HuddleStore(settings: settings)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
+        let frame = CGRect(x: 100, y: 300, width: 340, height: 400)
+        controller.openAsWindow(popoverFrame: frame)
+        resizeLive(controller, to: frame)
+        XCTAssertFalse(store.windowUserSized)
+        XCTAssertNil(settings.windowSize)
+        controller.contentHeightChanged(450)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(controller.currentWindowPanel?.frame.height, 450)
+    }
+
+    /// Unplugging a monitor shrinks the window to fit; plugging it back in restores his size.
+    func testHisSizeComesBackWhenABiggerScreenReturns() {
+        let controller = makeController()
+        var available = oneScreen
+        controller.screens = { available }
+        controller.openAsWindow(popoverFrame: CGRect(x: 0, y: 100, width: 340, height: 400))
+        let settingsSize = CGSize(width: 600, height: 700)
+        resizeLive(controller, to: CGRect(origin: CGPoint(x: 0, y: 100), size: settingsSize))
+        available = [CGRect(x: 0, y: 0, width: 500, height: 500)]
+        controller.reclampToCurrentScreens()
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, CGSize(width: 500, height: 500))
+        available = oneScreen
+        controller.reclampToCurrentScreens()
+        XCTAssertEqual(controller.currentWindowPanel?.frame.size, settingsSize)
+    }
+
+    func testMaximumSizeFollowsTheScreenTheWindowIsDraggedTo() {
+        let controller = makeController()
+        let big = CGRect(x: 1440, y: 0, width: 2560, height: 1415)
+        controller.screens = { [CGRect(x: 0, y: 0, width: 1440, height: 900), big] }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        XCTAssertEqual(controller.currentWindowPanel?.maxSize, CGSize(width: 1440, height: 900))
+        controller.currentWindowPanel?.setFrameOrigin(CGPoint(x: 2000, y: 300))
+        controller.windowDidFinishDragging()
+        XCTAssertEqual(controller.currentWindowPanel?.maxSize, big.size)
+    }
+
+    func testDraggingABigWindowToASmallerScreenFitsItThereAndKeepsHisSize() {
+        let settings = AppSettings(suite: AppSettings.throwawaySuite())
+        let controller = FloatingPanelController(settings: settings, store: HuddleStore(settings: settings))
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        let small = CGRect(x: 2560, y: 0, width: 1280, height: 775)
+        controller.screens = { [CGRect(x: 0, y: 0, width: 2560, height: 1415), small] }
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        resizeLive(controller, to: CGRect(x: 100, y: 100, width: 700, height: 1200))
+        controller.currentWindowPanel?.setFrameOrigin(CGPoint(x: 2800, y: -200))
+        controller.windowDidFinishDragging()
+        let frame = controller.currentWindowPanel?.frame ?? .zero
+        XCTAssertEqual(frame.size, CGSize(width: 700, height: 775))
+        XCTAssertTrue(small.contains(frame))
+        XCTAssertEqual(settings.windowSize, CGSize(width: 700, height: 1200))
+    }
+
+    /// A window that fits its screen may hang over an edge, as before.
+    func testDraggingAWindowPartlyOffScreenLeavesItThere() {
+        let controller = makeController()
+        controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
+        controller.currentWindowPanel?.setFrameOrigin(CGPoint(x: -120, y: 100))
+        controller.windowDidFinishDragging()
+        XCTAssertEqual(controller.currentWindowPanel?.frame, CGRect(x: -120, y: 100, width: 340, height: 400))
     }
 }
 #endif

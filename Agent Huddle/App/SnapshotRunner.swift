@@ -20,18 +20,37 @@ enum SnapshotRunner {
         "very-long",
         // The floating window/minimized-icon surfaces.
         "window", "icon-working", "icon-working-top", "icon-done", "icon-asks",
+        // User-sized window (window-resize lane): a detail screen rendered at the minimum size
+        // (300x180) and at a large size (560x700), proving nothing clips or overlaps at either end.
+        "window-small", "window-large",
+        // The two most crowded headers at the minimum width: a two-digit count, and six robots.
+        "window-small-list", "window-small-robots",
     ]
 
     /// Icons are their own tiny content (just the robot, no `HuddleRoot` chrome) — rendered
     /// separately from everything else.
     private static let iconScreenNames: Set<String> = ["icon-working", "icon-working-top", "icon-done", "icon-asks"]
+    /// User-sized window screens: a FIXED pixel size, never fit-to-content sizing.
+    private static let windowSizedScreens: [String: CGSize] = [
+        "window-small": CGSize(width: 300, height: 180),
+        "window-large": CGSize(width: 560, height: 700),
+        "window-small-list": PanelPlacement.minimumWindowSize,
+        "window-small-robots": PanelPlacement.minimumWindowSize,
+    ]
 
     static func run(outputDir: String) {
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 200_000_000)
             var failed = false
             for name in screenNames {
-                let ok = iconScreenNames.contains(name) ? renderIcon(name: name, outputDir: outputDir) : renderOne(name: name, outputDir: outputDir)
+                let ok: Bool
+                if iconScreenNames.contains(name) {
+                    ok = renderIcon(name: name, outputDir: outputDir)
+                } else if let size = windowSizedScreens[name] {
+                    ok = renderUserSizedWindow(name: name, size: size, outputDir: outputDir)
+                } else {
+                    ok = renderOne(name: name, outputDir: outputDir)
+                }
                 if !ok { failed = true }
             }
             exit(failed ? 1 : 0)
@@ -103,6 +122,55 @@ enum SnapshotRunner {
         return abs(a.redComponent - b.redComponent) < 0.02
             && abs(a.greenComponent - b.greenComponent) < 0.02
             && abs(a.blueComponent - b.blueComponent) < 0.02
+    }
+
+    /// A USER-SIZED window at a FIXED pixel size — never fit-to-content, unlike `renderOne`.
+    /// `store.windowUserSized = true` is the one flag that flips `HuddleRoot` into the
+    /// fill-width/fill-height path (`isUserSizedWindow`); `sizingOptions = []` keeps
+    /// `NSHostingController` from fighting the fixed frame the way `HuddleHostingView` already
+    /// does for the real panel.
+    private static func renderUserSizedWindow(name: String, size: CGSize, outputDir: String) -> Bool {
+        let store = storeFor(screen: "detail")
+        store.windowUserSized = true
+        if let first = store.feed.groups.first, let pm = first.agents.first {
+            let now = Date().timeIntervalSince1970
+            if name == "window-small-list" {
+                let groups = (0..<12).map { HuddleGroup(id: "g\($0)", title: first.title, slackUrl: nil, agents: first.agents) }
+                store.feed = HuddleFeed(version: 1, generatedAt: now, groups: groups)
+                store.route = .list
+            } else if name == "window-small-robots" {
+                let agents = (0..<6).map { index in
+                    HuddleAgent(
+                        id: "a\(index)", groupId: first.id, role: pm.role, title: pm.title, statusLine: pm.statusLine,
+                        state: pm.state, progress: pm.progress, steps: pm.steps, terminal: nil, slackUrl: nil,
+                        requests: [], updatedAt: now, workingSince: pm.workingSince
+                    )
+                }
+                store.feed = HuddleFeed(version: 1, generatedAt: now, groups: [HuddleGroup(id: first.id, title: first.title, slackUrl: nil, agents: agents)])
+                store.route = .agent(agentId: "a0")
+            }
+        }
+        let root = HuddleRoot(solidBackground: true)
+            .environmentObject(store)
+            .environment(\.huddleFreezeAnimations, true)
+            .environment(\.huddlePanelSurface, .window)
+        let host = NSHostingController(rootView: root)
+        host.sizingOptions = []
+        host.view.frame = NSRect(origin: .zero, size: size)
+        for _ in 0..<4 { host.view.layoutSubtreeIfNeeded() }
+
+        guard let rep = host.view.bitmapImageRepForCachingDisplay(in: host.view.bounds) else { return false }
+        rep.pixelsWide = Int(host.view.bounds.width * 2)
+        rep.pixelsHigh = Int(host.view.bounds.height * 2)
+        host.view.cacheDisplay(in: host.view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        let url = URL(fileURLWithPath: outputDir).appendingPathComponent("\(name).png")
+        do {
+            try png.write(to: url)
+        } catch {
+            return false
+        }
+        return !isBlank(rep)
     }
 
     private static func storeFor(screen: String) -> HuddleStore {
