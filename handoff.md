@@ -11,6 +11,12 @@
 
 ## Log
 
+## 2027-01-02 — PM (Johnny5), server test environment
+- What changed: `Tools/test-server.sh` also installs `ruamel.yaml`. A Hermes update made its redactor import it, so one server test failed on the VPS. Test environment only: the live feed runs in Hermes' own Python, where the redactor loads (checked).
+- Current state: server tests green again. Lane `installer` (drag-to-Applications disk image) is in progress.
+- Next steps: land the installer lane.
+- Blockers: none.
+
 ## 2026-12-27 — PM (Johnny5), README description
 - What changed: the README intro is replaced with Johnny's own text, byte-exact. Do not reword it.
 - Current state: docs only, no code touched.

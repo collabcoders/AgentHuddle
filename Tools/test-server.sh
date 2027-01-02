@@ -11,6 +11,10 @@ if ! "$PY" -c "import fastapi, pytest" >/dev/null 2>&1; then
     python3 -m venv "$VENV" || { echo "SUMMARY: 0 passed, 1 failed"; exit 1; }
     "$VENV/bin/pip" install --quiet fastapi httpx pytest || { echo "SUMMARY: 0 passed, 1 failed"; exit 1; }
   fi
+  # Hermes' own redactor (imported by the tests where /opt/hermes exists) needs ruamel.yaml.
+  if ! "$VENV/bin/python3" -c "import ruamel.yaml" >/dev/null 2>&1; then
+    "$VENV/bin/pip" install --quiet ruamel.yaml || { echo "SUMMARY: 0 passed, 1 failed"; exit 1; }
+  fi
   PY="$VENV/bin/python3"
 fi
 
