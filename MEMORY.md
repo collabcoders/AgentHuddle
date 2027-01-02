@@ -87,16 +87,16 @@
   already does the same thing for `NSPopoverDelegate`; the same `@MainActor` class conforming to a
   plain AppKit delegate protocol compiles fine in this project's Swift 5 language mode (proven by
   that existing conformance, not a new risk this lane introduced).
-- 2027-01-02 — Real Mac CI gotcha: manually posting `NSWindow.willStartLiveResizeNotification`
-  through the default `NotificationCenter` DOES reach a window's delegate (`windowWillStartLiveResize`
-  fires), but posting `NSWindow.didEndLiveResizeNotification` the same way does NOT reliably reach
-  `windowDidEndLiveResize` — found by 7 real test failures on the first Mac CI round for this lane
-  (`settings.windowSize` stayed nil after a simulated resize), even though both notifications are
-  documented identically. `FloatingPanelControllerTests` calls the delegate methods directly
-  (`controller.windowWillStartLiveResize(Notification(...))` / `windowDidEndLiveResize(...)`) to
-  simulate a live resize instead — exactly what AppKit's own mouse-tracking loop does, and reliable
-  either way. Any future test needing a window delegate callback should call it directly, not rely
-  on posting its paired notification name.
+- 2027-01-02 — Real Mac CI gotcha: `FloatingPanelControllerTests`' `makeController(store:)` helper
+  always builds its OWN fresh `AppSettings` internally, even when a `store` built from an
+  EXTERNAL `AppSettings` is passed in — the controller then persists to a different `UserDefaults`
+  suite than the one the test asserts against. Found by 7 real Mac CI failures (`settings.windowSize`
+  stayed `nil` after a simulated resize) on tests that needed to read `AppSettings` back after
+  acting on the controller; every other existing test using this helper never noticed because none
+  of them asserted on the externally-built `settings` object directly. Fix: construct
+  `FloatingPanelController(settings:store:)` directly (same manual pattern several other tests in
+  this file already use) instead of the helper, whenever a test needs to read the SAME `AppSettings`
+  instance the controller writes to.
 - 2027-01-02 — App icon: `Tools/installer/make_icon.py` (Pillow) draws the same robot as
   `RobotAvatar` (body/eyes/mouth/legs, `robotPalette[0]` blue, standing still) onto the standard
   macOS 824-on-1024 rounded-square tile, at 4x then downsampled, into

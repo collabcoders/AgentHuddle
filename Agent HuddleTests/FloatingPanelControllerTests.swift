@@ -457,7 +457,11 @@ final class FloatingPanelControllerTests: XCTestCase {
     func testLiveResizeEndSavesTheSizeAndThePosition() {
         let settings = AppSettings(suite: AppSettings.throwawaySuite())
         let store = HuddleStore(settings: settings)
-        let controller = makeController(store: store)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
         controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
         let resized = CGRect(x: 80, y: 90, width: 420, height: 500) // moved from the top/left too
         resizeLive(controller, to: resized)
@@ -563,7 +567,11 @@ final class FloatingPanelControllerTests: XCTestCase {
     func testSavedSizeSurvivesMinimizeExpandCloseReopenAndANewController() {
         let settings = AppSettings(suite: AppSettings.throwawaySuite())
         let store = HuddleStore(settings: settings)
-        let controller = makeController(store: store)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
         controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
         resizeLive(controller, to: CGRect(x: 100, y: 100, width: 420, height: 480))
 
@@ -575,7 +583,11 @@ final class FloatingPanelControllerTests: XCTestCase {
         controller.openAsWindow(popoverFrame: CGRect(x: 50, y: 50, width: 340, height: 400))
         XCTAssertEqual(controller.currentWindowPanel?.frame.size, CGSize(width: 420, height: 480))
 
-        let laterController = makeController(store: HuddleStore(settings: settings))
+        let laterController = FloatingPanelController(settings: settings, store: HuddleStore(settings: settings))
+        laterController.showPanel = { _ in }
+        laterController.hidePanel = { _ in }
+        laterController.makeKeyAndFront = { _ in }
+        laterController.screens = { self.oneScreen }
         laterController.restoreOnLaunch()
         XCTAssertEqual(laterController.currentWindowPanel?.frame.size, CGSize(width: 420, height: 480))
     }
@@ -583,7 +595,11 @@ final class FloatingPanelControllerTests: XCTestCase {
     func testSmallScreenClampsWithoutOverwritingTheSavedSize() {
         let settings = AppSettings(suite: AppSettings.throwawaySuite())
         let store = HuddleStore(settings: settings)
-        let controller = makeController(store: store)
+        let controller = FloatingPanelController(settings: settings, store: store)
+        controller.showPanel = { _ in }
+        controller.hidePanel = { _ in }
+        controller.makeKeyAndFront = { _ in }
+        controller.screens = { self.oneScreen }
         controller.openAsWindow(popoverFrame: CGRect(x: 100, y: 100, width: 340, height: 400))
         resizeLive(controller, to: CGRect(x: 100, y: 100, width: 600, height: 700))
         XCTAssertEqual(settings.windowSize, CGSize(width: 600, height: 700))

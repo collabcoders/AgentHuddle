@@ -11,6 +11,28 @@
 
 ## Log
 
+## 2027-01-02 — window-resize lane — step 3: fix Mac CI round 2 (real root cause — test helper)
+- What changed: Mac CI round 2 (run 53284538203, `6a24b98`) failed with the SAME 7 failures as
+  round 1, proving my round-1 guess (an AppKit notification-forwarding quirk) was wrong — calling
+  the delegate methods directly changed nothing. The real cause: `FloatingPanelControllerTests`'
+  `makeController(store:)` helper always builds its OWN fresh `AppSettings` internally
+  (`AppSettings(suite: AppSettings.throwawaySuite())`), even when the `store` argument was built
+  from an EXTERNAL `AppSettings` — so the controller persisted `windowSize`/`windowTopLeft` to a
+  DIFFERENT `UserDefaults` suite than the one my 3 new tests asserted against afterward. Every
+  EXISTING test using this helper never noticed, because none of them ever asserted on the
+  externally-built `settings` object directly (only on `store`/controller state). Fixed the 3
+  tests (`testLiveResizeEndSavesTheSizeAndThePosition`,
+  `testSavedSizeSurvivesMinimizeExpandCloseReopenAndANewController`,
+  `testSmallScreenClampsWithoutOverwritingTheSavedSize`) to construct
+  `FloatingPanelController(settings:store:)` directly instead of through the helper — the same
+  manual pattern several other tests in this file already use. `MEMORY.md`'s gotcha entry
+  corrected to describe the real cause instead of the wrong guess.
+- Current state: `bash Tools/test.sh` 314/314 (unaffected — Mac-only test file). `swiftc -parse`
+  clean on the touched test file.
+- Next steps: re-dispatch `ci.yml` on this branch, wait for green, arithmetic check, download
+  snapshots, `vision_analyze`, final report.
+- Blockers: none.
+
 ## 2027-01-02 — window-resize lane — step 2: fix Mac CI round 1 (didEndLiveResize test gotcha)
 - What changed: Mac CI round 1 (run 53284083110, `83ec521`) BUILT clean (474 tests executed — the
   FIRST real compile of `.resizable`/`NSWindowDelegate`/the `NSObject` conformance succeeded first
